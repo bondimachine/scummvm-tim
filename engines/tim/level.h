@@ -1,0 +1,181 @@
+/* ScummVM - Graphic Adventure Engine
+ *
+ * ScummVM is the legal property of its developers, whose names
+ * are too numerous to list here. Please refer to the COPYRIGHT
+ * file distributed with this source distribution.
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program.  If not, see <http://www.gnu.org/licenses/>.
+ *
+ */
+
+#ifndef TIM_LEVEL_H
+#define TIM_LEVEL_H
+
+#include "common/array.h"
+#include "common/scummsys.h"
+#include "common/str.h"
+
+namespace Common {
+class SeekableReadStream;
+}
+
+namespace Tim {
+
+/** Which of the incompatible ".LEV" layouts a file uses. */
+enum LevelFormat {
+	kFormatUnknown = 0,
+	kFormatTim1,     ///< The Incredible Machine and The Even More Incredible Machine
+	kFormatTim1Demo, ///< The shareware demo, whose part records are smaller
+	kFormatTim2      ///< The Incredible Machine 2 and 3
+};
+
+/** Where a part starts out: bolted down, loose on the board, or in the bin. */
+enum PartPlacement {
+	kPlacementFixed = 0,
+	kPlacementMoving,
+	kPlacementBin
+};
+
+/** Part types that need special handling when drawing or parsing. */
+enum PartType {
+	kPartBrickWall = 1,
+	kPartHoop = 2,       ///< also the incline, told apart by Part::isHoopHalf()
+	kPartTeeter = 3,
+	kPartConveyor = 5,
+	kPartBasketball = 9,
+	kPartMouseCage = 6,
+	kPartPulley = 7,
+	kPartBelt = 8,
+	kPartRope = 10,
+	kPartPipeWall = 46,
+	kPartWoodWall = 48,
+	kPartDirtWall = 60,
+	kPartSteelCable = 76,
+	kPartProgrammableBall = 87
+};
+
+/** Bits of Part::flags2 that affect how the part is drawn. */
+enum PartAppearanceFlags {
+	kAppearanceFlipHoriz = 0x10,
+	kAppearanceFlipVert = 0x20
+};
+
+/** Loose round parts that the simulation moves around. */
+bool isBallType(uint16 type);
+
+/** Belts, ropes and cables, which join two parts instead of standing alone. */
+bool isLinkType(uint16 type);
+
+/** One part placed on the board or waiting in the parts bin. */
+struct Part {
+	uint16 type;
+	uint16 flags1;
+	uint16 flags2;
+	uint16 flags3;
+	uint16 appearance;
+	uint16 width1;
+	uint16 height1;
+	uint16 width2;
+	uint16 height2;
+	int16 x;
+	int16 y;
+	uint16 behavior;
+	int16 connected1;
+	int16 connected2;
+	PartPlacement placement;
+
+	Part();
+
+	bool isWall() const {
+		return type == kPartBrickWall || type == kPartPipeWall ||
+			   type == kPartWoodWall || type == kPartDirtWall;
+	}
+
+	bool flipHoriz() const { return (flags2 & kAppearanceFlipHoriz) != 0; }
+	bool flipVert() const { return (flags2 & kAppearanceFlipVert) != 0; }
+
+	bool isBall() const { return isBallType(type); }
+	bool isLink() const { return isLinkType(type); }
+
+	/**
+	 * Half of a hoop. Two of these sixteen pixel posts stand sixty four
+	 * pixels apart, the right one mirrored, and a ball scores by dropping
+	 * through the gap between them. The same part type with any other
+	 * appearance is an incline instead.
+	 */
+	bool isHoopHalf() const { return type == kPartHoop && appearance == 0 && width1 == 16; }
+};
+
+/** One of the pop-up hints attached to a TIM2 puzzle. */
+struct Hint {
+	int16 x;
+	int16 y;
+	uint16 iconFlip;
+	Common::String text;
+
+	Hint() : x(0), y(0), iconFlip(0) {}
+};
+
+/**
+ * A puzzle or saved machine.
+ *
+ * The three formats share a part record layout but disagree on the header that
+ * precedes it, so the magic number at the start of the file selects the parser.
+ */
+class Level {
+public:
+	Level();
+
+	/** Parse a level, returning false if the format is not understood. */
+	bool load(Common::SeekableReadStream &stream);
+
+	LevelFormat format() const { return _format; }
+	const Common::String &title() const { return _title; }
+	const Common::String &goal() const { return _goal; }
+	const Common::Array<Part> &parts() const { return _parts; }
+	const Common::Array<Hint> &hints() const { return _hints; }
+	int16 airPressure() const { return _airPressure; }
+	int16 gravity() const { return _gravity; }
+	uint16 music() const { return _music; }
+
+	/**
+	 * Where the playfield starts on screen. Part positions are stored
+	 * relative to this, and every puzzle in the game shipped with (8, 8).
+	 */
+	int16 originX() const { return _originX; }
+	int16 originY() const { return _originY; }
+
+private:
+	bool loadTim1(Common::SeekableReadStream &stream, uint16 magic1, uint16 magic2);
+	bool loadTim1Demo(Common::SeekableReadStream &stream);
+	bool loadTim2(Common::SeekableReadStream &stream, uint16 magic2);
+
+	/** Read one part record, whose total size depends on its type. */
+	bool readPart(Common::SeekableReadStream &stream, PartPlacement placement, bool demo);
+
+	LevelFormat _format;
+	Common::String _title;
+	Common::String _goal;
+	int16 _airPressure;
+	int16 _gravity;
+	int16 _originX;
+	int16 _originY;
+	uint16 _music;
+	Common::Array<Part> _parts;
+	Common::Array<Hint> _hints;
+};
+
+} // End of namespace Tim
+
+#endif

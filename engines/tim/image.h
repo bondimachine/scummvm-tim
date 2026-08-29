@@ -1,0 +1,90 @@
+/* ScummVM - Graphic Adventure Engine
+ *
+ * ScummVM is the legal property of its developers, whose names
+ * are too numerous to list here. Please refer to the COPYRIGHT
+ * file distributed with this source distribution.
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program.  If not, see <http://www.gnu.org/licenses/>.
+ *
+ */
+
+#ifndef TIM_IMAGE_H
+#define TIM_IMAGE_H
+
+#include "common/array.h"
+#include "common/scummsys.h"
+#include "graphics/surface.h"
+
+namespace Common {
+class SeekableReadStream;
+}
+
+namespace Graphics {
+class Palette;
+}
+
+namespace Tim {
+
+/**
+ * Decode one run length encoded "SCN" sub-image into an 8bpp surface.
+ *
+ * The surface must already have been created at the intended size; pixels the
+ * stream leaves untouched keep whatever the surface was filled with, which is
+ * how transparency is expressed.
+ *
+ * Ref: https://moddingwiki.shikadi.net/wiki/The_Incredible_Machine_Image_Format
+ */
+bool decodeScn(Graphics::Surface &surface, Common::SeekableReadStream &stream);
+
+/**
+ * A Dynamix ".BMP" file: a container holding any number of SCN encoded
+ * sub-images that share a palette.
+ *
+ * The file is a sequence of tagged chunks:
+ *   "BMP:" total size
+ *   "INF:" size, then uint16 count, count widths, count heights
+ *   "SCN:" size, then the encoded pixels of every sub-image back to back
+ *   "OFF:" size, then one uint32 per sub-image, its offset into the SCN chunk
+ */
+class Bitmap {
+public:
+	Bitmap();
+	~Bitmap();
+
+	/** Decode every sub-image in the container. */
+	bool load(Common::SeekableReadStream &stream, byte transparentColor);
+
+	uint frameCount() const { return _frames.size(); }
+
+	/** The decoded sub-image, or nullptr if @p frame is out of range. */
+	const Graphics::Surface *frame(uint frame) const;
+
+private:
+	void clear();
+
+	Common::Array<Graphics::Surface *> _frames;
+};
+
+/**
+ * Load a Dynamix ".PAL" file.
+ *
+ * Two layouts exist. TIM1 and TIM2 use a "PAL:" chunk wrapping a "VGA:" chunk
+ * of 6 bit RGB triplets; TIM3 uses a standard RIFF palette. @p transparentColor
+ * is set to the index the game treats as transparent, or -1 if there is none.
+ */
+bool loadPalette(Common::SeekableReadStream &stream, Graphics::Palette &palette, int &transparentColor);
+
+} // End of namespace Tim
+
+#endif

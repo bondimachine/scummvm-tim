@@ -1,0 +1,306 @@
+/* ScummVM - Graphic Adventure Engine
+ *
+ * ScummVM is the legal property of its developers, whose names
+ * are too numerous to list here. Please refer to the COPYRIGHT
+ * file distributed with this source distribution.
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program.  If not, see <http://www.gnu.org/licenses/>.
+ *
+ */
+
+#include "common/debug.h"
+#include "common/stream.h"
+#include "common/textconsole.h"
+
+#include "tim/level.h"
+
+namespace Tim {
+
+/**
+ * Base size of a part record, in bytes. A handful of part types carry extra
+ * data past the common fields; kPartExtraSize lists how much.
+ */
+static const uint kPartSize = 48;
+static const uint kPartSizeDemo = 42;
+
+/** Extra bytes stored after the common fields, by part type. */
+static uint partExtraSize(uint16 type, bool demo) {
+	if (demo) {
+		switch (type) {
+		case kPartBelt:
+			return 46 - kPartSizeDemo;
+		case kPartRope:
+			return 48 - kPartSizeDemo;
+		case kPartPulley:
+			return 50 - kPartSizeDemo;
+		default:
+			return 0;
+		}
+	}
+
+	switch (type) {
+	case kPartBelt:
+		return 52 - kPartSize;
+	case kPartRope:
+	case kPartSteelCable:
+		return 54 - kPartSize;
+	case kPartPulley:
+		return 56 - kPartSize;
+	case kPartProgrammableBall:
+		return 60 - kPartSize;
+	default:
+		return 0;
+	}
+}
+
+bool isBallType(uint16 type) {
+	switch (type) {
+	case 0:  // bowling ball
+	case 9:  // basketball
+	case 28: // baseball
+	case 43: // cannonball
+	case 44: // tennis ball
+		return true;
+	default:
+		return false;
+	}
+}
+
+bool isLinkType(uint16 type) {
+	return type == kPartBelt || type == kPartRope || type == kPartSteelCable;
+}
+
+Part::Part() :
+		type(0), flags1(0), flags2(0), flags3(0), appearance(0),
+		width1(0), height1(0), width2(0), height2(0), x(0), y(0),
+		behavior(0), connected1(-1), connected2(-1), placement(kPlacementFixed) {
+}
+
+Level::Level() :
+		_format(kFormatUnknown), _airPressure(0), _gravity(0),
+		_originX(0), _originY(0), _music(0) {
+}
+
+bool Level::readPart(Common::SeekableReadStream &stream, PartPlacement placement, bool demo) {
+	Part part;
+
+	part.placement = placement;
+	part.type = stream.readUint16LE();
+	part.flags1 = stream.readUint16LE();
+	part.flags2 = stream.readUint16LE();
+	part.flags3 = stream.readUint16LE();
+	part.appearance = stream.readUint16LE();
+	stream.readUint16LE(); // unknown
+	part.width1 = stream.readUint16LE();
+	part.height1 = stream.readUint16LE();
+	part.width2 = stream.readUint16LE();
+	part.height2 = stream.readUint16LE();
+	part.x = stream.readSint16LE();
+	part.y = stream.readSint16LE();
+	part.behavior = stream.readUint16LE();
+	stream.readUint16LE(); // unknown
+	stream.readByte();     // belt connection x
+	stream.readByte();     // belt connection y
+	stream.readUint16LE(); // belt line distance
+	stream.readUint16LE(); // unknown
+	stream.readByte();     // first rope connection x
+	stream.readByte();     // first rope connection y
+	stream.readUint16LE(); // unknown
+	stream.readByte();     // second rope connection x
+	stream.readByte();     // second rope connection y
+	part.connected1 = stream.readSint16LE();
+	part.connected2 = stream.readSint16LE();
+	stream.readSint16LE(); // first plugged outlet
+	stream.readSint16LE(); // second plugged outlet
+
+	const uint extra = partExtraSize(part.type, demo);
+
+	if (extra)
+		stream.skip(extra);
+
+	if (stream.eos()) {
+		warning("Level::readPart: file ended inside a part record");
+		return false;
+	}
+
+	_parts.push_back(part);
+
+	return true;
+}
+
+bool Level::loadTim1(Common::SeekableReadStream &stream, uint16 magic1, uint16 magic2) {
+	_format = kFormatTim1;
+
+	_title = stream.readString();
+	_goal = stream.readString();
+
+	stream.readUint16LE(); // first bonus
+	stream.readUint16LE(); // second bonus
+	_airPressure = stream.readSint16LE();
+	_gravity = stream.readSint16LE();
+	_originX = -stream.readSint16LE();
+	_originY = -stream.readSint16LE();
+	_music = stream.readUint16LE();
+
+	const uint16 numFixed = stream.readUint16LE();
+	const uint16 numMoving = stream.readUint16LE();
+	const uint16 numInBin = stream.readUint16LE();
+
+	for (uint16 i = 0; i < numFixed; i++) {
+		if (!readPart(stream, kPlacementFixed, false))
+			return false;
+	}
+
+	for (uint16 i = 0; i < numMoving; i++) {
+		if (!readPart(stream, kPlacementMoving, false))
+			return false;
+	}
+
+	// The Even More Incredible Machine slips an extra field in before the bin.
+	if (magic1 == 0xACEE && magic2 == 0x0105)
+		stream.readUint16LE();
+
+	for (uint16 i = 0; i < numInBin; i++) {
+		if (!readPart(stream, kPlacementBin, false))
+			return false;
+	}
+
+	return true;
+}
+
+bool Level::loadTim1Demo(Common::SeekableReadStream &stream) {
+	_format = kFormatTim1Demo;
+
+	_title = stream.readString();
+	_goal = stream.readString();
+
+	stream.readUint16LE(); // first bonus
+	stream.readUint16LE(); // second bonus
+	_airPressure = stream.readSint16LE();
+	_gravity = stream.readSint16LE();
+	_originX = -stream.readSint16LE();
+	_originY = -stream.readSint16LE();
+	_music = stream.readUint16LE();
+
+	const uint16 numFixed = stream.readUint16LE();
+	const uint16 numMoving = stream.readUint16LE();
+	const uint16 numInBin = stream.readUint16LE();
+
+	for (uint16 i = 0; i < numFixed; i++) {
+		if (!readPart(stream, kPlacementFixed, true))
+			return false;
+	}
+
+	for (uint16 i = 0; i < numMoving; i++) {
+		if (!readPart(stream, kPlacementMoving, true))
+			return false;
+	}
+
+	for (uint16 i = 0; i < numInBin; i++) {
+		if (!readPart(stream, kPlacementBin, true))
+			return false;
+	}
+
+	return true;
+}
+
+bool Level::loadTim2(Common::SeekableReadStream &stream, uint16 magic2) {
+	_format = kFormatTim2;
+
+	if (magic2 == 0x0113 || magic2 == 0x0114) {
+		stream.readByte(); // unknown
+		stream.readByte(); // background colour
+	}
+
+	_title = stream.readString();
+	_goal = stream.readString();
+
+	if (magic2 == 0x0111) {
+		// This revision stores an empty fixed size hint block.
+		stream.skip(42);
+	} else {
+		const uint16 numHints = stream.readUint16LE();
+
+		// There are always eight hint slots on disk, however many are used.
+		for (uint i = 0; i < 8; i++) {
+			Hint hint;
+
+			hint.x = stream.readSint16LE();
+			hint.y = stream.readSint16LE();
+			hint.iconFlip = stream.readUint16LE();
+			hint.text = stream.readString();
+
+			if (i < numHints)
+				_hints.push_back(hint);
+		}
+	}
+
+	_airPressure = stream.readSint16LE();
+	_gravity = stream.readSint16LE();
+	stream.readUint16LE(); // unknown
+	stream.readUint16LE(); // unknown
+	_music = stream.readUint16LE();
+
+	const uint16 numFixed = stream.readUint16LE();
+	const uint16 numMoving = stream.readUint16LE();
+	stream.readUint16LE(); // unknown
+
+	for (uint16 i = 0; i < numFixed; i++) {
+		if (!readPart(stream, kPlacementFixed, false))
+			return false;
+	}
+
+	for (uint16 i = 0; i < numMoving; i++) {
+		if (!readPart(stream, kPlacementMoving, false))
+			return false;
+	}
+
+	// The solution that follows is not read yet.
+
+	return true;
+}
+
+bool Level::load(Common::SeekableReadStream &stream) {
+	_title.clear();
+	_goal.clear();
+	_parts.clear();
+	_hints.clear();
+	_format = kFormatUnknown;
+	// Every shipped puzzle uses this, and TIM2 has no field for it.
+	_originX = 8;
+	_originY = 8;
+
+	const uint16 magic1 = stream.readUint16LE();
+	const uint16 magic2 = stream.readUint16LE();
+
+	switch (magic1 & 0xff) {
+	case 0xEF:
+		return loadTim2(stream, magic2);
+
+	case 0xED:
+		if (magic1 == 0xACED && magic2 == 0x0100)
+			return loadTim1Demo(stream);
+
+		return loadTim1(stream, magic1, magic2);
+
+	case 0xEE:
+		return loadTim1(stream, magic1, magic2);
+
+	default:
+		warning("Level::load: unrecognised level signature %04x %04x", magic1, magic2);
+		return false;
+	}
+}
+
+} // End of namespace Tim

@@ -1,0 +1,144 @@
+/* ScummVM - Graphic Adventure Engine
+ *
+ * ScummVM is the legal property of its developers, whose names
+ * are too numerous to list here. Please refer to the COPYRIGHT
+ * file distributed with this source distribution.
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program.  If not, see <http://www.gnu.org/licenses/>.
+ *
+ */
+
+#ifndef TIM_TIM_H
+#define TIM_TIM_H
+
+#include "common/array.h"
+#include "common/error.h"
+#include "common/events.h"
+#include "common/rect.h"
+#include "common/str.h"
+#include "engines/engine.h"
+#include "graphics/palette.h"
+#include "graphics/surface.h"
+
+#include "tim/detection.h"
+#include "tim/level.h"
+#include "tim/sim.h"
+
+namespace Tim {
+
+class Console;
+class Renderer;
+class TimArchive;
+
+/** The Incredible Machine ran in 640x480 with a sixteen colour palette. */
+static const int kScreenWidth = 640;
+static const int kScreenHeight = 480;
+
+/** Height of the strip along the bottom that holds the parts bin. */
+static const int kBinHeight = 64;
+
+/** One kind of part waiting in the bin, and how many of it are left. */
+struct BinSlot {
+	Part part;
+	uint count;
+	const Graphics::Surface *image;
+
+	BinSlot() : count(0), image(nullptr) {}
+};
+
+/** What the player is doing right now. */
+enum GameMode {
+	kModeBuild = 0, ///< placing parts
+	kModeRun,       ///< the machine is running
+	kModeSolved     ///< the machine ran and the puzzle was solved
+};
+
+class TimEngine : public Engine {
+public:
+	TimEngine(OSystem *syst, const TimGameDescription *gameDesc);
+	~TimEngine() override;
+
+	Common::Error run() override;
+
+	GameId getGameId() const { return _gameDescription->gameId; }
+	const char *getGameStringId() const { return _gameDescription->desc.gameId; }
+
+	TimArchive *archive() const { return _archive; }
+	const Graphics::Palette &palette() const { return _palette; }
+
+	/** The puzzle currently on screen, or nullptr before one is loaded. */
+	const Level *level() const { return _level; }
+
+	/** Names of every puzzle found in the archive, in alphabetical order. */
+	const Common::StringArray &levelNames() const { return _levelNames; }
+
+	/** Load and show the puzzle at @p index, clamped to the available range. */
+	bool showLevel(uint index);
+
+private:
+	bool loadArchive();
+	bool loadGamePalette();
+	void findLevels();
+
+	/** Split a freshly loaded puzzle into the board and the parts bin. */
+	void layOutLevel();
+
+	// Building
+	int slotAtBinPosition(int x) const;
+	int placedPartAt(int x, int y) const;
+	void placeHeldPart(int x, int y);
+	void returnPartToBin(int index);
+
+	// Running
+	void startMachine();
+	void stopMachine();
+
+	void redraw();
+	void drawPartsBin();
+	void drawStatusText();
+	void drawSolvedBanner();
+	void drawHeldPart();
+	void handleEvent(const Common::Event &event);
+
+	const TimGameDescription *_gameDescription;
+
+	TimArchive *_archive;
+	Renderer *_renderer;
+	Level *_level;
+	Simulation _simulation;
+
+	Graphics::Surface _screen;
+	Graphics::Palette _palette;
+	byte _transparentColor;
+	byte _backgroundColor;
+
+	Common::StringArray _levelNames;
+	uint _levelIndex;
+
+	/** Everything on the board. Entries from _placedFirst on were put there
+	 *  by the player and can be picked up again. */
+	Common::Array<Part> _parts;
+	uint _placedFirst;
+
+	Common::Array<BinSlot> _bin;
+	int _heldSlot;
+
+	GameMode _mode;
+	Common::Point _mouse;
+	bool _quit;
+};
+
+} // End of namespace Tim
+
+#endif

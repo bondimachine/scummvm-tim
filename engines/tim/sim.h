@@ -1,0 +1,115 @@
+/* ScummVM - Graphic Adventure Engine
+ *
+ * ScummVM is the legal property of its developers, whose names
+ * are too numerous to list here. Please refer to the COPYRIGHT
+ * file distributed with this source distribution.
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program.  If not, see <http://www.gnu.org/licenses/>.
+ *
+ */
+
+#ifndef TIM_SIM_H
+#define TIM_SIM_H
+
+#include "common/array.h"
+#include "common/rect.h"
+#include "common/scummsys.h"
+
+namespace Tim {
+
+class Level;
+class Renderer;
+struct Part;
+
+/** A ball the simulation moves, in screen coordinates. */
+struct Body {
+	uint16 type;
+	uint16 appearance;
+	float x, y;   ///< centre
+	float vx, vy; ///< pixels per tick
+	int radius;
+	bool active;  ///< cleared once the ball leaves the playfield
+
+	Body() : type(0), appearance(0), x(0), y(0), vx(0), vy(0), radius(0), active(true) {}
+};
+
+/**
+ * The machine running.
+ *
+ * The original game's physics lives in its own overlay and has not been
+ * reverse engineered, so this is an approximation rather than a port: balls
+ * fall, bounce and roll against whatever the scenery draws, conveyor belts
+ * carry them along, and a ball dropping through a hoop scores.
+ *
+ * Collision is tested against a bitmap of the scenery rather than against
+ * per part shapes, which is what lets sloped parts such as inclines and pipe
+ * elbows work without describing their geometry anywhere.
+ */
+class Simulation {
+public:
+	Simulation();
+	~Simulation();
+
+	/**
+	 * Take a snapshot of the board and put every ball back at its start.
+	 *
+	 * @param renderer  used to rasterise the scenery into the collision masks
+	 * @param level     supplies gravity, air pressure and the playfield origin
+	 * @param parts     everything on the board, including parts the player placed
+	 */
+	void build(Renderer &renderer, const Level &level, const Common::Array<Part> &parts);
+
+	/** Advance one frame. */
+	void tick();
+
+	const Common::Array<Body> &bodies() const { return _bodies; }
+
+	/** The gaps balls have to drop through, in screen coordinates. */
+	const Common::Array<Common::Rect> &hoops() const { return _hoops; }
+
+	bool won() const { return _won; }
+
+private:
+	void freeMasks();
+	bool solidAt(int x, int y) const;
+	int8 beltAt(int x, int y) const;
+
+	/** Whether a ball centred at (cx, cy) is inside any scenery. */
+	bool overlaps(const Body &body, int cx, int cy) const;
+
+	/** Push a ball out of whatever it is overlapping and bounce it. */
+	void resolveContact(Body &body);
+
+	/** Speed up a ball resting on a conveyor belt. */
+	void applyBelts(Body &body);
+
+	/** Score a ball that has just dropped through a hoop. */
+	void checkHoops(Body &body, float previousY);
+
+	byte *_solid;
+	int8 *_belt;
+	int _width;
+	int _height;
+
+	Common::Array<Body> _bodies;
+	Common::Array<Common::Rect> _hoops;
+
+	float _gravity;
+	float _drag;
+	bool _won;
+};
+
+} // End of namespace Tim
+
+#endif

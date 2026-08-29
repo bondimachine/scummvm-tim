@@ -1,0 +1,22 @@
+MODULE := engines/tim
+
+MODULE_OBJS = \
+	console.o \
+	gfx.o \
+	image.o \
+	level.o \
+	metaengine.o \
+	resource.o \
+	sim.o \
+	tim.o
+
+# This module can be built as a plugin
+ifeq ($(ENABLE_TIM), DYNAMIC_PLUGIN)
+PLUGIN := 1
+endif
+
+# Include common rules
+include $(srcdir)/rules.mk
+
+# Detection objects
+DETECT_OBJS += $(MODULE)/detection.o

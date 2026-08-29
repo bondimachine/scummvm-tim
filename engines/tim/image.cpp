@@ -1,0 +1,350 @@
+/* ScummVM - Graphic Adventure Engine
+ *
+ * ScummVM is the legal property of its developers, whose names
+ * are too numerous to list here. Please refer to the COPYRIGHT
+ * file distributed with this source distribution.
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program.  If not, see <http://www.gnu.org/licenses/>.
+ *
+ */
+
+#include "common/debug.h"
+#include "common/endian.h"
+#include "common/stream.h"
+#include "common/substream.h"
+#include "common/textconsole.h"
+#include "graphics/palette.h"
+
+#include "tim/image.h"
+
+namespace Tim {
+
+bool decodeScn(Graphics::Surface &surface, Common::SeekableReadStream &stream) {
+	const int32 w = surface.w;
+	const int32 h = surface.h;
+
+	if (w <= 0 || h <= 0 || stream.size() < 1)
+		return false;
+
+	byte *pixels = (byte *)surface.getPixels();
+
+	// Every colour in the stream is stored relative to this base index.
+	const byte addVal = stream.readByte();
+
+	// 0xff marks a sub-image with no pixels at all.
+	if (addVal == 0xff)
+		return true;
+
+	int32 x = 0;
+	int32 y = 0;
+	byte lastCmd = 0xff;
+
+	while (y < h && !stream.eos()) {
+		const byte val = stream.readByte();
+		const byte cmd = val & 0xc0;
+		const byte arg = val & 0x3f;
+
+		switch (cmd) {
+		case 0x00:
+			// Start a new line, moving the write head back by arg pixels. Two
+			// of these in a row encode a single move of more than 63 pixels.
+			if (lastCmd == 0x00 && arg) {
+				x -= arg << 6;
+			} else {
+				y++;
+				x -= arg;
+			}
+
+			if (x < 0) {
+				warning("decodeScn: moved back past the start of line %d", y);
+				return false;
+			}
+			break;
+
+		case 0x40:
+			// Leave arg pixels untouched, or end the image if there are none.
+			if (!arg)
+				y = h;
+			else
+				x += arg;
+			break;
+
+		case 0x80: {
+			// Repeat one colour arg times.
+			const byte color = stream.readByte() + addVal;
+
+			for (int32 i = 0; i < arg && x + i < w; i++)
+				pixels[y * w + x + i] = color;
+
+			x += arg;
+			break;
+		}
+
+		case 0xc0:
+			// arg colours packed two to a byte, high nibble first.
+			for (int32 i = 0; i < arg; i += 2) {
+				const byte packed = stream.readByte();
+
+				if (x + i < w)
+					pixels[y * w + x + i] = (packed >> 4) + addVal;
+
+				if (i + 1 < arg && x + i + 1 < w)
+					pixels[y * w + x + i + 1] = (packed & 0x0f) + addVal;
+			}
+
+			x += arg;
+			break;
+
+		default:
+			break;
+		}
+
+		lastCmd = cmd;
+
+		if (x > w) {
+			warning("decodeScn: ran %d pixels past the end of line %d", x - w, y);
+			return false;
+		}
+	}
+
+	return !stream.err();
+}
+
+Bitmap::Bitmap() {
+}
+
+Bitmap::~Bitmap() {
+	clear();
+}
+
+void Bitmap::clear() {
+	for (uint i = 0; i < _frames.size(); i++) {
+		if (_frames[i]) {
+			_frames[i]->free();
+			delete _frames[i];
+		}
+	}
+
+	_frames.clear();
+}
+
+const Graphics::Surface *Bitmap::frame(uint frame) const {
+	return (frame < _frames.size()) ? _frames[frame] : nullptr;
+}
+
+/** Read a four character chunk tag and its size, checking the tag matches. */
+static bool readChunkHeader(Common::SeekableReadStream &stream, const char *expected, uint32 &size) {
+	char tag[5];
+
+	stream.read(tag, 4);
+	tag[4] = 0;
+
+	if (scumm_stricmp(tag, expected)) {
+		warning("Bitmap::load: expected chunk '%s' but found '%s'", expected, tag);
+		return false;
+	}
+
+	size = stream.readUint32LE();
+
+	return !stream.eos();
+}
+
+bool Bitmap::load(Common::SeekableReadStream &stream, byte transparentColor) {
+	clear();
+
+	uint32 bmpSize, infSize, scnSize, offSize;
+
+	if (!readChunkHeader(stream, "BMP:", bmpSize))
+		return false;
+
+	if (!readChunkHeader(stream, "INF:", infSize))
+		return false;
+
+	const int64 infStart = stream.pos();
+	stream.seek(infStart + infSize);
+
+	if (!readChunkHeader(stream, "SCN:", scnSize))
+		return false;
+
+	const int64 scnStart = stream.pos();
+	stream.seek(scnStart + scnSize);
+
+	if (!readChunkHeader(stream, "OFF:", offSize))
+		return false;
+
+	const int64 offStart = stream.pos();
+
+	// The INF chunk holds the dimensions: a count, then every width, then
+	// every height.
+	stream.seek(infStart);
+	const uint count = stream.readUint16LE();
+
+	Common::Array<uint16> widths, heights;
+
+	widths.resize(count);
+	heights.resize(count);
+
+	for (uint i = 0; i < count; i++)
+		widths[i] = stream.readUint16LE();
+
+	for (uint i = 0; i < count; i++)
+		heights[i] = stream.readUint16LE();
+
+	// The OFF chunk holds where each sub-image starts inside the SCN chunk.
+	// Appending the SCN size gives every sub-image an end offset as well.
+	stream.seek(offStart);
+
+	Common::Array<uint32> offsets;
+
+	offsets.resize(count + 1);
+
+	for (uint i = 0; i < count; i++)
+		offsets[i] = stream.readUint32LE();
+
+	offsets[count] = scnSize;
+
+	if (stream.eos()) {
+		warning("Bitmap::load: file ended while reading the %d sub-image headers", count);
+		return false;
+	}
+
+	_frames.resize(count);
+
+	for (uint i = 0; i < count; i++) {
+		Graphics::Surface *surface = new Graphics::Surface();
+
+		_frames[i] = surface;
+
+		if (!widths[i] || !heights[i])
+			continue;
+
+		surface->create(widths[i], heights[i], Graphics::PixelFormat::createFormatCLUT8());
+		surface->fillRect(Common::Rect(widths[i], heights[i]), transparentColor);
+
+		const int32 size = (int32)offsets[i + 1] - (int32)offsets[i];
+
+		if (size <= 0)
+			continue;
+
+		Common::SeekableSubReadStream scn(&stream, scnStart + offsets[i], scnStart + offsets[i + 1]);
+
+		if (!decodeScn(*surface, scn))
+			warning("Bitmap::load: sub-image %d of %d decoded with errors", i, count);
+	}
+
+	return true;
+}
+
+/** Widen a 6 bit VGA DAC value to the full 8 bit range. */
+static inline byte expand6To8(byte value) {
+	return (value << 2) | (value >> 4);
+}
+
+/** TIM1 and TIM2: a "PAL:" chunk wrapping a "VGA:" chunk of 6 bit triplets. */
+static bool loadVgaPalette(Common::SeekableReadStream &stream, Graphics::Palette &palette,
+						   int &transparentColor) {
+	uint32 palSize, vgaSize;
+
+	if (!readChunkHeader(stream, "PAL:", palSize))
+		return false;
+
+	if (!readChunkHeader(stream, "VGA:", vgaSize))
+		return false;
+
+	if (vgaSize % 3) {
+		warning("loadPalette: VGA chunk of %u bytes is not a whole number of colours", vgaSize);
+		return false;
+	}
+
+	const uint count = vgaSize / 3;
+
+	palette.resize(count, false);
+
+	for (uint i = 0; i < count; i++) {
+		const byte r = expand6To8(stream.readByte());
+		const byte g = expand6To8(stream.readByte());
+		const byte b = expand6To8(stream.readByte());
+
+		palette.set(i, r, g, b);
+	}
+
+	// The game only treats index 0 as transparent when it is black and some
+	// other entry in the first bank is black too, so that shape outlines
+	// drawn in black still show up.
+	transparentColor = -1;
+
+	byte r, g, b;
+
+	if (count) {
+		palette.get(0, r, g, b);
+
+		if (!r && !g && !b) {
+			for (uint i = 1; i < 16 && i < count; i++) {
+				palette.get(i, r, g, b);
+
+				if (!r && !g && !b) {
+					transparentColor = 0;
+					break;
+				}
+			}
+		}
+	}
+
+	return !stream.err();
+}
+
+/** TIM3: a standard RIFF "PAL data" file of 8 bit RGBA quads. */
+static bool loadRiffPalette(Common::SeekableReadStream &stream, Graphics::Palette &palette,
+							int &transparentColor) {
+	// RIFF header, "PAL data" chunk header, then version and count.
+	stream.seek(22);
+
+	const uint count = stream.readUint16LE();
+
+	palette.resize(count, false);
+
+	for (uint i = 0; i < count; i++) {
+		const byte r = stream.readByte();
+		const byte g = stream.readByte();
+		const byte b = stream.readByte();
+
+		stream.readByte(); // flags
+
+		palette.set(i, r, g, b);
+	}
+
+	transparentColor = -1;
+
+	return !stream.err();
+}
+
+bool loadPalette(Common::SeekableReadStream &stream, Graphics::Palette &palette, int &transparentColor) {
+	char magic[5];
+
+	stream.read(magic, 4);
+	magic[4] = 0;
+	stream.seek(0);
+
+	if (!scumm_stricmp(magic, "RIFF"))
+		return loadRiffPalette(stream, palette, transparentColor);
+
+	if (!scumm_stricmp(magic, "PAL:"))
+		return loadVgaPalette(stream, palette, transparentColor);
+
+	warning("loadPalette: unrecognised palette signature '%s'", magic);
+
+	return false;
+}
+
+} // End of namespace Tim

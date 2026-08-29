@@ -1,0 +1,376 @@
+/* ScummVM - Graphic Adventure Engine
+ *
+ * ScummVM is the legal property of its developers, whose names
+ * are too numerous to list here. Please refer to the COPYRIGHT
+ * file distributed with this source distribution.
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program.  If not, see <http://www.gnu.org/licenses/>.
+ *
+ */
+
+#include "common/debug.h"
+#include "common/scummsys.h"
+#include "common/textconsole.h"
+#include "common/util.h"
+#include "graphics/surface.h"
+
+#include "tim/detection.h"
+#include "tim/gfx.h"
+#include "tim/level.h"
+#include "tim/sim.h"
+
+namespace Tim {
+
+/** Downward acceleration, in pixels per tick squared, at the usual gravity. */
+static const float kBaseGravity = 0.12f;
+
+/** The gravity value every ordinary puzzle uses. */
+static const float kNormalGravity = 272.0f;
+
+/** How much of its approach speed a ball keeps when it bounces. */
+static const float kRestitution = 0.45f;
+
+/** How much a ball is slowed along a surface it scrapes against. */
+static const float kSurfaceFriction = 0.88f;
+
+/** How fast a conveyor belt carries a ball, in pixels per tick. */
+static const float kBeltSpeed = 1.6f;
+
+/** Speed cap, kept below the ball radius so nothing tunnels through a wall. */
+static const float kMaxSpeed = 12.0f;
+
+/** How far a ball may be backed out of a surface in one go. */
+static const int kMaxPushOut = 6;
+
+/** Distance between the two posts of a hoop. */
+static const int kHoopSpan = 64;
+
+Simulation::Simulation() :
+		_solid(nullptr), _belt(nullptr), _width(0), _height(0),
+		_gravity(kBaseGravity), _drag(1.0f), _won(false) {
+}
+
+Simulation::~Simulation() {
+	freeMasks();
+}
+
+void Simulation::freeMasks() {
+	delete[] _solid;
+	delete[] _belt;
+
+	_solid = nullptr;
+	_belt = nullptr;
+}
+
+bool Simulation::solidAt(int x, int y) const {
+	if (x < 0 || y < 0 || x >= _width || y >= _height)
+		return false;
+
+	return _solid[y * _width + x] != 0;
+}
+
+int8 Simulation::beltAt(int x, int y) const {
+	if (x < 0 || y < 0 || x >= _width || y >= _height)
+		return 0;
+
+	return _belt[y * _width + x];
+}
+
+void Simulation::build(Renderer &renderer, const Level &level, const Common::Array<Part> &parts) {
+	freeMasks();
+
+	_bodies.clear();
+	_hoops.clear();
+	_won = false;
+
+	_width = 640;
+	_height = 480;
+
+	_gravity = kBaseGravity * (level.gravity() / kNormalGravity);
+
+	// Thin air lets a ball keep its speed; the usual pressure bleeds a little
+	// off every tick.
+	_drag = 1.0f - level.airPressure() * 0.00004f;
+
+	renderer.setOrigin(level.originX(), level.originY());
+
+	// Rasterise the scenery and read the collision mask back out of it. Going
+	// through the drawing code means anything that draws is something a ball
+	// can hit, with no per part geometry to keep in step.
+	Graphics::Surface scratch;
+
+	scratch.create(_width, _height, Graphics::PixelFormat::createFormatCLUT8());
+
+	const byte empty = 0xff;
+
+	scratch.fillRect(Common::Rect(_width, _height), empty);
+	renderer.drawParts(scratch, parts, kDrawScenery);
+
+	_solid = new byte[_width * _height];
+
+	for (int y = 0; y < _height; y++) {
+		const byte *line = (const byte *)scratch.getBasePtr(0, y);
+
+		for (int x = 0; x < _width; x++)
+			_solid[y * _width + x] = (line[x] != empty) ? 1 : 0;
+	}
+
+	// The conveyor belts again on their own, this time recording which way
+	// each one carries a ball.
+	scratch.fillRect(Common::Rect(_width, _height), empty);
+
+	_belt = new int8[_width * _height];
+
+	memset(_belt, 0, _width * _height);
+
+	for (uint i = 0; i < parts.size(); i++) {
+		const Part &part = parts[i];
+
+		if (part.type != kPartConveyor)
+			continue;
+
+		scratch.fillRect(Common::Rect(_width, _height), empty);
+		renderer.drawPart(scratch, part);
+
+		const int8 direction = part.flipHoriz() ? -1 : 1;
+
+		for (int y = 0; y < _height; y++) {
+			const byte *line = (const byte *)scratch.getBasePtr(0, y);
+
+			for (int x = 0; x < _width; x++) {
+				if (line[x] != empty)
+					_belt[y * _width + x] = direction;
+			}
+		}
+	}
+
+	scratch.free();
+
+	// Two hoop posts stand a fixed distance apart with the right one
+	// mirrored, and a ball scores by dropping through the gap between them.
+	for (uint i = 0; i < parts.size(); i++) {
+		const Part &left = parts[i];
+
+		if (!left.isHoopHalf() || left.flipHoriz())
+			continue;
+
+		for (uint j = 0; j < parts.size(); j++) {
+			const Part &right = parts[j];
+
+			if (!right.isHoopHalf() || !right.flipHoriz())
+				continue;
+
+			if (right.y != left.y || right.x != left.x + kHoopSpan)
+				continue;
+
+			_hoops.push_back(Common::Rect(left.x + left.width1 + level.originX(),
+										  left.y + level.originY(),
+										  right.x + level.originX(),
+										  right.y + right.height1 + level.originY()));
+		}
+	}
+
+	// Finally the balls, each starting at rest in the middle of its box.
+	for (uint i = 0; i < parts.size(); i++) {
+		const Part &part = parts[i];
+
+		if (!part.isBall() || part.placement == kPlacementBin)
+			continue;
+
+		Body body;
+
+		body.type = part.type;
+		body.appearance = part.appearance;
+		body.radius = MAX<int>(part.width1 / 2, 1);
+		body.x = part.x + level.originX() + part.width1 / 2.0f;
+		body.y = part.y + level.originY() + part.height1 / 2.0f;
+
+		// The artwork does not quite fill its box, and starting a ball a
+		// pixel clear of the surface it rests on keeps it from being shoved
+		// out on the first tick.
+		body.radius = MAX(body.radius - 1, 1);
+
+		_bodies.push_back(body);
+	}
+
+	debugC(1, kDebugLevel, "Simulation: %d ball(s), %d hoop(s), gravity %.3f",
+		   (int)_bodies.size(), (int)_hoops.size(), _gravity);
+}
+
+bool Simulation::overlaps(const Body &body, int cx, int cy) const {
+	const int r = body.radius;
+
+	for (int dy = -r; dy <= r; dy++) {
+		for (int dx = -r; dx <= r; dx++) {
+			if (dx * dx + dy * dy > r * r)
+				continue;
+
+			if (solidAt(cx + dx, cy + dy))
+				return true;
+		}
+	}
+
+	return false;
+}
+
+void Simulation::resolveContact(Body &body) {
+	if (!overlaps(body, (int)body.x, (int)body.y))
+		return;
+
+	const int cx = (int)body.x;
+	const int cy = (int)body.y;
+	const int r = body.radius;
+
+	// The direction to push the ball is the average of the directions away
+	// from every solid pixel it has swallowed.
+	float pushX = 0.0f, pushY = 0.0f;
+
+	for (int dy = -r; dy <= r; dy++) {
+		for (int dx = -r; dx <= r; dx++) {
+			if (dx * dx + dy * dy > r * r)
+				continue;
+
+			if (!solidAt(cx + dx, cy + dy))
+				continue;
+
+			pushX -= dx;
+			pushY -= dy;
+		}
+	}
+
+	float length = sqrt(pushX * pushX + pushY * pushY);
+
+	if (length < 0.001f) {
+		// Buried with no way out that is any better than another: go up.
+		pushX = 0.0f;
+		pushY = -1.0f;
+		length = 1.0f;
+	}
+
+	const float nx = pushX / length;
+	const float ny = pushY / length;
+
+	// A ball never moves more than about a pixel between checks, so it only
+	// ever has to back out by a pixel or two.
+	for (int step = 0; step < kMaxPushOut; step++) {
+		body.x += nx;
+		body.y += ny;
+
+		if (!overlaps(body, (int)body.x, (int)body.y))
+			break;
+	}
+
+	// Bounce, keeping part of the speed along the surface.
+	const float approach = body.vx * nx + body.vy * ny;
+
+	if (approach >= 0.0f)
+		return;
+
+	const float tangentX = body.vx - approach * nx;
+	const float tangentY = body.vy - approach * ny;
+
+	body.vx = tangentX * kSurfaceFriction - approach * kRestitution * nx;
+	body.vy = tangentY * kSurfaceFriction - approach * kRestitution * ny;
+}
+
+void Simulation::applyBelts(Body &body) {
+	// Look at the strip of floor the ball is standing on.
+	const int cy = (int)body.y + body.radius;
+	int direction = 0;
+
+	for (int dx = -body.radius / 2; dx <= body.radius / 2 && !direction; dx++) {
+		for (int dy = 0; dy <= 2; dy++) {
+			const int8 belt = beltAt((int)body.x + dx, cy + dy);
+
+			if (belt) {
+				direction = belt;
+				break;
+			}
+		}
+	}
+
+	if (!direction)
+		return;
+
+	const float target = kBeltSpeed * direction;
+
+	// Ease towards the belt speed rather than snapping to it, so a ball
+	// dropped onto a moving belt visibly picks up speed.
+	body.vx += (target - body.vx) * 0.25f;
+}
+
+void Simulation::checkHoops(Body &body, float previousY) {
+	for (uint i = 0; i < _hoops.size(); i++) {
+		const Common::Rect &hoop = _hoops[i];
+
+		if (body.x < hoop.left || body.x > hoop.right)
+			continue;
+
+		// Only a downward crossing of the top edge counts.
+		if (previousY > hoop.top || body.y <= hoop.top)
+			continue;
+
+		debugC(1, kDebugLevel, "Simulation: part type %d dropped through a hoop", body.type);
+
+		if (body.type == kPartBasketball)
+			_won = true;
+	}
+}
+
+void Simulation::tick() {
+	for (uint i = 0; i < _bodies.size(); i++) {
+		Body &body = _bodies[i];
+
+		if (!body.active)
+			continue;
+
+		body.vy += _gravity;
+		body.vx *= _drag;
+		body.vy *= _drag;
+
+		applyBelts(body);
+
+		// Cap the speed before working out how finely to step, so that a
+		// ball flung out of a bad contact cannot ask for a huge step count.
+		float speed = sqrt(body.vx * body.vx + body.vy * body.vy);
+
+		if (!(speed < kMaxSpeed)) {
+			// Also catches a speed that has gone to NaN.
+			const float scale = (speed > 0.001f) ? (kMaxSpeed / speed) : 0.0f;
+
+			body.vx *= scale;
+			body.vy *= scale;
+			speed = kMaxSpeed;
+		}
+
+		// Move a pixel at a time so a fast ball cannot skip over a wall.
+		const int steps = CLIP<int>((int)(speed + 0.5f), 1, (int)kMaxSpeed + 1);
+
+		for (int step = 0; step < steps; step++) {
+			const float previousY = body.y;
+
+			body.x += body.vx / steps;
+			body.y += body.vy / steps;
+
+			resolveContact(body);
+			checkHoops(body, previousY);
+		}
+
+		// A ball that has left the playfield is gone for good.
+		if (body.x < -32 || body.x > _width + 32 || body.y > _height + 32)
+			body.active = false;
+	}
+}
+
+} // End of namespace Tim
