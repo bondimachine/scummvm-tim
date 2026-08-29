@@ -85,7 +85,8 @@ Part::Part() :
 		type(0), flags1(0), flags2(0), flags3(0), appearance(0),
 		width1(0), height1(0), width2(0), height2(0), x(0), y(0),
 		behavior(0), beltAnchorX(0), beltAnchorY(0), beltAnchorSize(0),
-		linkA(-1), linkB(-1), connected1(-1), connected2(-1), placement(kPlacementFixed) {
+		linkA(-1), linkB(-1), ropeAnchorX(0), ropeAnchorY(0),
+		connected1(-1), connected2(-1), placement(kPlacementFixed) {
 }
 
 Level::Level() :
@@ -115,14 +116,31 @@ bool Level::readPart(Common::SeekableReadStream &stream, PartPlacement placement
 	part.beltAnchorY = stream.readByte();
 	part.beltAnchorSize = stream.readUint16LE();
 
-	// A belt reuses the next two fields to name the parts it joins; on any
-	// other part they are the anchors a rope is tied to.
-	part.linkA = stream.readSint16LE();
-	part.linkB = stream.readSint16LE();
+	// These four fields mean different things depending on the part. A belt
+	// names the two parts it joins in the first pair, a rope names them in
+	// the second, and everything else uses them for the points a rope ties on
+	// to.
+	const uint16 field32 = stream.readUint16LE();
+	const uint16 field34 = stream.readUint16LE();
+	const uint16 field36 = stream.readUint16LE();
+	const uint16 field38 = stream.readUint16LE();
 
-	stream.readUint16LE(); // unknown
-	stream.readByte();     // second rope connection x
-	stream.readByte();     // second rope connection y
+	part.ropeAnchorX = field34 & 0xff;
+	part.ropeAnchorY = field34 >> 8;
+
+	if (part.type == kPartBelt) {
+		part.linkA = (int16)field32;
+		part.linkB = (int16)field34;
+	} else if (part.type == kPartRope || part.type == kPartSteelCable) {
+		part.linkA = (int16)field36;
+		part.linkB = (int16)field38;
+	}
+
+	// A link that is still in the bin is not tied to anything yet.
+	if (placement == kPlacementBin) {
+		part.linkA = -1;
+		part.linkB = -1;
+	}
 	part.connected1 = stream.readSint16LE();
 	part.connected2 = stream.readSint16LE();
 	stream.readSint16LE(); // first plugged outlet

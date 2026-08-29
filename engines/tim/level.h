@@ -113,10 +113,16 @@ struct Part {
 
 	/**
 	 * On a belt, rope or cable, the two parts it joins, or -1 while it is
-	 * loose. On anything else these are rope anchor offsets instead.
+	 * loose. A belt keeps them in the fields a rope uses for its anchors and
+	 * a rope keeps them two fields further along, so the part type decides
+	 * which pair is read.
 	 */
 	int16 linkA;
 	int16 linkB;
+
+	/** Where a rope is tied on, relative to the part. */
+	byte ropeAnchorX;
+	byte ropeAnchorY;
 
 	int16 connected1;
 	int16 connected2;
@@ -134,6 +140,9 @@ struct Part {
 
 	bool isBall() const { return isBallType(type); }
 	bool isLink() const { return isLinkType(type); }
+
+	/** Whether this part passes turning motion along to whatever it joins. */
+	bool drivesLink() const { return type == kPartBelt; }
 
 	/** Whether a belt can be strung around this part. */
 	bool takesBelt() const { return beltAnchorSize > 0; }

@@ -126,7 +126,9 @@ void Simulation::computeDrive(const Common::Array<Part> &parts, Common::Array<in
 		for (uint i = 0; i < parts.size(); i++) {
 			const Part &belt = parts[i];
 
-			if (!belt.isLink() || belt.linkA < 0 || belt.linkB < 0)
+			// Only a belt passes turning motion on. A rope pulls, which is
+			// a different matter.
+			if (!belt.drivesLink() || belt.linkA < 0 || belt.linkB < 0)
 				continue;
 
 			if ((uint)belt.linkA >= parts.size() || (uint)belt.linkB >= parts.size())

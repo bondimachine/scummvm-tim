@@ -200,19 +200,29 @@ void Renderer::beltAnchor(const Part &part, int &x, int &y) const {
 
 void Renderer::drawLinks(Graphics::Surface &dest, const Common::Array<Part> &parts, byte color) {
 	for (uint i = 0; i < parts.size(); i++) {
-		const Part &belt = parts[i];
+		const Part &link = parts[i];
 
-		if (!belt.isLink() || belt.linkA < 0 || belt.linkB < 0)
+		if (!link.isLink() || link.linkA < 0 || link.linkB < 0)
 			continue;
 
-		if ((uint)belt.linkA >= parts.size() || (uint)belt.linkB >= parts.size()) {
-			warning("Renderer: belt %d joins parts %d and %d, which are out of range",
-					i, belt.linkA, belt.linkB);
+		if ((uint)link.linkA >= parts.size() || (uint)link.linkB >= parts.size()) {
+			warning("Renderer: link %d joins parts %d and %d, which are out of range",
+					i, link.linkA, link.linkB);
 			continue;
 		}
 
-		const Part &from = parts[belt.linkA];
-		const Part &to = parts[belt.linkB];
+		const Part &from = parts[link.linkA];
+		const Part &to = parts[link.linkB];
+
+		if (!link.drivesLink()) {
+			// A rope is a single line between the points it is tied on to.
+			// Where it runs over a pulley is not worked out yet.
+			dest.drawLine(from.x + _originX + from.ropeAnchorX,
+						  from.y + _originY + from.ropeAnchorY,
+						  to.x + _originX + to.ropeAnchorX,
+						  to.y + _originY + to.ropeAnchorY, color);
+			continue;
+		}
 
 		int x1, y1, x2, y2;
 
