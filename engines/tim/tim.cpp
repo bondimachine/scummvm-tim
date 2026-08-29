@@ -27,6 +27,9 @@
 #include "common/textconsole.h"
 #include "common/util.h"
 
+#include "common/file.h"
+#include "image/bmp.h"
+
 #include "engines/util.h"
 
 #include "graphics/cursorman.h"
@@ -50,8 +53,28 @@ static const byte kBackgroundB = 0xa0;
 /** Parts snap to this grid, which is what every shipped puzzle lines up to. */
 static const int kPlacementGrid = 8;
 
-/** Where the playfield ends and the parts bin begins. */
-static const int kPlayfieldBottom = kScreenHeight - kBinHeight;
+/**
+ * Geometry of the score panels, measured from SCORE1.BMP. Each panel carries
+ * a row of windows the digit wheels show through, all of them 24 pixels wide
+ * and 32 apart; the SCORE panel has six and each bonus panel has four.
+ */
+static const int kScorePanelX[3] = {0, 264, 440};
+static const int kScoreDigitCount[3] = {6, 4, 4};
+static const int kScoreFirstWindowX[3] = {45, 29, 29};
+static const int kScoreWindowPitch = 32;
+static const int kScoreWindowY = 19;
+static const int kScoreWindowW = 24;
+static const int kScoreWindowH = 26;
+
+/**
+ * SCORE2.BMP holds two windows onto one cyclic strip of digits, twenty one
+ * pixels apart. The first frame runs nine, nought, one, two, three, four,
+ * five and the second four through nought, so between them every digit can
+ * be shown. These offsets are the glyph centres measured off the artwork.
+ */
+static const int kDigitPitch = 21;
+static const int kDigitZeroCentre = 41; ///< of "0" in the first frame
+static const int kDigitSixCentre = 62;  ///< of "6" in the second frame
 
 /** Height of the caption bar along the top. */
 static const int kStatusHeight = 12;
@@ -83,13 +106,18 @@ static const byte kCursorPalette[] = {
 
 TimEngine::TimEngine(OSystem *syst, const TimGameDescription *gameDesc) :
 		Engine(syst), _gameDescription(gameDesc), _archive(nullptr), _renderer(nullptr),
-		_level(nullptr), _transparentColor(0), _backgroundColor(0), _levelIndex(0),
-		_placedFirst(0), _heldSlot(-1), _mode(kModeBuild), _quit(false) {
+		_level(nullptr), _icons(nullptr), _scorePanels(nullptr), _scoreDigits(nullptr),
+		_transparentColor(0), _backgroundColor(0), _levelIndex(0),
+		_placedFirst(0), _heldSlot(-1), _binScroll(0), _mode(kModeBuild), _quit(false) {
 }
 
 TimEngine::~TimEngine() {
 	_screen.free();
+	_playfield.free();
 
+	delete _icons;
+	delete _scorePanels;
+	delete _scoreDigits;
 	delete _level;
 	delete _renderer;
 
@@ -148,6 +176,36 @@ bool TimEngine::loadGamePalette() {
 	return true;
 }
 
+bool TimEngine::loadInterfaceArt() {
+	static const char *const names[] = {"ICONS.BMP", "SCORE1.BMP", "SCORE2.BMP"};
+	Bitmap **targets[] = {&_icons, &_scorePanels, &_scoreDigits};
+
+	for (uint i = 0; i < ARRAYSIZE(names); i++) {
+		Common::SeekableReadStream *stream =
+			_archive->createReadStreamForMember(Common::Path(names[i]));
+
+		if (!stream) {
+			warning("TimEngine: the archive is missing %s", names[i]);
+			return false;
+		}
+
+		Bitmap *bitmap = new Bitmap();
+		const bool ok = bitmap->load(*stream, _transparentColor);
+
+		delete stream;
+
+		if (!ok) {
+			warning("TimEngine: could not decode %s", names[i]);
+			delete bitmap;
+			return false;
+		}
+
+		*targets[i] = bitmap;
+	}
+
+	return true;
+}
+
 void TimEngine::findLevels() {
 	Common::ArchiveMemberList members;
 
@@ -170,6 +228,7 @@ void TimEngine::layOutLevel() {
 	_parts.clear();
 	_bin.clear();
 	_heldSlot = -1;
+	_binScroll = 0;
 	_mode = kModeBuild;
 
 	const Common::Array<Part> &parts = _level->parts();
@@ -201,10 +260,9 @@ void TimEngine::layOutLevel() {
 		slot.part = part;
 		slot.count = 1;
 
-		// Belts and ropes join two parts rather than standing on their own,
-		// so they have no artwork to show here.
-		if (!part.isLink())
-			slot.image = _renderer->spriteForPart(part);
+		// The bin shows the game's own icon for a part rather than the part
+		// itself, which is also the only artwork belts and ropes have.
+		slot.image = _icons->frame(part.type);
 
 		_bin.push_back(slot);
 	}
@@ -251,16 +309,23 @@ bool TimEngine::showLevel(uint index) {
 	return true;
 }
 
-int TimEngine::slotAtBinPosition(int x) const {
-	int left = 4;
+int TimEngine::binSlotHeight(uint slot) const {
+	const Graphics::Surface *image = (slot < _bin.size()) ? _bin[slot].image : nullptr;
+
+	// Enough room for the icon plus the count printed underneath it.
+	return MAX<int>(image ? image->h : 0, 16) + 12;
+}
+
+int TimEngine::slotAtBinPosition(int y) const {
+	int top = 2 - _binScroll;
 
 	for (uint i = 0; i < _bin.size(); i++) {
-		const int width = MAX<int>(_bin[i].image ? _bin[i].image->w : 0, 32);
+		const int height = binSlotHeight(i);
 
-		if (x >= left && x < left + width)
+		if (y >= top && y < top + height)
 			return (int)i;
 
-		left += width + 6;
+		top += height;
 	}
 
 	return -1;
@@ -322,7 +387,7 @@ void TimEngine::returnPartToBin(int index) {
 }
 
 void TimEngine::startMachine() {
-	_simulation.build(*_renderer, *_level, _parts);
+	_simulation.build(*_renderer, *_level, _parts, kPlayfieldWidth, kPlayfieldHeight);
 	_mode = kModeRun;
 	_heldSlot = -1;
 }
@@ -332,39 +397,121 @@ void TimEngine::stopMachine() {
 }
 
 void TimEngine::drawPartsBin() {
-	const byte frameColor = _palette.findBestColor(255, 255, 255);
-	const byte backColor = _palette.findBestColor(0, 0, 170);
-	const byte pickedColor = _palette.findBestColor(255, 255, 85);
+	// The original paints the bin column a pale cyan, which the icons are
+	// drawn to sit on; several of them are dark and vanish against anything
+	// darker.
+	const byte backColor = _palette.findBestColor(85, 255, 255);
+	const byte inkColor = _palette.findBestColor(0, 0, 0);
+	const byte pickedColor = _palette.findBestColor(170, 0, 0);
+	const byte spentColor = _palette.findBestColor(85, 85, 85);
 
-	_screen.fillRect(Common::Rect(0, kPlayfieldBottom, kScreenWidth, kScreenHeight), backColor);
-	_screen.hLine(0, kPlayfieldBottom, kScreenWidth - 1, frameColor);
+	const Common::Rect column(kPlayfieldWidth, 0, kScreenWidth, kPlayfieldHeight);
+
+	_screen.fillRect(column, backColor);
+	_screen.vLine(kPlayfieldWidth, 0, kPlayfieldHeight - 1, inkColor);
 
 	const Graphics::Font *font = FontMan.getFontByUsage(Graphics::FontManager::kGUIFont);
 
-	int x = 4;
+	int top = 2 - _binScroll;
 
-	for (uint i = 0; i < _bin.size() && x < kScreenWidth; i++) {
-		const Graphics::Surface *image = _bin[i].image;
-		const int width = MAX<int>(image ? image->w : 0, 32);
+	for (uint i = 0; i < _bin.size(); i++) {
+		const int height = binSlotHeight(i);
 
-		if (image && _bin[i].count)
-			_renderer->blit(_screen, *image, x, kPlayfieldBottom + 6);
-
-		if ((int)i == _heldSlot)
-			_screen.frameRect(Common::Rect(x - 2, kPlayfieldBottom + 3,
-										   x + width + 2, kScreenHeight - 12), pickedColor);
-
-		if (font) {
+		if (top + height > 0 && top < kPlayfieldHeight) {
+			const Graphics::Surface *image = _bin[i].image;
 			// A belt has to be strung between two parts, which is not
 			// supported yet, so its slot is shown but cannot be picked up.
 			const bool usable = _bin[i].count && !_bin[i].part.isLink();
-			const Common::String count = Common::String::format("%d", _bin[i].count);
 
-			font->drawString(&_screen, count, x, kScreenHeight - font->getFontHeight() - 2,
-							 width, usable ? frameColor : backColor + 1);
+			if (image && _bin[i].count) {
+				const int x = kPlayfieldWidth + (kBinWidth - image->w) / 2;
+
+				_renderer->blit(_screen, *image, x, top + 2);
+			}
+
+			if ((int)i == _heldSlot) {
+				_screen.frameRect(Common::Rect(kPlayfieldWidth + 2, top,
+											   kScreenWidth - 2, top + height - 2), pickedColor);
+			}
+
+			if (font) {
+				const Common::String count = Common::String::format("%d", _bin[i].count);
+
+				font->drawString(&_screen, count, kPlayfieldWidth, top + height - 12,
+								 kBinWidth - 4, usable ? inkColor : spentColor,
+								 Graphics::kTextAlignRight);
+			}
 		}
 
-		x += width + 6;
+		top += height;
+	}
+
+	// Clip anything that scrolled past the score bar.
+	if (top > kPlayfieldHeight)
+		_screen.fillRect(Common::Rect(kPlayfieldWidth + 1, kPlayfieldHeight,
+									  kScreenWidth, kPlayfieldHeight), backColor);
+}
+
+void TimEngine::drawNumber(uint value, int digits, int x, int y) {
+	for (int i = digits - 1; i >= 0; i--) {
+		const uint digit = value % 10;
+
+		value /= 10;
+
+		// Digits nought to five sit in the first window onto the wheel and
+		// the rest in the second.
+		const uint frame = (digit < 6) ? 0 : 1;
+		const int centre = (digit < 6) ? (kDigitZeroCentre + kDigitPitch * digit)
+									   : (kDigitSixCentre + kDigitPitch * (digit - 6));
+		const Graphics::Surface *strip = _scoreDigits->frame(frame);
+
+		if (!strip)
+			continue;
+
+		const int windowX = x + i * kScoreWindowPitch;
+		int sourceTop = centre - kScoreWindowH / 2;
+
+		sourceTop = CLIP(sourceTop, 0, strip->h - kScoreWindowH);
+
+		for (int row = 0; row < kScoreWindowH; row++) {
+			const int destY = y + row;
+
+			if (destY < 0 || destY >= kScreenHeight)
+				continue;
+
+			const byte *src = (const byte *)strip->getBasePtr(0, sourceTop + row);
+			byte *dst = (byte *)_screen.getBasePtr(0, destY);
+
+			for (int col = 0; col < kScoreWindowW; col++) {
+				const int destX = windowX + col;
+
+				if (destX >= 0 && destX < kScreenWidth && src[col] != _transparentColor)
+					dst[destX] = src[col];
+			}
+		}
+	}
+}
+
+void TimEngine::drawScoreBar() {
+	const byte backColor = _palette.findBestColor(0, 0, 0);
+
+	_screen.fillRect(Common::Rect(0, kPlayfieldHeight, kScreenWidth, kScreenHeight), backColor);
+
+	if (!_scorePanels || !_scoreDigits)
+		return;
+
+	// SCORE is not kept yet; the two bonus figures come from the puzzle.
+	const uint values[3] = {0, _level ? (uint)_level->bonus1() : 0u, _level ? (uint)_level->bonus2() : 0u};
+
+	for (uint panel = 0; panel < 3; panel++) {
+		const int left = kScorePanelX[panel];
+
+		drawNumber(values[panel], kScoreDigitCount[panel],
+				   left + kScoreFirstWindowX[panel], kPlayfieldHeight + kScoreWindowY);
+
+		// The panel art frames the wheels, so it goes on top of them.
+		if (const Graphics::Surface *art = _scorePanels->frame(panel))
+			_renderer->blit(_screen, *art, left, kPlayfieldHeight);
 	}
 }
 
@@ -377,7 +524,7 @@ void TimEngine::drawStatusText() {
 	const byte textColor = _palette.findBestColor(255, 255, 255);
 	const byte backColor = _palette.findBestColor(0, 0, 0);
 
-	_screen.fillRect(Common::Rect(0, 0, kScreenWidth, kStatusHeight), backColor);
+	_screen.fillRect(Common::Rect(0, 0, kPlayfieldWidth, kStatusHeight), backColor);
 
 	Common::String caption;
 
@@ -399,12 +546,12 @@ void TimEngine::drawStatusText() {
 		break;
 	}
 
-	font->drawString(&_screen, caption, 2, 1, kScreenWidth - 4, textColor);
+	font->drawString(&_screen, caption, 2, 1, kPlayfieldWidth - 4, textColor);
 
 	// The goal text sits just under the caption while the player is building.
 	if (_mode == kModeBuild && !_level->goal().empty()) {
-		_screen.fillRect(Common::Rect(0, kStatusHeight, kScreenWidth, kStatusHeight * 2), backColor);
-		font->drawString(&_screen, _level->goal(), 2, kStatusHeight + 1, kScreenWidth - 4, textColor);
+		_screen.fillRect(Common::Rect(0, kStatusHeight, kPlayfieldWidth, kStatusHeight * 2), backColor);
+		font->drawString(&_screen, _level->goal(), 2, kStatusHeight + 1, kPlayfieldWidth - 4, textColor);
 	}
 }
 
@@ -420,9 +567,9 @@ void TimEngine::drawSolvedBanner() {
 	const byte inkColor = _palette.findBestColor(255, 255, 85);
 	const byte backColor = _palette.findBestColor(0, 0, 0);
 	const int height = font->getFontHeight() * 3;
-	const int top = (kPlayfieldBottom - height) / 2;
+	const int top = (kPlayfieldHeight - height) / 2;
 
-	Common::Rect banner(kScreenWidth / 4, top, kScreenWidth * 3 / 4, top + height);
+	Common::Rect banner(kPlayfieldWidth / 4, top, kPlayfieldWidth * 3 / 4, top + height);
 
 	_screen.fillRect(banner, backColor);
 	_screen.frameRect(banner, inkColor);
@@ -432,7 +579,7 @@ void TimEngine::drawSolvedBanner() {
 }
 
 void TimEngine::drawHeldPart() {
-	if (_heldSlot < 0 || _mouse.y >= kPlayfieldBottom)
+	if (_heldSlot < 0 || _mouse.x >= kPlayfieldWidth || _mouse.y >= kPlayfieldHeight)
 		return;
 
 	const Graphics::Surface *image = _bin[_heldSlot].image;
@@ -450,35 +597,48 @@ void TimEngine::drawHeldPart() {
 					_bin[_heldSlot].part.flipHoriz(), _bin[_heldSlot].part.flipVert());
 }
 
-void TimEngine::redraw() {
-	_screen.fillRect(Common::Rect(kScreenWidth, kPlayfieldBottom), _backgroundColor);
+void TimEngine::drawPlayfield() {
+	_playfield.fillRect(Common::Rect(kPlayfieldWidth, kPlayfieldHeight), _backgroundColor);
 
-	if (_level) {
-		if (_mode == kModeBuild) {
-			_renderer->drawParts(_screen, _parts);
-			drawHeldPart();
-		} else {
-			_renderer->drawParts(_screen, _parts, kDrawScenery);
+	if (!_level)
+		return;
 
-			const Common::Array<Body> &bodies = _simulation.bodies();
-
-			for (uint i = 0; i < bodies.size(); i++) {
-				const Body &body = bodies[i];
-
-				if (!body.active)
-					continue;
-
-				const Bitmap *bitmap = _renderer->bitmapForPart(body.type);
-				const Graphics::Surface *sprite = bitmap ? bitmap->frame(body.appearance) : nullptr;
-
-				if (sprite)
-					_renderer->blit(_screen, *sprite, (int)body.x - sprite->w / 2,
-									(int)body.y - sprite->h / 2);
-			}
-		}
+	if (_mode == kModeBuild) {
+		_renderer->drawParts(_playfield, _parts);
+		return;
 	}
 
+	_renderer->drawParts(_playfield, _parts, kDrawScenery);
+
+	const Common::Array<Body> &bodies = _simulation.bodies();
+
+	for (uint i = 0; i < bodies.size(); i++) {
+		const Body &body = bodies[i];
+
+		if (!body.active)
+			continue;
+
+		const Bitmap *bitmap = _renderer->bitmapForPart(body.type);
+		const Graphics::Surface *sprite = bitmap ? bitmap->frame(body.appearance) : nullptr;
+
+		if (sprite)
+			_renderer->blit(_playfield, *sprite, (int)body.x - sprite->w / 2,
+							(int)body.y - sprite->h / 2);
+	}
+}
+
+void TimEngine::redraw() {
+	drawPlayfield();
+
+	_screen.copyRectToSurface(_playfield, 0, 0,
+							  Common::Rect(kPlayfieldWidth, kPlayfieldHeight));
+
+	// The held part follows the pointer over the playfield, so it is drawn
+	// on the screen rather than into the playfield the simulation reads.
+	drawHeldPart();
+
 	drawPartsBin();
+	drawScoreBar();
 	drawStatusText();
 	drawSolvedBanner();
 
@@ -502,14 +662,31 @@ void TimEngine::handleEvent(const Common::Event &event) {
 		if (_mode != kModeBuild)
 			break;
 
-		if (_mouse.y >= kPlayfieldBottom) {
-			const int slot = slotAtBinPosition(_mouse.x);
+		if (_mouse.x >= kPlayfieldWidth) {
+			if (_mouse.y < kPlayfieldHeight) {
+				const int slot = slotAtBinPosition(_mouse.y);
 
-			_heldSlot = (slot >= 0 && _bin[slot].count && !_bin[slot].part.isLink()) ? slot : -1;
-		} else if (_heldSlot >= 0) {
+				_heldSlot = (slot >= 0 && _bin[slot].count && !_bin[slot].part.isLink())
+							? slot : -1;
+			}
+		} else if (_mouse.y < kPlayfieldHeight && _heldSlot >= 0) {
 			placeHeldPart(_mouse.x, _mouse.y);
 		}
 		break;
+
+	case Common::EVENT_WHEELUP:
+		_binScroll = MAX(_binScroll - 16, 0);
+		break;
+
+	case Common::EVENT_WHEELDOWN: {
+		int total = 0;
+
+		for (uint i = 0; i < _bin.size(); i++)
+			total += binSlotHeight(i);
+
+		_binScroll = CLIP(_binScroll + 16, 0, MAX(total - kPlayfieldHeight + 4, 0));
+		break;
+	}
 
 	case Common::EVENT_RBUTTONDOWN:
 		_mouse = event.mouse;
@@ -519,7 +696,7 @@ void TimEngine::handleEvent(const Common::Event &event) {
 
 		if (_heldSlot >= 0) {
 			_heldSlot = -1;
-		} else {
+		} else if (_mouse.x < kPlayfieldWidth && _mouse.y < kPlayfieldHeight) {
 			const int index = placedPartAt(_mouse.x, _mouse.y);
 
 			if (index >= 0)
@@ -588,7 +765,11 @@ Common::Error TimEngine::run() {
 		return Common::Error(Common::kNoGameDataFoundError, "The archive holds no puzzles");
 
 	_screen.create(kScreenWidth, kScreenHeight, Graphics::PixelFormat::createFormatCLUT8());
+	_playfield.create(kPlayfieldWidth, kPlayfieldHeight, Graphics::PixelFormat::createFormatCLUT8());
 	_renderer = new Renderer(*_archive, _transparentColor);
+
+	if (!loadInterfaceArt())
+		return Common::Error(Common::kReadingFailed, "Could not read the interface artwork");
 
 	CursorMan.replaceCursor(kArrowCursor, 11, 16, 0, 0, 0);
 	CursorMan.replaceCursorPalette(kCursorPalette, 0, 3);

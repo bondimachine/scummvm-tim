@@ -37,6 +37,7 @@
 
 namespace Tim {
 
+class Bitmap;
 class Console;
 class Renderer;
 class TimArchive;
@@ -45,8 +46,15 @@ class TimArchive;
 static const int kScreenWidth = 640;
 static const int kScreenHeight = 480;
 
-/** Height of the strip along the bottom that holds the parts bin. */
-static const int kBinHeight = 64;
+/**
+ * Screen furniture, laid out the way the original game does it: the puzzle
+ * fills the top left, the parts bin is a column down the right hand side, and
+ * the score and bonus panels run along the bottom.
+ */
+static const int kScoreHeight = 69; ///< the height of SCORE1.BMP
+static const int kBinWidth = 64;
+static const int kPlayfieldWidth = kScreenWidth - kBinWidth;
+static const int kPlayfieldHeight = kScreenHeight - kScoreHeight;
 
 /** One kind of part waiting in the bin, and how many of it are left. */
 struct BinSlot {
@@ -94,8 +102,11 @@ private:
 	/** Split a freshly loaded puzzle into the board and the parts bin. */
 	void layOutLevel();
 
+	bool loadInterfaceArt();
+
 	// Building
-	int slotAtBinPosition(int x) const;
+	int slotAtBinPosition(int y) const;
+	int binSlotHeight(uint slot) const;
 	int placedPartAt(int x, int y) const;
 	void placeHeldPart(int x, int y);
 	void returnPartToBin(int index);
@@ -105,7 +116,10 @@ private:
 	void stopMachine();
 
 	void redraw();
+	void drawPlayfield();
 	void drawPartsBin();
+	void drawScoreBar();
+	void drawNumber(uint value, int digits, int x, int y);
 	void drawStatusText();
 	void drawSolvedBanner();
 	void drawHeldPart();
@@ -119,6 +133,12 @@ private:
 	Simulation _simulation;
 
 	Graphics::Surface _screen;
+	Graphics::Surface _playfield;
+
+	/** The game's own interface artwork. */
+	Bitmap *_icons;
+	Bitmap *_scorePanels;
+	Bitmap *_scoreDigits;
 	Graphics::Palette _palette;
 	byte _transparentColor;
 	byte _backgroundColor;
@@ -133,6 +153,7 @@ private:
 
 	Common::Array<BinSlot> _bin;
 	int _heldSlot;
+	int _binScroll;
 
 	GameMode _mode;
 	Common::Point _mouse;

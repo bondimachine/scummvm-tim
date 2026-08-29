@@ -88,7 +88,7 @@ Part::Part() :
 }
 
 Level::Level() :
-		_format(kFormatUnknown), _airPressure(0), _gravity(0),
+		_format(kFormatUnknown), _bonus1(0), _bonus2(0), _airPressure(0), _gravity(0),
 		_originX(0), _originY(0), _music(0) {
 }
 
@@ -145,8 +145,8 @@ bool Level::loadTim1(Common::SeekableReadStream &stream, uint16 magic1, uint16 m
 	_title = stream.readString();
 	_goal = stream.readString();
 
-	stream.readUint16LE(); // first bonus
-	stream.readUint16LE(); // second bonus
+	_bonus1 = stream.readUint16LE();
+	_bonus2 = stream.readUint16LE();
 	_airPressure = stream.readSint16LE();
 	_gravity = stream.readSint16LE();
 	_originX = -stream.readSint16LE();
@@ -185,8 +185,8 @@ bool Level::loadTim1Demo(Common::SeekableReadStream &stream) {
 	_title = stream.readString();
 	_goal = stream.readString();
 
-	stream.readUint16LE(); // first bonus
-	stream.readUint16LE(); // second bonus
+	_bonus1 = stream.readUint16LE();
+	_bonus2 = stream.readUint16LE();
 	_airPressure = stream.readSint16LE();
 	_gravity = stream.readSint16LE();
 	_originX = -stream.readSint16LE();
@@ -277,6 +277,8 @@ bool Level::load(Common::SeekableReadStream &stream) {
 	_parts.clear();
 	_hints.clear();
 	_format = kFormatUnknown;
+	_bonus1 = 0;
+	_bonus2 = 0;
 	// Every shipped puzzle uses this, and TIM2 has no field for it.
 	_originX = 8;
 	_originY = 8;

@@ -87,15 +87,16 @@ int8 Simulation::beltAt(int x, int y) const {
 	return _belt[y * _width + x];
 }
 
-void Simulation::build(Renderer &renderer, const Level &level, const Common::Array<Part> &parts) {
+void Simulation::build(Renderer &renderer, const Level &level, const Common::Array<Part> &parts,
+					   int width, int height) {
 	freeMasks();
 
 	_bodies.clear();
 	_hoops.clear();
 	_won = false;
 
-	_width = 640;
-	_height = 480;
+	_width = width;
+	_height = height;
 
 	_gravity = kBaseGravity * (level.gravity() / kNormalGravity);
 

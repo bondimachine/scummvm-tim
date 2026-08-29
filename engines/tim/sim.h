@@ -68,7 +68,8 @@ public:
 	 * @param level     supplies gravity, air pressure and the playfield origin
 	 * @param parts     everything on the board, including parts the player placed
 	 */
-	void build(Renderer &renderer, const Level &level, const Common::Array<Part> &parts);
+	void build(Renderer &renderer, const Level &level, const Common::Array<Part> &parts,
+			   int width, int height);
 
 	/** Advance one frame. */
 	void tick();

@@ -145,6 +145,8 @@ public:
 	const Common::String &goal() const { return _goal; }
 	const Common::Array<Part> &parts() const { return _parts; }
 	const Common::Array<Hint> &hints() const { return _hints; }
+	uint16 bonus1() const { return _bonus1; }
+	uint16 bonus2() const { return _bonus2; }
 	int16 airPressure() const { return _airPressure; }
 	int16 gravity() const { return _gravity; }
 	uint16 music() const { return _music; }
@@ -167,6 +169,8 @@ private:
 	LevelFormat _format;
 	Common::String _title;
 	Common::String _goal;
+	uint16 _bonus1;
+	uint16 _bonus2;
 	int16 _airPressure;
 	int16 _gravity;
 	int16 _originX;
