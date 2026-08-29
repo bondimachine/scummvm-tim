@@ -39,6 +39,7 @@ private:
 	bool cmdParts(int argc, const char **argv);
 	bool cmdListArchive(int argc, const char **argv);
 	bool cmdBitmap(int argc, const char **argv);
+	bool cmdSounds(int argc, const char **argv);
 
 	TimEngine *_engine;
 };

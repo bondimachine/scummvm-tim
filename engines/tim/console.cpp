@@ -29,6 +29,7 @@
 #include "tim/image.h"
 #include "tim/level.h"
 #include "tim/resource.h"
+#include "tim/sound.h"
 #include "tim/tim.h"
 
 namespace Tim {
@@ -39,6 +40,7 @@ Console::Console(TimEngine *engine) : GUI::Debugger(), _engine(engine) {
 	registerCmd("parts", WRAP_METHOD(Console, cmdParts));
 	registerCmd("archive", WRAP_METHOD(Console, cmdListArchive));
 	registerCmd("bitmap", WRAP_METHOD(Console, cmdBitmap));
+	registerCmd("sounds", WRAP_METHOD(Console, cmdSounds));
 }
 
 Console::~Console() {
@@ -126,6 +128,35 @@ bool Console::cmdListArchive(int argc, const char **argv) {
 		debugPrintf("%s\n", (*it)->getFileName().c_str());
 
 	debugPrintf("%d entries\n", (int)members.size());
+
+	return true;
+}
+
+bool Console::cmdSounds(int argc, const char **argv) {
+	SoundBank &bank = _engine->sounds();
+	const Common::Array<uint16> &ids = bank.ids();
+
+	if (ids.empty()) {
+		debugPrintf("The sound bank is empty\n");
+		return true;
+	}
+
+	for (uint i = 0; i < ids.size(); i++) {
+		const uint16 id = ids[i];
+		uint32 size = 0;
+		byte *data = bank.loadSound(id, size);
+
+		debugPrintf("%5d  %-10s %-6s %6d bytes%s\n", id, bank.nameFor(id).c_str(),
+					SoundBank::isMusic(id) ? "music" : "effect", size,
+					data ? "" : "  (WOULD NOT UNPACK)");
+
+		free(data);
+	}
+
+	debugPrintf("%d sound(s)\n", (int)ids.size());
+
+	if (_engine->level())
+		debugPrintf("this puzzle asks for track %d\n", _engine->level()->music());
 
 	return true;
 }

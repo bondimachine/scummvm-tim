@@ -5,9 +5,11 @@ MODULE_OBJS = \
 	gfx.o \
 	image.o \
 	level.o \
+	lzhuf.o \
 	metaengine.o \
 	resource.o \
 	sim.o \
+	sound.o \
 	tim.o
 
 # This module can be built as a plugin

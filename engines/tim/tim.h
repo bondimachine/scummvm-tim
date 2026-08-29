@@ -34,6 +34,7 @@
 #include "tim/detection.h"
 #include "tim/level.h"
 #include "tim/sim.h"
+#include "tim/sound.h"
 
 namespace Tim {
 
@@ -95,6 +96,7 @@ public:
 	const char *getGameStringId() const { return _gameDescription->desc.gameId; }
 
 	TimArchive *archive() const { return _archive; }
+	SoundBank &sounds() { return _sounds; }
 	const Graphics::Palette &palette() const { return _palette; }
 
 	/** The puzzle currently on screen, or nullptr before one is loaded. */
@@ -160,6 +162,7 @@ private:
 	Renderer *_renderer;
 	Level *_level;
 	Simulation _simulation;
+	SoundBank _sounds;
 
 	Graphics::Surface _screen;
 	Graphics::Surface _playfield;

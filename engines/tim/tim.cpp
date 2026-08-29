@@ -1168,6 +1168,9 @@ Common::Error TimEngine::run() {
 
 	g_system->getPaletteManager()->setPalette(_palette);
 
+	// The sound bank is not needed to play, so a missing one is not fatal.
+	_sounds.open(*_archive, "TIM.SX");
+
 	findLevels();
 
 	if (_levelNames.empty())
