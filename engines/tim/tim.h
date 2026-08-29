@@ -65,11 +65,23 @@ struct BinSlot {
 	BinSlot() : count(0), image(nullptr) {}
 };
 
+/** Height of the strip at the top of the bin column holding the controls. */
+static const int kBinHeaderHeight = 42;
+
 /** What the player is doing right now. */
 enum GameMode {
 	kModeBuild = 0, ///< placing parts
 	kModeRun,       ///< the machine is running
 	kModeSolved     ///< the machine ran and the puzzle was solved
+};
+
+/** The controls the player can press, and what the pointer is over. */
+enum Button {
+	kButtonNone = 0,
+	kButtonPlay,
+	kButtonStop,
+	kButtonReplay,
+	kButtonAdvance
 };
 
 class TimEngine : public Engine {
@@ -104,6 +116,15 @@ private:
 
 	bool loadInterfaceArt();
 
+	// Controls
+	Common::Rect playButtonRect() const;
+	Common::Rect stopButtonRect() const;
+	Common::Rect dialogRect() const;
+	Common::Rect replayButtonRect() const;
+	Common::Rect advanceButtonRect() const;
+	Button buttonAt(int x, int y) const;
+	void pressButton(Button button);
+
 	// Building
 	int slotAtBinPosition(int y) const;
 	int binSlotHeight(uint slot) const;
@@ -124,7 +145,11 @@ private:
 	void drawScoreBar();
 	void drawNumber(uint value, int digits, int x, int y);
 	void drawStatusText();
-	void drawSolvedBanner();
+	void drawControls();
+	void drawSolvedDialog();
+	void fillDithered(const Common::Rect &box, byte first, byte second);
+	void drawDialogFrame(const Common::Rect &box);
+	void drawDialogButton(const Common::Rect &box, const Common::String &label, bool hot);
 	void drawHeldPart();
 	void drawPendingBelt();
 	void handleEvent(const Common::Event &event);
@@ -143,6 +168,7 @@ private:
 	Bitmap *_icons;
 	Bitmap *_scorePanels;
 	Bitmap *_scoreDigits;
+	Bitmap *_controlPanel;
 	Graphics::Palette _palette;
 	byte _transparentColor;
 	byte _backgroundColor;
@@ -164,6 +190,9 @@ private:
 
 	GameMode _mode;
 	Common::Point _mouse;
+
+	/** The control the pointer is holding down, so it can be drawn pressed. */
+	Button _heldButton;
 	bool _quit;
 };
 

@@ -50,6 +50,15 @@ static const byte kBackgroundR = 0x00;
 static const byte kBackgroundG = 0xa0;
 static const byte kBackgroundB = 0xa0;
 
+/**
+ * Frames of CP.BMP. The control panel artwork holds each button twice, once
+ * as it sits and once as it looks pressed.
+ */
+static const uint kFramePlay = 16;
+static const uint kFramePlayPressed = 17;
+static const uint kFrameStop = 18;
+static const uint kFrameStopPressed = 19;
+
 /** Parts snap to this grid, which is what every shipped puzzle lines up to. */
 static const int kPlacementGrid = 8;
 
@@ -107,9 +116,10 @@ static const byte kCursorPalette[] = {
 TimEngine::TimEngine(OSystem *syst, const TimGameDescription *gameDesc) :
 		Engine(syst), _gameDescription(gameDesc), _archive(nullptr), _renderer(nullptr),
 		_level(nullptr), _icons(nullptr), _scorePanels(nullptr), _scoreDigits(nullptr),
+		_controlPanel(nullptr),
 		_transparentColor(0), _backgroundColor(0), _levelIndex(0),
 		_placedFirst(0), _heldSlot(-1), _binScroll(0), _beltFrom(-1),
-		_mode(kModeBuild), _quit(false) {
+		_mode(kModeBuild), _heldButton(kButtonNone), _quit(false) {
 }
 
 TimEngine::~TimEngine() {
@@ -119,6 +129,7 @@ TimEngine::~TimEngine() {
 	delete _icons;
 	delete _scorePanels;
 	delete _scoreDigits;
+	delete _controlPanel;
 	delete _level;
 	delete _renderer;
 
@@ -178,8 +189,8 @@ bool TimEngine::loadGamePalette() {
 }
 
 bool TimEngine::loadInterfaceArt() {
-	static const char *const names[] = {"ICONS.BMP", "SCORE1.BMP", "SCORE2.BMP"};
-	Bitmap **targets[] = {&_icons, &_scorePanels, &_scoreDigits};
+	static const char *const names[] = {"ICONS.BMP", "SCORE1.BMP", "SCORE2.BMP", "CP.BMP"};
+	Bitmap **targets[] = {&_icons, &_scorePanels, &_scoreDigits, &_controlPanel};
 
 	for (uint i = 0; i < ARRAYSIZE(names); i++) {
 		Common::SeekableReadStream *stream =
@@ -207,6 +218,32 @@ bool TimEngine::loadInterfaceArt() {
 	return true;
 }
 
+/**
+ * The puzzles are named L1 to L87, so ordering them by name would put L10
+ * straight after L1. Order by the number instead.
+ */
+static uint puzzleNumber(const Common::String &name) {
+	uint number = 0;
+
+	for (uint i = 0; i < name.size(); i++) {
+		if (Common::isDigit(name[i]))
+			number = number * 10 + (name[i] - '0');
+		else if (number)
+			break;
+	}
+
+	return number;
+}
+
+struct PuzzleOrder {
+	bool operator()(const Common::String &a, const Common::String &b) const {
+		const uint left = puzzleNumber(a);
+		const uint right = puzzleNumber(b);
+
+		return (left != right) ? (left < right) : (a < b);
+	}
+};
+
 void TimEngine::findLevels() {
 	Common::ArchiveMemberList members;
 
@@ -220,7 +257,7 @@ void TimEngine::findLevels() {
 			_levelNames.push_back(name);
 	}
 
-	Common::sort(_levelNames.begin(), _levelNames.end());
+	Common::sort(_levelNames.begin(), _levelNames.end(), PuzzleOrder());
 
 	debugC(1, kDebugLevel, "Found %d puzzles in the archive", (int)_levelNames.size());
 }
@@ -231,6 +268,7 @@ void TimEngine::layOutLevel() {
 	_heldSlot = -1;
 	_binScroll = 0;
 	_beltFrom = -1;
+	_heldButton = kButtonNone;
 	_mode = kModeBuild;
 
 	const Common::Array<Part> &parts = _level->parts();
@@ -311,6 +349,82 @@ bool TimEngine::showLevel(uint index) {
 	return true;
 }
 
+Common::Rect TimEngine::playButtonRect() const {
+	return Common::Rect(kPlayfieldWidth + 7, 4, kPlayfieldWidth + 31, 38);
+}
+
+Common::Rect TimEngine::stopButtonRect() const {
+	return Common::Rect(kPlayfieldWidth + 35, 10, kPlayfieldWidth + 59, 33);
+}
+
+Common::Rect TimEngine::dialogRect() const {
+	const int width = 320;
+	const int height = 132;
+
+	return Common::Rect((kPlayfieldWidth - width) / 2, (kPlayfieldHeight - height) / 2,
+						(kPlayfieldWidth + width) / 2, (kPlayfieldHeight + height) / 2);
+}
+
+Common::Rect TimEngine::replayButtonRect() const {
+	const Common::Rect box = dialogRect();
+
+	return Common::Rect(box.left + 36, box.bottom - 36, box.left + 136, box.bottom - 14);
+}
+
+Common::Rect TimEngine::advanceButtonRect() const {
+	const Common::Rect box = dialogRect();
+
+	return Common::Rect(box.right - 136, box.bottom - 36, box.right - 36, box.bottom - 14);
+}
+
+Button TimEngine::buttonAt(int x, int y) const {
+	if (_mode == kModeSolved) {
+		// The dialog takes every click while it is up.
+		if (replayButtonRect().contains(x, y))
+			return kButtonReplay;
+		if (advanceButtonRect().contains(x, y))
+			return kButtonAdvance;
+		if (dialogRect().contains(x, y))
+			return kButtonNone;
+	}
+
+	if (playButtonRect().contains(x, y))
+		return kButtonPlay;
+	if (stopButtonRect().contains(x, y))
+		return kButtonStop;
+
+	return kButtonNone;
+}
+
+void TimEngine::pressButton(Button button) {
+	switch (button) {
+	case kButtonPlay:
+		if (_mode != kModeRun)
+			startMachine();
+		break;
+
+	case kButtonStop:
+		if (_mode != kModeBuild)
+			stopMachine();
+		break;
+
+	case kButtonReplay:
+		// Put the machine back to the start and let it run again.
+		startMachine();
+		break;
+
+	case kButtonAdvance:
+		if (_levelIndex + 1 < _levelNames.size())
+			showLevel(_levelIndex + 1);
+		else
+			stopMachine();
+		break;
+
+	default:
+		break;
+	}
+}
+
 int TimEngine::binSlotHeight(uint slot) const {
 	const Graphics::Surface *image = (slot < _bin.size()) ? _bin[slot].image : nullptr;
 
@@ -319,7 +433,10 @@ int TimEngine::binSlotHeight(uint slot) const {
 }
 
 int TimEngine::slotAtBinPosition(int y) const {
-	int top = 2 - _binScroll;
+	if (y < kBinHeaderHeight)
+		return -1;
+
+	int top = kBinHeaderHeight + 2 - _binScroll;
 
 	for (uint i = 0; i < _bin.size(); i++) {
 		const int height = binSlotHeight(i);
@@ -509,10 +626,13 @@ void TimEngine::startMachine() {
 	_simulation.build(*_renderer, *_level, _parts, kPlayfieldWidth, kPlayfieldHeight);
 	_mode = kModeRun;
 	_heldSlot = -1;
+	_beltFrom = -1;
+	_heldButton = kButtonNone;
 }
 
 void TimEngine::stopMachine() {
 	_mode = kModeBuild;
+	_heldButton = kButtonNone;
 }
 
 void TimEngine::drawPartsBin() {
@@ -531,12 +651,12 @@ void TimEngine::drawPartsBin() {
 
 	const Graphics::Font *font = FontMan.getFontByUsage(Graphics::FontManager::kGUIFont);
 
-	int top = 2 - _binScroll;
+	int top = kBinHeaderHeight + 2 - _binScroll;
 
 	for (uint i = 0; i < _bin.size(); i++) {
 		const int height = binSlotHeight(i);
 
-		if (top + height > 0 && top < kPlayfieldHeight) {
+		if (top + height > kBinHeaderHeight && top < kPlayfieldHeight) {
 			const Graphics::Surface *image = _bin[i].image;
 			const bool usable = _bin[i].count > 0;
 
@@ -647,13 +767,11 @@ void TimEngine::drawStatusText() {
 
 	switch (_mode) {
 	case kModeSolved:
-		caption = Common::String::format("SOLVED!  %s   -  space to build again",
-										 _level->title().c_str());
+		caption = Common::String::format("SOLVED!  %s", _level->title().c_str());
 		break;
 
 	case kModeRun:
-		caption = Common::String::format("Running   %s   -  space to stop",
-										 _level->title().c_str());
+		caption = Common::String::format("Running   %s", _level->title().c_str());
 		break;
 
 	default:
@@ -662,7 +780,7 @@ void TimEngine::drawStatusText() {
 					  ? Common::String("Belt: click the first pulley")
 					  : Common::String("Belt: click the pulley to join it to");
 		} else {
-			caption = Common::String::format("%s  (%d/%d)  %s   -  space to run",
+			caption = Common::String::format("%s  (%d/%d)  %s",
 											 _levelNames[_levelIndex].c_str(), _levelIndex + 1,
 											 (int)_levelNames.size(), _level->title().c_str());
 		}
@@ -696,27 +814,126 @@ void TimEngine::drawPendingBelt() {
 		_screen.drawLine(x, y, _mouse.x, _mouse.y, color);
 }
 
-void TimEngine::drawSolvedBanner() {
+void TimEngine::drawControls() {
+	if (!_controlPanel)
+		return;
+
+	const byte edgeColor = _palette.findBestColor(90, 50, 10);
+
+	_screen.hLine(kPlayfieldWidth + 1, kBinHeaderHeight - 1, kScreenWidth - 1, edgeColor);
+
+	const bool running = (_mode == kModeRun);
+	const uint playFrame = (_heldButton == kButtonPlay || running) ? kFramePlayPressed : kFramePlay;
+	const uint stopFrame = (_heldButton == kButtonStop || !running) ? kFrameStopPressed : kFrameStop;
+
+	const Common::Rect play = playButtonRect();
+	const Common::Rect stop = stopButtonRect();
+
+	if (const Graphics::Surface *art = _controlPanel->frame(playFrame))
+		_renderer->blit(_screen, *art, play.left, play.top);
+
+	if (const Graphics::Surface *art = _controlPanel->frame(stopFrame))
+		_renderer->blit(_screen, *art, stop.left, stop.top);
+}
+
+/**
+ * Fill a rectangle with a checkerboard of two colours.
+ *
+ * The game only has sixteen colours to work with and fakes the shades in
+ * between by dithering, which is what gives its panels their texture.
+ */
+void TimEngine::fillDithered(const Common::Rect &box, byte first, byte second) {
+	for (int y = box.top; y < box.bottom; y++) {
+		if (y < 0 || y >= _screen.h)
+			continue;
+
+		byte *line = (byte *)_screen.getBasePtr(0, y);
+
+		for (int x = box.left; x < box.right; x++) {
+			if (x >= 0 && x < _screen.w)
+				line[x] = ((x ^ y) & 1) ? first : second;
+		}
+	}
+}
+
+void TimEngine::drawDialogFrame(const Common::Rect &box) {
+	// A brass frame around a cream panel, in the colours the game has.
+	const byte ink = _palette.findBestColor(0, 0, 0);
+	const byte wood = _palette.findBestColor(146, 93, 60);
+	const byte brass = _palette.findBestColor(243, 178, 0);
+	const byte shine = _palette.findBestColor(243, 243, 0);
+	const byte paper = _palette.findBestColor(255, 255, 255);
+
+	_screen.fillRect(box, brass);
+	_screen.frameRect(box, ink);
+
+	Common::Rect inner = box;
+
+	inner.grow(-2);
+	_screen.frameRect(inner, shine);
+
+	inner.grow(-1);
+	_screen.frameRect(inner, wood);
+
+	Common::Rect panel = box;
+
+	panel.grow(-10);
+	panel.top += 20;
+
+	fillDithered(panel, paper, shine);
+	_screen.frameRect(panel, ink);
+}
+
+void TimEngine::drawDialogButton(const Common::Rect &box, const Common::String &label, bool hot) {
+	const byte ink = _palette.findBestColor(0, 0, 0);
+	const byte face = hot ? _palette.findBestColor(243, 243, 0)
+						  : _palette.findBestColor(243, 178, 0);
+
+	_screen.drawRoundRect(box, 6, face, true);
+	_screen.drawRoundRect(box, 6, ink, false);
+
+	const Graphics::Font *font = FontMan.getFontByUsage(Graphics::FontManager::kGUIFont);
+
+	if (font) {
+		font->drawString(&_screen, label, box.left, box.top + (box.height() - font->getFontHeight()) / 2,
+						 box.width(), ink, Graphics::kTextAlignCenter);
+	}
+}
+
+void TimEngine::drawSolvedDialog() {
 	if (_mode != kModeSolved)
 		return;
+
+	const Common::Rect box = dialogRect();
+
+	drawDialogFrame(box);
 
 	const Graphics::Font *font = FontMan.getFontByUsage(Graphics::FontManager::kGUIFont);
 
 	if (!font)
 		return;
 
-	const byte inkColor = _palette.findBestColor(255, 255, 85);
-	const byte backColor = _palette.findBestColor(0, 0, 0);
-	const int height = font->getFontHeight() * 3;
-	const int top = (kPlayfieldHeight - height) / 2;
+	const byte titleInk = _palette.findBestColor(0, 0, 0);
+	const byte ink = _palette.findBestColor(0, 0, 0);
 
-	Common::Rect banner(kPlayfieldWidth / 4, top, kPlayfieldWidth * 3 / 4, top + height);
+	font->drawString(&_screen, "REPLAY SOLUTION", box.left, box.top + 5, box.width(),
+					 titleInk, Graphics::kTextAlignCenter);
 
-	_screen.fillRect(banner, backColor);
-	_screen.frameRect(banner, inkColor);
+	Common::Array<Common::String> lines;
+	const int textWidth = box.width() - 32;
 
-	font->drawString(&_screen, "PUZZLE SOLVED", banner.left, top + font->getFontHeight(),
-					 banner.width(), inkColor, Graphics::kTextAlignCenter);
+	font->wordWrapText("Do you want to advance to the next puzzle or replay your solution "
+					   "to this puzzle?", textWidth, lines);
+
+	int y = box.top + 32;
+
+	for (uint i = 0; i < lines.size(); i++) {
+		font->drawString(&_screen, lines[i], box.left + 16, y, textWidth, ink);
+		y += font->getFontHeight() + 2;
+	}
+
+	drawDialogButton(replayButtonRect(), "REPLAY", _heldButton == kButtonReplay);
+	drawDialogButton(advanceButtonRect(), "ADVANCE", _heldButton == kButtonAdvance);
 }
 
 void TimEngine::drawHeldPart() {
@@ -786,9 +1003,10 @@ void TimEngine::redraw() {
 	drawPendingBelt();
 
 	drawPartsBin();
+	drawControls();
 	drawScoreBar();
 	drawStatusText();
-	drawSolvedBanner();
+	drawSolvedDialog();
 
 	g_system->copyRectToScreen(_screen.getPixels(), _screen.pitch, 0, 0, kScreenWidth, kScreenHeight);
 }
@@ -806,8 +1024,11 @@ void TimEngine::handleEvent(const Common::Event &event) {
 
 	case Common::EVENT_LBUTTONDOWN:
 		_mouse = event.mouse;
+		_heldButton = buttonAt(_mouse.x, _mouse.y);
 
-		if (_mode != kModeBuild)
+		// A control takes the click, and the dialog swallows anything else
+		// while it is up.
+		if (_heldButton != kButtonNone || _mode != kModeBuild)
 			break;
 
 		if (_mouse.x >= kPlayfieldWidth) {
@@ -836,6 +1057,16 @@ void TimEngine::handleEvent(const Common::Event &event) {
 				_beltFrom = -1;
 			}
 		}
+		break;
+
+	case Common::EVENT_LBUTTONUP:
+		_mouse = event.mouse;
+
+		// A button only fires if the pointer is still on it.
+		if (_heldButton != kButtonNone && buttonAt(_mouse.x, _mouse.y) == _heldButton)
+			pressButton(_heldButton);
+
+		_heldButton = kButtonNone;
 		break;
 
 	case Common::EVENT_WHEELUP:
@@ -877,14 +1108,22 @@ void TimEngine::handleEvent(const Common::Event &event) {
 			break;
 
 		case Common::KEYCODE_SPACE:
-			if (_mode == kModeBuild)
-				startMachine();
-			else
-				stopMachine();
+			if (_mode == kModeSolved)
+				break;
+
+			pressButton((_mode == kModeBuild) ? kButtonPlay : kButtonStop);
+			break;
+
+		case Common::KEYCODE_RETURN:
+		case Common::KEYCODE_KP_ENTER:
+			if (_mode == kModeSolved)
+				pressButton(kButtonAdvance);
 			break;
 
 		case Common::KEYCODE_r:
-			if (_mode == kModeBuild)
+			if (_mode == kModeSolved)
+				pressButton(kButtonReplay);
+			else if (_mode == kModeBuild)
 				showLevel(_levelIndex);
 			else
 				startMachine();
