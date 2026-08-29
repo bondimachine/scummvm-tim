@@ -91,6 +91,22 @@ struct Part {
 	int16 x;
 	int16 y;
 	uint16 behavior;
+
+	/**
+	 * The pulley a belt is strung around, as a box within the part. Parts
+	 * that no belt can be attached to leave the size at zero.
+	 */
+	byte beltAnchorX;
+	byte beltAnchorY;
+	uint16 beltAnchorSize;
+
+	/**
+	 * On a belt, rope or cable, the two parts it joins, or -1 while it is
+	 * loose. On anything else these are rope anchor offsets instead.
+	 */
+	int16 linkA;
+	int16 linkB;
+
 	int16 connected1;
 	int16 connected2;
 	PartPlacement placement;
@@ -107,6 +123,14 @@ struct Part {
 
 	bool isBall() const { return isBallType(type); }
 	bool isLink() const { return isLinkType(type); }
+
+	/** Whether a belt can be strung around this part. */
+	bool takesBelt() const { return beltAnchorSize > 0; }
+
+	/** Centre of the pulley a belt runs on, relative to the part. */
+	int beltCentreX() const { return beltAnchorX + beltAnchorSize / 2; }
+	int beltCentreY() const { return beltAnchorY + beltAnchorSize / 2; }
+	int beltRadius() const { return beltAnchorSize / 2; }
 
 	/**
 	 * Half of a hoop. Two of these sixteen pixel posts stand sixty four

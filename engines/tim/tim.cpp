@@ -108,7 +108,8 @@ TimEngine::TimEngine(OSystem *syst, const TimGameDescription *gameDesc) :
 		Engine(syst), _gameDescription(gameDesc), _archive(nullptr), _renderer(nullptr),
 		_level(nullptr), _icons(nullptr), _scorePanels(nullptr), _scoreDigits(nullptr),
 		_transparentColor(0), _backgroundColor(0), _levelIndex(0),
-		_placedFirst(0), _heldSlot(-1), _binScroll(0), _mode(kModeBuild), _quit(false) {
+		_placedFirst(0), _heldSlot(-1), _binScroll(0), _beltFrom(-1),
+		_mode(kModeBuild), _quit(false) {
 }
 
 TimEngine::~TimEngine() {
@@ -229,6 +230,7 @@ void TimEngine::layOutLevel() {
 	_bin.clear();
 	_heldSlot = -1;
 	_binScroll = 0;
+	_beltFrom = -1;
 	_mode = kModeBuild;
 
 	const Common::Array<Part> &parts = _level->parts();
@@ -346,6 +348,59 @@ int TimEngine::placedPartAt(int x, int y) const {
 	return -1;
 }
 
+int TimEngine::partTakingBeltAt(int x, int y) const {
+	int best = -1;
+	int bestDistance = 0;
+
+	// Go by how close the click is to the pulley, so that overlapping parts
+	// pick the one the player was aiming at.
+	for (uint i = 0; i < _parts.size(); i++) {
+		const Part &part = _parts[i];
+
+		if (!part.takesBelt() || part.placement == kPlacementBin)
+			continue;
+
+		int px, py;
+
+		_renderer->beltAnchor(part, px, py);
+
+		const int dx = x - px;
+		const int dy = y - py;
+		const int distance = dx * dx + dy * dy;
+
+		// Anywhere on the part will do, but the nearest pulley wins.
+		const Common::Rect box(part.x + _level->originX(), part.y + _level->originY(),
+							   part.x + _level->originX() + MAX<int>(part.width1, 8),
+							   part.y + _level->originY() + MAX<int>(part.height1, 8));
+
+		if (!box.contains(x, y))
+			continue;
+
+		if (best < 0 || distance < bestDistance) {
+			best = (int)i;
+			bestDistance = distance;
+		}
+	}
+
+	return best;
+}
+
+void TimEngine::attachBelt(int from, int to) {
+	if (_heldSlot < 0 || from < 0 || to < 0 || from == to)
+		return;
+
+	Part belt = _bin[_heldSlot].part;
+
+	belt.placement = kPlacementMoving;
+	belt.linkA = (int16)from;
+	belt.linkB = (int16)to;
+
+	_parts.push_back(belt);
+
+	if (--_bin[_heldSlot].count == 0)
+		_heldSlot = -1;
+}
+
 void TimEngine::placeHeldPart(int x, int y) {
 	if (_heldSlot < 0 || _heldSlot >= (int)_bin.size() || !_bin[_heldSlot].count)
 		return;
@@ -370,20 +425,84 @@ void TimEngine::placeHeldPart(int x, int y) {
 		_heldSlot = -1;
 }
 
+void TimEngine::creditToBin(const Part &part) {
+	for (uint i = 0; i < _bin.size(); i++) {
+		if (_bin[i].part.type == part.type && _bin[i].part.appearance == part.appearance) {
+			_bin[i].count++;
+			return;
+		}
+	}
+}
+
 void TimEngine::returnPartToBin(int index) {
 	if (index < (int)_placedFirst || index >= (int)_parts.size())
 		return;
 
-	const Part &part = _parts[index];
+	Common::Array<bool> doomed;
 
-	for (uint i = 0; i < _bin.size(); i++) {
-		if (_bin[i].part.type == part.type && _bin[i].part.appearance == part.appearance) {
-			_bin[i].count++;
-			break;
+	doomed.resize(_parts.size());
+
+	for (uint i = 0; i < _parts.size(); i++)
+		doomed[i] = false;
+
+	doomed[index] = true;
+
+	// A belt cannot stay up once either of the parts it is strung between
+	// has gone, and taking that belt down may in turn strand another.
+	bool changed = true;
+
+	while (changed) {
+		changed = false;
+
+		for (uint i = 0; i < _parts.size(); i++) {
+			const Part &part = _parts[i];
+
+			if (doomed[i] || !part.isLink())
+				continue;
+
+			const bool lostA = part.linkA >= 0 && doomed[part.linkA];
+			const bool lostB = part.linkB >= 0 && doomed[part.linkB];
+
+			if (lostA || lostB) {
+				doomed[i] = true;
+				changed = true;
+			}
 		}
 	}
 
-	_parts.remove_at(index);
+	// Belts name the parts they join by position in this list, so rebuilding
+	// it means remapping every one of those references.
+	Common::Array<int> remap;
+	Common::Array<Part> kept;
+
+	remap.resize(_parts.size());
+
+	for (uint i = 0; i < _parts.size(); i++) {
+		if (doomed[i]) {
+			remap[i] = -1;
+
+			if (i >= _placedFirst)
+				creditToBin(_parts[i]);
+
+			continue;
+		}
+
+		remap[i] = (int)kept.size();
+		kept.push_back(_parts[i]);
+	}
+
+	for (uint i = 0; i < kept.size(); i++) {
+		Part &part = kept[i];
+
+		if (!part.isLink())
+			continue;
+
+		part.linkA = (part.linkA >= 0) ? (int16)remap[part.linkA] : -1;
+		part.linkB = (part.linkB >= 0) ? (int16)remap[part.linkB] : -1;
+	}
+
+	_parts = kept;
+	_beltFrom = -1;
 }
 
 void TimEngine::startMachine() {
@@ -419,9 +538,7 @@ void TimEngine::drawPartsBin() {
 
 		if (top + height > 0 && top < kPlayfieldHeight) {
 			const Graphics::Surface *image = _bin[i].image;
-			// A belt has to be strung between two parts, which is not
-			// supported yet, so its slot is shown but cannot be picked up.
-			const bool usable = _bin[i].count && !_bin[i].part.isLink();
+			const bool usable = _bin[i].count > 0;
 
 			if (image && _bin[i].count) {
 				const int x = kPlayfieldWidth + (kBinWidth - image->w) / 2;
@@ -540,9 +657,15 @@ void TimEngine::drawStatusText() {
 		break;
 
 	default:
-		caption = Common::String::format("%s  (%d/%d)  %s   -  space to run",
-										 _levelNames[_levelIndex].c_str(), _levelIndex + 1,
-										 (int)_levelNames.size(), _level->title().c_str());
+		if (_heldSlot >= 0 && _bin[_heldSlot].part.isLink()) {
+			caption = (_beltFrom < 0)
+					  ? Common::String("Belt: click the first pulley")
+					  : Common::String("Belt: click the pulley to join it to");
+		} else {
+			caption = Common::String::format("%s  (%d/%d)  %s   -  space to run",
+											 _levelNames[_levelIndex].c_str(), _levelIndex + 1,
+											 (int)_levelNames.size(), _level->title().c_str());
+		}
 		break;
 	}
 
@@ -553,6 +676,24 @@ void TimEngine::drawStatusText() {
 		_screen.fillRect(Common::Rect(0, kStatusHeight, kPlayfieldWidth, kStatusHeight * 2), backColor);
 		font->drawString(&_screen, _level->goal(), 2, kStatusHeight + 1, kPlayfieldWidth - 4, textColor);
 	}
+}
+
+void TimEngine::drawPendingBelt() {
+	if (_mode != kModeBuild || _beltFrom < 0 || _beltFrom >= (int)_parts.size())
+		return;
+
+	const byte color = _palette.findBestColor(255, 255, 85);
+
+	int x, y;
+
+	_renderer->beltAnchor(_parts[_beltFrom], x, y);
+
+	const int radius = MAX(_parts[_beltFrom].beltRadius(), 3);
+
+	_screen.drawEllipse(x - radius - 2, y - radius - 2, x + radius + 2, y + radius + 2, color, false);
+
+	if (_mouse.x < kPlayfieldWidth && _mouse.y < kPlayfieldHeight)
+		_screen.drawLine(x, y, _mouse.x, _mouse.y, color);
 }
 
 void TimEngine::drawSolvedBanner() {
@@ -584,7 +725,9 @@ void TimEngine::drawHeldPart() {
 
 	const Graphics::Surface *image = _bin[_heldSlot].image;
 
-	if (!image)
+	// A belt is strung between two parts rather than dropped somewhere, so
+	// there is nothing to preview under the pointer.
+	if (!image || _bin[_heldSlot].part.isLink())
 		return;
 
 	int x = _mouse.x - image->w / 2;
@@ -603,12 +746,16 @@ void TimEngine::drawPlayfield() {
 	if (!_level)
 		return;
 
+	const byte beltColor = _palette.findBestColor(0, 0, 0);
+
 	if (_mode == kModeBuild) {
 		_renderer->drawParts(_playfield, _parts);
+		_renderer->drawLinks(_playfield, _parts, beltColor);
 		return;
 	}
 
 	_renderer->drawParts(_playfield, _parts, kDrawScenery);
+	_renderer->drawLinks(_playfield, _parts, beltColor);
 
 	const Common::Array<Body> &bodies = _simulation.bodies();
 
@@ -636,6 +783,7 @@ void TimEngine::redraw() {
 	// The held part follows the pointer over the playfield, so it is drawn
 	// on the screen rather than into the playfield the simulation reads.
 	drawHeldPart();
+	drawPendingBelt();
 
 	drawPartsBin();
 	drawScoreBar();
@@ -666,11 +814,27 @@ void TimEngine::handleEvent(const Common::Event &event) {
 			if (_mouse.y < kPlayfieldHeight) {
 				const int slot = slotAtBinPosition(_mouse.y);
 
-				_heldSlot = (slot >= 0 && _bin[slot].count && !_bin[slot].part.isLink())
-							? slot : -1;
+				_heldSlot = (slot >= 0 && _bin[slot].count) ? slot : -1;
+				_beltFrom = -1;
 			}
 		} else if (_mouse.y < kPlayfieldHeight && _heldSlot >= 0) {
-			placeHeldPart(_mouse.x, _mouse.y);
+			if (!_bin[_heldSlot].part.isLink()) {
+				placeHeldPart(_mouse.x, _mouse.y);
+				break;
+			}
+
+			// Stringing a belt takes two clicks, one on each pulley.
+			const int hit = partTakingBeltAt(_mouse.x, _mouse.y);
+
+			if (hit < 0)
+				break;
+
+			if (_beltFrom < 0)
+				_beltFrom = hit;
+			else if (hit != _beltFrom) {
+				attachBelt(_beltFrom, hit);
+				_beltFrom = -1;
+			}
 		}
 		break;
 
@@ -694,7 +858,9 @@ void TimEngine::handleEvent(const Common::Event &event) {
 		if (_mode != kModeBuild)
 			break;
 
-		if (_heldSlot >= 0) {
+		if (_beltFrom >= 0) {
+			_beltFrom = -1;
+		} else if (_heldSlot >= 0) {
 			_heldSlot = -1;
 		} else if (_mouse.x < kPlayfieldWidth && _mouse.y < kPlayfieldHeight) {
 			const int index = placedPartAt(_mouse.x, _mouse.y);

@@ -84,7 +84,8 @@ bool isLinkType(uint16 type) {
 Part::Part() :
 		type(0), flags1(0), flags2(0), flags3(0), appearance(0),
 		width1(0), height1(0), width2(0), height2(0), x(0), y(0),
-		behavior(0), connected1(-1), connected2(-1), placement(kPlacementFixed) {
+		behavior(0), beltAnchorX(0), beltAnchorY(0), beltAnchorSize(0),
+		linkA(-1), linkB(-1), connected1(-1), connected2(-1), placement(kPlacementFixed) {
 }
 
 Level::Level() :
@@ -110,12 +111,15 @@ bool Level::readPart(Common::SeekableReadStream &stream, PartPlacement placement
 	part.y = stream.readSint16LE();
 	part.behavior = stream.readUint16LE();
 	stream.readUint16LE(); // unknown
-	stream.readByte();     // belt connection x
-	stream.readByte();     // belt connection y
-	stream.readUint16LE(); // belt line distance
-	stream.readUint16LE(); // unknown
-	stream.readByte();     // first rope connection x
-	stream.readByte();     // first rope connection y
+	part.beltAnchorX = stream.readByte();
+	part.beltAnchorY = stream.readByte();
+	part.beltAnchorSize = stream.readUint16LE();
+
+	// A belt reuses the next two fields to name the parts it joins; on any
+	// other part they are the anchors a rope is tied to.
+	part.linkA = stream.readSint16LE();
+	part.linkB = stream.readSint16LE();
+
 	stream.readUint16LE(); // unknown
 	stream.readByte();     // second rope connection x
 	stream.readByte();     // second rope connection y

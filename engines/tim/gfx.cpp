@@ -181,6 +181,60 @@ void Renderer::drawPart(Graphics::Surface &dest, const Part &part) {
 	blit(dest, *sprite, part.x + _originX, part.y + _originY, part.flipHoriz(), part.flipVert());
 }
 
+void Renderer::beltAnchor(const Part &part, int &x, int &y) const {
+	x = part.x + _originX + part.beltCentreX();
+	y = part.y + _originY + part.beltCentreY();
+}
+
+void Renderer::drawLinks(Graphics::Surface &dest, const Common::Array<Part> &parts, byte color) {
+	for (uint i = 0; i < parts.size(); i++) {
+		const Part &belt = parts[i];
+
+		if (!belt.isLink() || belt.linkA < 0 || belt.linkB < 0)
+			continue;
+
+		if ((uint)belt.linkA >= parts.size() || (uint)belt.linkB >= parts.size()) {
+			warning("Renderer: belt %d joins parts %d and %d, which are out of range",
+					i, belt.linkA, belt.linkB);
+			continue;
+		}
+
+		const Part &from = parts[belt.linkA];
+		const Part &to = parts[belt.linkB];
+
+		int x1, y1, x2, y2;
+
+		beltAnchor(from, x1, y1);
+		beltAnchor(to, x2, y2);
+
+		const int r1 = MAX(from.beltRadius(), 1);
+		const int r2 = MAX(to.beltRadius(), 1);
+
+		// The two runs of the belt are the outer tangents of the pulleys,
+		// which for wheels of a similar size are the centre line shifted out
+		// by each radius in turn.
+		const float dx = (float)(x2 - x1);
+		const float dy = (float)(y2 - y1);
+		const float length = sqrt(dx * dx + dy * dy);
+
+		if (length < 1.0f)
+			continue;
+
+		const float px = -dy / length;
+		const float py = dx / length;
+
+		for (int side = -1; side <= 1; side += 2) {
+			dest.drawThickLine((int)(x1 + px * r1 * side), (int)(y1 + py * r1 * side),
+							   (int)(x2 + px * r2 * side), (int)(y2 + py * r2 * side),
+							   kBeltWidth, kBeltWidth, color);
+		}
+
+		// Close the loop around each pulley.
+		dest.drawEllipse(x1 - r1, y1 - r1, x1 + r1, y1 + r1, color, false);
+		dest.drawEllipse(x2 - r2, y2 - r2, x2 + r2, y2 + r2, color, false);
+	}
+}
+
 void Renderer::drawParts(Graphics::Surface &dest, const Common::Array<Part> &parts, DrawFilter filter) {
 	for (uint i = 0; i < parts.size(); i++) {
 		const Part &part = parts[i];

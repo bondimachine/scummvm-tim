@@ -87,6 +87,49 @@ int8 Simulation::beltAt(int x, int y) const {
 	return _belt[y * _width + x];
 }
 
+void Simulation::computeDrive(const Common::Array<Part> &parts, Common::Array<int8> &drive) {
+	drive.clear();
+	drive.resize(parts.size());
+
+	for (uint i = 0; i < parts.size(); i++)
+		drive[i] = 0;
+
+	// Mort in his cage runs whenever the machine does.
+	for (uint i = 0; i < parts.size(); i++) {
+		if (parts[i].type == kPartMouseCage && parts[i].placement != kPlacementBin)
+			drive[i] = parts[i].flipHoriz() ? -1 : 1;
+	}
+
+	// Carry that along the belts. Chains are short, so repeating until
+	// nothing changes is simpler than walking the graph properly.
+	bool changed = true;
+
+	while (changed) {
+		changed = false;
+
+		for (uint i = 0; i < parts.size(); i++) {
+			const Part &belt = parts[i];
+
+			if (!belt.isLink() || belt.linkA < 0 || belt.linkB < 0)
+				continue;
+
+			if ((uint)belt.linkA >= parts.size() || (uint)belt.linkB >= parts.size())
+				continue;
+
+			const int8 a = drive[belt.linkA];
+			const int8 b = drive[belt.linkB];
+
+			if (a && !b) {
+				drive[belt.linkB] = a;
+				changed = true;
+			} else if (b && !a) {
+				drive[belt.linkA] = b;
+				changed = true;
+			}
+		}
+	}
+}
+
 void Simulation::build(Renderer &renderer, const Level &level, const Common::Array<Part> &parts,
 					   int width, int height) {
 	freeMasks();
@@ -128,8 +171,11 @@ void Simulation::build(Renderer &renderer, const Level &level, const Common::Arr
 	}
 
 	// The conveyor belts again on their own, this time recording which way
-	// each one carries a ball.
-	scratch.fillRect(Common::Rect(_width, _height), empty);
+	// each one carries a ball. A conveyor that no motor is driving is just a
+	// surface to roll on.
+	Common::Array<int8> drive;
+
+	computeDrive(parts, drive);
 
 	_belt = new int8[_width * _height];
 
@@ -138,13 +184,13 @@ void Simulation::build(Renderer &renderer, const Level &level, const Common::Arr
 	for (uint i = 0; i < parts.size(); i++) {
 		const Part &part = parts[i];
 
-		if (part.type != kPartConveyor)
+		if (part.type != kPartConveyor || !drive[i])
 			continue;
 
 		scratch.fillRect(Common::Rect(_width, _height), empty);
 		renderer.drawPart(scratch, part);
 
-		const int8 direction = part.flipHoriz() ? -1 : 1;
+		const int8 direction = part.flipHoriz() ? -drive[i] : drive[i];
 
 		for (int y = 0; y < _height; y++) {
 			const byte *line = (const byte *)scratch.getBasePtr(0, y);

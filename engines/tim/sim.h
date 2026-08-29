@@ -81,6 +81,16 @@ public:
 
 	bool won() const { return _won; }
 
+	/**
+	 * Work out which parts are being turned, and which way.
+	 *
+	 * A mouse cage is the only thing that turns under its own power. Every
+	 * belt passes that motion on to the part at its other end, so a conveyor
+	 * only runs once a chain of belts joins it to a cage. The result is one
+	 * entry per part: 1 or -1 for the direction it turns, 0 for stopped.
+	 */
+	static void computeDrive(const Common::Array<Part> &parts, Common::Array<int8> &drive);
+
 private:
 	void freeMasks();
 	bool solidAt(int x, int y) const;

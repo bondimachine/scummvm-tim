@@ -45,6 +45,9 @@ enum DrawFilter {
 	kDrawBalls      ///< the balls alone, at their resting positions
 };
 
+/** How wide a drawn belt is. */
+static const int kBeltWidth = 2;
+
 /**
  * Draws parts onto an 8bpp surface.
  *
@@ -71,6 +74,17 @@ public:
 
 	/** Draw one part, wherever it happens to be. */
 	void drawPart(Graphics::Surface &dest, const Part &part);
+
+	/**
+	 * Draw the belts that join parts together.
+	 *
+	 * A belt has no artwork of its own; it is drawn as a loop around the
+	 * pulleys of the two parts it joins.
+	 */
+	void drawLinks(Graphics::Surface &dest, const Common::Array<Part> &parts, byte color);
+
+	/** Centre of a part's pulley in screen coordinates. */
+	void beltAnchor(const Part &part, int &x, int &y) const;
 
 	/** Copy @p src onto @p dest at (x, y), skipping transparent pixels. */
 	void blit(Graphics::Surface &dest, const Graphics::Surface &src, int x, int y,

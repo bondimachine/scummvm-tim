@@ -108,7 +108,10 @@ private:
 	int slotAtBinPosition(int y) const;
 	int binSlotHeight(uint slot) const;
 	int placedPartAt(int x, int y) const;
+	int partTakingBeltAt(int x, int y) const;
 	void placeHeldPart(int x, int y);
+	void attachBelt(int from, int to);
+	void creditToBin(const Part &part);
 	void returnPartToBin(int index);
 
 	// Running
@@ -123,6 +126,7 @@ private:
 	void drawStatusText();
 	void drawSolvedBanner();
 	void drawHeldPart();
+	void drawPendingBelt();
 	void handleEvent(const Common::Event &event);
 
 	const TimGameDescription *_gameDescription;
@@ -154,6 +158,9 @@ private:
 	Common::Array<BinSlot> _bin;
 	int _heldSlot;
 	int _binScroll;
+
+	/** While stringing a belt, the part its first end is hooked to. */
+	int _beltFrom;
 
 	GameMode _mode;
 	Common::Point _mouse;
