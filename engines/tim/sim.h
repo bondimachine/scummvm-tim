@@ -71,6 +71,14 @@ public:
 	void build(Renderer &renderer, const Level &level, const Common::Array<Part> &parts,
 			   int width, int height);
 
+	/**
+	 * The board as the simulation currently has it.
+	 *
+	 * Some parts change as the machine runs, a teeter-totter most visibly, so
+	 * this is what should be drawn rather than the board the player built.
+	 */
+	const Common::Array<Part> &parts() const { return _parts; }
+
 	/** Advance one frame. */
 	void tick();
 
@@ -93,6 +101,13 @@ public:
 
 private:
 	void freeMasks();
+
+	/** Rasterise the scenery into the collision and belt masks. */
+	void rebuildMasks();
+
+	/** Tip each teeter-totter towards whichever side is carrying more. */
+	void updateTeeters();
+
 	bool solidAt(int x, int y) const;
 	int8 beltAt(int x, int y) const;
 
@@ -107,6 +122,15 @@ private:
 
 	/** Score a ball that has just dropped through a hoop. */
 	void checkHoops(Body &body, float previousY);
+
+	Renderer *_renderer;
+	const Level *_level;
+
+	/** The board, with the changes the running machine has made to it. */
+	Common::Array<Part> _parts;
+
+	/** Set when a part has moved and the masks no longer match the board. */
+	bool _masksDirty;
 
 	byte *_solid;
 	int8 *_belt;

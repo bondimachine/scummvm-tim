@@ -57,6 +57,7 @@ static const int kMaxPushOut = 6;
 static const int kHoopSpan = 64;
 
 Simulation::Simulation() :
+		_renderer(nullptr), _level(nullptr), _masksDirty(false),
 		_solid(nullptr), _belt(nullptr), _width(0), _height(0),
 		_gravity(kBaseGravity), _drag(1.0f), _won(false) {
 }
@@ -87,6 +88,20 @@ int8 Simulation::beltAt(int x, int y) const {
 	return _belt[y * _width + x];
 }
 
+/** Whether two gears are close enough to be meshing. */
+static bool gearsMesh(const Part &a, const Part &b) {
+	const int ax = a.x + a.width1 / 2;
+	const int ay = a.y + a.height1 / 2;
+	const int bx = b.x + b.width1 / 2;
+	const int by = b.y + b.height1 / 2;
+
+	const int dx = ax - bx;
+	const int dy = ay - by;
+	const int reach = a.width1 / 2 + b.width1 / 2;
+
+	return dx * dx + dy * dy < reach * reach;
+}
+
 void Simulation::computeDrive(const Common::Array<Part> &parts, Common::Array<int8> &drive) {
 	drive.clear();
 	drive.resize(parts.size());
@@ -100,8 +115,9 @@ void Simulation::computeDrive(const Common::Array<Part> &parts, Common::Array<in
 			drive[i] = parts[i].flipHoriz() ? -1 : 1;
 	}
 
-	// Carry that along the belts. Chains are short, so repeating until
-	// nothing changes is simpler than walking the graph properly.
+	// Carry that along the belts, and from each gear to the ones it is
+	// touching. Chains are short, so repeating until nothing changes is
+	// simpler than walking the graph properly.
 	bool changed = true;
 
 	while (changed) {
@@ -119,12 +135,35 @@ void Simulation::computeDrive(const Common::Array<Part> &parts, Common::Array<in
 			const int8 a = drive[belt.linkA];
 			const int8 b = drive[belt.linkB];
 
+			// A belt joining two wheels turns them the same way.
 			if (a && !b) {
 				drive[belt.linkB] = a;
 				changed = true;
 			} else if (b && !a) {
 				drive[belt.linkA] = b;
 				changed = true;
+			}
+		}
+
+		for (uint i = 0; i < parts.size(); i++) {
+			if (parts[i].type != kPartGear || parts[i].placement == kPlacementBin)
+				continue;
+
+			for (uint j = i + 1; j < parts.size(); j++) {
+				if (parts[j].type != kPartGear || parts[j].placement == kPlacementBin)
+					continue;
+
+				if (!gearsMesh(parts[i], parts[j]))
+					continue;
+
+				// Teeth push the other way round.
+				if (drive[i] && !drive[j]) {
+					drive[j] = -drive[i];
+					changed = true;
+				} else if (drive[j] && !drive[i]) {
+					drive[i] = -drive[j];
+					changed = true;
+				}
 			}
 		}
 	}
@@ -138,6 +177,10 @@ void Simulation::build(Renderer &renderer, const Level &level, const Common::Arr
 	_hoops.clear();
 	_won = false;
 
+	_renderer = &renderer;
+	_level = &level;
+	_parts = parts;
+
 	_width = width;
 	_height = height;
 
@@ -149,60 +192,7 @@ void Simulation::build(Renderer &renderer, const Level &level, const Common::Arr
 
 	renderer.setOrigin(level.originX(), level.originY());
 
-	// Rasterise the scenery and read the collision mask back out of it. Going
-	// through the drawing code means anything that draws is something a ball
-	// can hit, with no per part geometry to keep in step.
-	Graphics::Surface scratch;
-
-	scratch.create(_width, _height, Graphics::PixelFormat::createFormatCLUT8());
-
-	const byte empty = 0xff;
-
-	scratch.fillRect(Common::Rect(_width, _height), empty);
-	renderer.drawParts(scratch, parts, kDrawScenery);
-
-	_solid = new byte[_width * _height];
-
-	for (int y = 0; y < _height; y++) {
-		const byte *line = (const byte *)scratch.getBasePtr(0, y);
-
-		for (int x = 0; x < _width; x++)
-			_solid[y * _width + x] = (line[x] != empty) ? 1 : 0;
-	}
-
-	// The conveyor belts again on their own, this time recording which way
-	// each one carries a ball. A conveyor that no motor is driving is just a
-	// surface to roll on.
-	Common::Array<int8> drive;
-
-	computeDrive(parts, drive);
-
-	_belt = new int8[_width * _height];
-
-	memset(_belt, 0, _width * _height);
-
-	for (uint i = 0; i < parts.size(); i++) {
-		const Part &part = parts[i];
-
-		if (part.type != kPartConveyor || !drive[i])
-			continue;
-
-		scratch.fillRect(Common::Rect(_width, _height), empty);
-		renderer.drawPart(scratch, part);
-
-		const int8 direction = part.flipHoriz() ? -drive[i] : drive[i];
-
-		for (int y = 0; y < _height; y++) {
-			const byte *line = (const byte *)scratch.getBasePtr(0, y);
-
-			for (int x = 0; x < _width; x++) {
-				if (line[x] != empty)
-					_belt[y * _width + x] = direction;
-			}
-		}
-	}
-
-	scratch.free();
+	rebuildMasks();
 
 	// Two hoop posts stand a fixed distance apart with the right one
 	// mirrored, and a ball scores by dropping through the gap between them.
@@ -253,6 +243,116 @@ void Simulation::build(Renderer &renderer, const Level &level, const Common::Arr
 
 	debugC(1, kDebugLevel, "Simulation: %d ball(s), %d hoop(s), gravity %.3f",
 		   (int)_bodies.size(), (int)_hoops.size(), _gravity);
+}
+
+void Simulation::rebuildMasks() {
+	if (!_renderer || !_level)
+		return;
+
+	delete[] _solid;
+	delete[] _belt;
+
+	_solid = new byte[_width * _height];
+	_belt = new int8[_width * _height];
+
+	memset(_belt, 0, _width * _height);
+
+	// Going through the drawing code means anything that draws is something a
+	// ball can hit, with no per part geometry to keep in step.
+	Graphics::Surface scratch;
+
+	scratch.create(_width, _height, Graphics::PixelFormat::createFormatCLUT8());
+
+	const byte empty = 0xff;
+
+	scratch.fillRect(Common::Rect(_width, _height), empty);
+	_renderer->drawParts(scratch, _parts, kDrawScenery);
+
+	for (int y = 0; y < _height; y++) {
+		const byte *line = (const byte *)scratch.getBasePtr(0, y);
+
+		for (int x = 0; x < _width; x++)
+			_solid[y * _width + x] = (line[x] != empty) ? 1 : 0;
+	}
+
+	// The conveyor belts again on their own, this time recording which way
+	// each one carries a ball. A conveyor that no motor is driving is just a
+	// surface to roll on.
+	Common::Array<int8> drive;
+
+	computeDrive(_parts, drive);
+
+	for (uint i = 0; i < _parts.size(); i++) {
+		const Part &part = _parts[i];
+
+		if (part.type != kPartConveyor || !drive[i])
+			continue;
+
+		scratch.fillRect(Common::Rect(_width, _height), empty);
+		_renderer->drawPart(scratch, part);
+
+		const int8 direction = part.flipHoriz() ? -drive[i] : drive[i];
+
+		for (int y = 0; y < _height; y++) {
+			const byte *line = (const byte *)scratch.getBasePtr(0, y);
+
+			for (int x = 0; x < _width; x++) {
+				if (line[x] != empty)
+					_belt[y * _width + x] = direction;
+			}
+		}
+	}
+
+	scratch.free();
+
+	_masksDirty = false;
+}
+
+void Simulation::updateTeeters() {
+	if (!_level)
+		return;
+
+	for (uint i = 0; i < _parts.size(); i++) {
+		Part &part = _parts[i];
+
+		if (part.type != kPartTeeter || part.placement == kPlacementBin)
+			continue;
+
+		const int left = part.x + _level->originX();
+		const int top = part.y + _level->originY();
+		const int middle = left + part.width1 / 2;
+
+		int onLeft = 0;
+		int onRight = 0;
+
+		for (uint b = 0; b < _bodies.size(); b++) {
+			const Body &body = _bodies[b];
+
+			if (!body.active)
+				continue;
+
+			// Anything resting on the plank bears down on its end.
+			if (body.x < left || body.x > left + part.width1)
+				continue;
+
+			if (body.y + body.radius < top - 4 || body.y > top + part.height1)
+				continue;
+
+			if (body.x < middle)
+				onLeft++;
+			else
+				onRight++;
+		}
+
+		const uint16 wanted = (onLeft > onRight) ? kTeeterLeftDown
+							: (onRight > onLeft) ? kTeeterRightDown
+							: kTeeterLevel;
+
+		if (wanted != part.appearance) {
+			part.appearance = wanted;
+			_masksDirty = true;
+		}
+	}
 }
 
 bool Simulation::overlaps(const Body &body, int cx, int cy) const {
@@ -376,6 +476,12 @@ void Simulation::checkHoops(Body &body, float previousY) {
 }
 
 void Simulation::tick() {
+	// A teeter-totter that has just tipped changes what the balls can hit.
+	updateTeeters();
+
+	if (_masksDirty)
+		rebuildMasks();
+
 	for (uint i = 0; i < _bodies.size(); i++) {
 		Body &body = _bodies[i];
 

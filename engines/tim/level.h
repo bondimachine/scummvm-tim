@@ -55,6 +55,7 @@ enum PartType {
 	kPartConveyor = 5,
 	kPartBasketball = 9,
 	kPartMouseCage = 6,
+	kPartGear = 14,
 	kPartPulley = 7,
 	kPartBelt = 8,
 	kPartRope = 10,
@@ -69,6 +70,16 @@ enum PartType {
 enum PartAppearanceFlags {
 	kAppearanceFlipHoriz = 0x10,
 	kAppearanceFlipVert = 0x20
+};
+
+/**
+ * The three states a teeter-totter's plank can be in, which are also the
+ * frames of its artwork.
+ */
+enum TeeterState {
+	kTeeterRightDown = 0,
+	kTeeterLevel = 1,
+	kTeeterLeftDown = 2
 };
 
 /** Loose round parts that the simulation moves around. */

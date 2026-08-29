@@ -971,8 +971,12 @@ void TimEngine::drawPlayfield() {
 		return;
 	}
 
-	_renderer->drawParts(_playfield, _parts, kDrawScenery);
-	_renderer->drawLinks(_playfield, _parts, beltColor);
+	// While the machine runs, draw the board the simulation is working on,
+	// which is the one whose teeter-totters have tipped.
+	const Common::Array<Part> &running = _simulation.parts();
+
+	_renderer->drawParts(_playfield, running, kDrawScenery);
+	_renderer->drawLinks(_playfield, running, beltColor);
 
 	const Common::Array<Body> &bodies = _simulation.bodies();
 
