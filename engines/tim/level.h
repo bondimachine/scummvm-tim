@@ -52,10 +52,13 @@ enum PartType {
 	kPartBrickWall = 1,
 	kPartHoop = 2,       ///< also the incline, told apart by Part::isHoopHalf()
 	kPartTeeter = 3,
+	kPartBalloon = 4,
 	kPartConveyor = 5,
 	kPartBasketball = 9,
 	kPartMouseCage = 6,
 	kPartGear = 14,
+	kPartBucket = 17,
+	kPartHook = 23,
 	kPartPulley = 7,
 	kPartBelt = 8,
 	kPartRope = 10,
@@ -84,6 +87,14 @@ enum TeeterState {
 
 /** Loose round parts that the simulation moves around. */
 bool isBallType(uint16 type);
+
+/**
+ * Parts the simulation moves rather than leaving as scenery.
+ *
+ * Balls roll, a bucket hangs and falls, and a balloon rises. Anything else
+ * stays where the player put it.
+ */
+bool isMovableType(uint16 type);
 
 /** Belts, ropes and cables, which join two parts instead of standing alone. */
 bool isLinkType(uint16 type);
@@ -124,6 +135,13 @@ struct Part {
 	byte ropeAnchorX;
 	byte ropeAnchorY;
 
+	/**
+	 * On a pulley, the two things the rope running over it goes on to,
+	 * which is how a rope's path from one end to the other is followed.
+	 */
+	int16 ropeNeighbourA;
+	int16 ropeNeighbourB;
+
 	int16 connected1;
 	int16 connected2;
 	PartPlacement placement;
@@ -139,6 +157,8 @@ struct Part {
 	bool flipVert() const { return (flags2 & kAppearanceFlipVert) != 0; }
 
 	bool isBall() const { return isBallType(type); }
+	bool isMovable() const { return isMovableType(type); }
+	bool isPulley() const { return type == kPartPulley; }
 	bool isLink() const { return isLinkType(type); }
 
 	/** Whether this part passes turning motion along to whatever it joins. */
@@ -160,6 +180,16 @@ struct Part {
 	 */
 	bool isHoopHalf() const { return type == kPartHoop && appearance == 0 && width1 == 16; }
 };
+
+/**
+ * Follow a rope from one end to the other, listing the parts it touches.
+ *
+ * A rope names only the two things it is tied to; the pulleys it runs over
+ * each name the elements either side of them, so the path is walked one
+ * pulley at a time. The result always starts at one end and finishes at the
+ * other, with any pulleys in between.
+ */
+void followRope(const Common::Array<Part> &parts, const Part &rope, Common::Array<uint> &path);
 
 /** One of the pop-up hints attached to a TIM2 puzzle. */
 struct Hint {

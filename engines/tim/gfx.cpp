@@ -215,12 +215,21 @@ void Renderer::drawLinks(Graphics::Surface &dest, const Common::Array<Part> &par
 		const Part &to = parts[link.linkB];
 
 		if (!link.drivesLink()) {
-			// A rope is a single line between the points it is tied on to.
-			// Where it runs over a pulley is not worked out yet.
-			dest.drawLine(from.x + _originX + from.ropeAnchorX,
-						  from.y + _originY + from.ropeAnchorY,
-						  to.x + _originX + to.ropeAnchorX,
-						  to.y + _originY + to.ropeAnchorY, color);
+			// A rope is drawn along its path, which runs over any pulleys
+			// between the two things it is tied to.
+			Common::Array<uint> path;
+
+			followRope(parts, link, path);
+
+			for (uint k = 0; k + 1 < path.size(); k++) {
+				const Part &a = parts[path[k]];
+				const Part &b = parts[path[k + 1]];
+
+				dest.drawLine(a.x + _originX + a.ropeAnchorX, a.y + _originY + a.ropeAnchorY,
+							  b.x + _originX + b.ropeAnchorX, b.y + _originY + b.ropeAnchorY,
+							  color);
+			}
+
 			continue;
 		}
 
@@ -269,7 +278,7 @@ void Renderer::drawParts(Graphics::Surface &dest, const Common::Array<Part> &par
 
 		switch (filter) {
 		case kDrawScenery:
-			if (part.isBall())
+			if (part.isMovable())
 				continue;
 			break;
 
@@ -278,8 +287,8 @@ void Renderer::drawParts(Graphics::Surface &dest, const Common::Array<Part> &par
 				continue;
 			break;
 
-		case kDrawBalls:
-			if (!part.isBall())
+		case kDrawMovable:
+			if (!part.isMovable())
 				continue;
 			break;
 

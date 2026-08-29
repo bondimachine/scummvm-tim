@@ -77,6 +77,10 @@ bool isBallType(uint16 type) {
 	}
 }
 
+bool isMovableType(uint16 type) {
+	return isBallType(type) || type == kPartBucket || type == kPartBalloon;
+}
+
 bool isLinkType(uint16 type) {
 	return type == kPartBelt || type == kPartRope || type == kPartSteelCable;
 }
@@ -86,7 +90,57 @@ Part::Part() :
 		width1(0), height1(0), width2(0), height2(0), x(0), y(0),
 		behavior(0), beltAnchorX(0), beltAnchorY(0), beltAnchorSize(0),
 		linkA(-1), linkB(-1), ropeAnchorX(0), ropeAnchorY(0),
+		ropeNeighbourA(-1), ropeNeighbourB(-1),
 		connected1(-1), connected2(-1), placement(kPlacementFixed) {
+}
+
+void followRope(const Common::Array<Part> &parts, const Part &rope, Common::Array<uint> &path) {
+	path.clear();
+
+	if (rope.linkA < 0 || rope.linkB < 0)
+		return;
+
+	if ((uint)rope.linkA >= parts.size() || (uint)rope.linkB >= parts.size())
+		return;
+
+	const uint target = (uint)rope.linkB;
+	uint previous = (uint)rope.linkA;
+
+	path.push_back(previous);
+
+	// Step from pulley to pulley, each time taking whichever neighbour is
+	// not the one just came from.
+	uint current = (uint)parts.size();
+
+	for (uint i = 0; i < parts.size(); i++) {
+		if (!parts[i].isPulley())
+			continue;
+
+		if ((uint)parts[i].ropeNeighbourA == previous || (uint)parts[i].ropeNeighbourB == previous) {
+			current = i;
+			break;
+		}
+	}
+
+	while (current < parts.size() && parts[current].isPulley() && path.size() < parts.size()) {
+		path.push_back(current);
+
+		const int16 a = parts[current].ropeNeighbourA;
+		const int16 b = parts[current].ropeNeighbourB;
+		const int16 next = ((uint)a == previous) ? b : a;
+
+		previous = current;
+
+		if (next < 0 || (uint)next >= parts.size())
+			break;
+
+		current = (uint)next;
+
+		if (current == target)
+			break;
+	}
+
+	path.push_back(target);
 }
 
 Level::Level() :
@@ -144,12 +198,26 @@ bool Level::readPart(Common::SeekableReadStream &stream, PartPlacement placement
 	part.connected1 = stream.readSint16LE();
 	part.connected2 = stream.readSint16LE();
 	stream.readSint16LE(); // first plugged outlet
-	stream.readSint16LE(); // second plugged outlet
+
+	// On a pulley the last field of the record, and the first of the extra
+	// ones it carries, name what the rope over it runs on to.
+	part.ropeNeighbourA = stream.readSint16LE();
 
 	const uint extra = partExtraSize(part.type, demo);
 
-	if (extra)
-		stream.skip(extra);
+	if (extra) {
+		if (part.isPulley() && extra >= 2) {
+			part.ropeNeighbourB = stream.readSint16LE();
+			stream.skip(extra - 2);
+		} else {
+			stream.skip(extra);
+		}
+	}
+
+	if (!part.isPulley()) {
+		part.ropeNeighbourA = -1;
+		part.ropeNeighbourB = -1;
+	}
 
 	if (stream.eos()) {
 		warning("Level::readPart: file ended inside a part record");

@@ -44,6 +44,9 @@ static const float kRestitution = 0.45f;
 /** How much a ball is slowed along a surface it scrapes against. */
 static const float kSurfaceFriction = 0.88f;
 
+/** How hard a balloon pulls upwards, against the gravity of the puzzle. */
+static const float kBalloonLift = 0.55f;
+
 /** How fast a conveyor belt carries a ball, in pixels per tick. */
 static const float kBeltSpeed = 1.6f;
 
@@ -176,6 +179,7 @@ void Simulation::build(Renderer &renderer, const Level &level, const Common::Arr
 	freeMasks();
 
 	_bodies.clear();
+	_ropes.clear();
 	_hoops.clear();
 	_won = false;
 
@@ -220,31 +224,76 @@ void Simulation::build(Renderer &renderer, const Level &level, const Common::Arr
 		}
 	}
 
-	// Finally the balls, each starting at rest in the middle of its box.
-	for (uint i = 0; i < parts.size(); i++) {
-		const Part &part = parts[i];
+	// Every part the simulation moves becomes a body, starting at rest where
+	// the board puts it.
+	for (uint i = 0; i < _parts.size(); i++) {
+		const Part &part = _parts[i];
 
-		if (!part.isBall() || part.placement == kPlacementBin)
+		if (!part.isMovable() || part.placement == kPlacementBin)
 			continue;
 
 		Body body;
 
+		body.part = i;
 		body.type = part.type;
 		body.appearance = part.appearance;
-		body.radius = MAX<int>(part.width1 / 2, 1);
 		body.x = part.x + level.originX() + part.width1 / 2.0f;
 		body.y = part.y + level.originY() + part.height1 / 2.0f;
 
-		// The artwork does not quite fill its box, and starting a ball a
-		// pixel clear of the surface it rests on keeps it from being shoved
-		// out on the first tick.
-		body.radius = MAX(body.radius - 1, 1);
+		if (part.isBall()) {
+			body.kind = kBodyBall;
+			// The artwork does not quite fill its box, and starting a ball a
+			// pixel clear of what it rests on keeps it from being shoved out
+			// on the first tick.
+			body.radius = MAX(part.width1 / 2 - 1, 1);
+		} else {
+			body.kind = (part.type == kPartBalloon) ? kBodyFloating : kBodyHanging;
+			body.halfW = MAX(part.width1 / 2 - 1, 1);
+			body.halfH = MAX(part.height1 / 2 - 1, 1);
+		}
 
 		_bodies.push_back(body);
 	}
 
-	debugC(1, kDebugLevel, "Simulation: %d ball(s), %d hoop(s), gravity %.3f",
-		   (int)_bodies.size(), (int)_hoops.size(), _gravity);
+	// Ropes hold whatever they were tied at the length of.
+	for (uint i = 0; i < _parts.size(); i++) {
+		const Part &part = _parts[i];
+
+		if (!part.isLink() || part.drivesLink() || part.placement == kPlacementBin)
+			continue;
+
+		if (part.linkA < 0 || part.linkB < 0)
+			continue;
+
+		if ((uint)part.linkA >= _parts.size() || (uint)part.linkB >= _parts.size())
+			continue;
+
+		Rope rope;
+
+		rope.part = i;
+
+		followRope(_parts, part, rope.path);
+
+		if (rope.path.size() < 2)
+			continue;
+
+		// The length it was tied at is the whole path, pulleys and all.
+		rope.restLength = 0.0f;
+
+		for (uint k = 0; k + 1 < rope.path.size(); k++) {
+			float ax, ay, bx, by;
+
+			ropeEnd(rope.path[k], ax, ay);
+			ropeEnd(rope.path[k + 1], bx, by);
+
+			rope.restLength += sqrt((ax - bx) * (ax - bx) + (ay - by) * (ay - by));
+		}
+
+		_ropes.push_back(rope);
+	}
+
+	debugC(1, kDebugLevel, "Simulation: %d moving part(s), %d rope(s), %d hoop(s), gravity %.3f",
+		   (int)_bodies.size(), (int)_ropes.size(), (int)_hoops.size(), _gravity);
 }
 
 void Simulation::rebuildMasks() {
@@ -358,6 +407,18 @@ void Simulation::updateTeeters() {
 }
 
 bool Simulation::overlaps(const Body &body, int cx, int cy) const {
+	if (body.kind != kBodyBall) {
+		// Anything that is not a ball collides as the box it occupies.
+		for (int dy = -body.halfH; dy <= body.halfH; dy++) {
+			for (int dx = -body.halfW; dx <= body.halfW; dx++) {
+				if (solidAt(cx + dx, cy + dy))
+					return true;
+			}
+		}
+
+		return false;
+	}
+
 	const int r = body.radius;
 
 	for (int dy = -r; dy <= r; dy++) {
@@ -373,21 +434,145 @@ bool Simulation::overlaps(const Body &body, int cx, int cy) const {
 	return false;
 }
 
+int Simulation::bodyForPart(uint part) const {
+	for (uint i = 0; i < _bodies.size(); i++) {
+		if (_bodies[i].part == part)
+			return (int)i;
+	}
+
+	return -1;
+}
+
+void Simulation::ropeEnd(uint part, float &x, float &y) const {
+	if (part >= _parts.size()) {
+		x = y = 0.0f;
+		return;
+	}
+
+	const Part &p = _parts[part];
+	const int body = bodyForPart(part);
+
+	if (body >= 0) {
+		// A part that moves carries its tie point along with it.
+		x = _bodies[body].x - p.width1 / 2.0f + p.ropeAnchorX;
+		y = _bodies[body].y - p.height1 / 2.0f + p.ropeAnchorY;
+		return;
+	}
+
+	x = (float)(p.x + _level->originX() + p.ropeAnchorX);
+	y = (float)(p.y + _level->originY() + p.ropeAnchorY);
+}
+
+void Simulation::applyRopes() {
+	// A rope can pull but never push, so it only acts once its path has been
+	// drawn out longer than the length it was tied at. Only the ends move,
+	// so letting one down draws the other up over the pulleys between them.
+	// Solving the ropes a few times over settles a chain of them.
+	for (int pass = 0; pass < 4; pass++) {
+		for (uint i = 0; i < _ropes.size(); i++) {
+			const Rope &rope = _ropes[i];
+
+			if (rope.path.size() < 2)
+				continue;
+
+			float length = 0.0f;
+
+			for (uint k = 0; k + 1 < rope.path.size(); k++) {
+				float ax, ay, bx, by;
+
+				ropeEnd(rope.path[k], ax, ay);
+				ropeEnd(rope.path[k + 1], bx, by);
+
+				length += sqrt((ax - bx) * (ax - bx) + (ay - by) * (ay - by));
+			}
+
+			if (length <= rope.restLength)
+				continue;
+
+			const uint first = rope.path[0];
+			const uint last = rope.path[rope.path.size() - 1];
+			const int bodyA = bodyForPart(first);
+			const int bodyB = bodyForPart(last);
+			const int movable = (bodyA >= 0 ? 1 : 0) + (bodyB >= 0 ? 1 : 0);
+
+			if (!movable)
+				continue;
+
+			const float slack = (length - rope.restLength) / movable;
+
+			// Each loose end is drawn back towards whatever the rope next
+			// touches, which is the pulley above it when there is one.
+			if (bodyA >= 0)
+				haulIn(_bodies[bodyA], first, rope.path[1], slack);
+
+			if (bodyB >= 0)
+				haulIn(_bodies[bodyB], last, rope.path[rope.path.size() - 2], slack);
+		}
+	}
+}
+
+void Simulation::haulIn(Body &body, uint from, uint towards, float distance) {
+	float ax, ay, bx, by;
+
+	ropeEnd(from, ax, ay);
+	ropeEnd(towards, bx, by);
+
+	const float dx = bx - ax;
+	const float dy = by - ay;
+	const float span = sqrt(dx * dx + dy * dy);
+
+	if (span < 0.001f)
+		return;
+
+	const float nx = dx / span;
+	const float ny = dy / span;
+
+	body.x += nx * distance;
+	body.y += ny * distance;
+
+	// Take out whatever part of the speed was stretching the rope.
+	const float along = body.vx * nx + body.vy * ny;
+
+	if (along < 0.0f) {
+		body.vx -= along * nx;
+		body.vy -= along * ny;
+	}
+}
+
+void Simulation::syncParts() {
+	// Put each body back on the board so that the ropes, and anything else
+	// that reads a part's position, follow what the simulation has done.
+	for (uint i = 0; i < _bodies.size(); i++) {
+		const Body &body = _bodies[i];
+
+		if (body.part >= _parts.size())
+			continue;
+
+		Part &part = _parts[body.part];
+
+		part.x = (int16)(body.x - part.width1 / 2.0f - _level->originX());
+		part.y = (int16)(body.y - part.height1 / 2.0f - _level->originY());
+	}
+}
+
 void Simulation::resolveContact(Body &body) {
 	if (!overlaps(body, (int)body.x, (int)body.y))
 		return;
 
 	const int cx = (int)body.x;
 	const int cy = (int)body.y;
+	const bool round = (body.kind == kBodyBall);
 	const int r = body.radius;
+	const int spanX = round ? r : body.halfW;
+	const int spanY = round ? r : body.halfH;
 
-	// The direction to push the ball is the average of the directions away
-	// from every solid pixel it has swallowed.
+	// The direction to push is the average of the directions away from every
+	// solid pixel the body has swallowed.
 	float pushX = 0.0f, pushY = 0.0f;
 
-	for (int dy = -r; dy <= r; dy++) {
-		for (int dx = -r; dx <= r; dx++) {
-			if (dx * dx + dy * dy > r * r)
+	for (int dy = -spanY; dy <= spanY; dy++) {
+		for (int dx = -spanX; dx <= spanX; dx++) {
+			if (round && dx * dx + dy * dy > r * r)
 				continue;
 
 			if (!solidAt(cx + dx, cy + dy))
@@ -410,7 +595,7 @@ void Simulation::resolveContact(Body &body) {
 	const float nx = pushX / length;
 	const float ny = pushY / length;
 
-	// A ball never moves more than about a pixel between checks, so it only
+	// A body never moves more than about a pixel between checks, so it only
 	// ever has to back out by a pixel or two.
 	for (int step = 0; step < kMaxPushOut; step++) {
 		body.x += nx;
@@ -490,11 +675,13 @@ void Simulation::tick() {
 		if (!body.active)
 			continue;
 
-		body.vy += _gravity;
+		// A balloon is lighter than the air around it and goes the other way.
+		body.vy += (body.kind == kBodyFloating) ? -_gravity * kBalloonLift : _gravity;
 		body.vx *= _drag;
 		body.vy *= _drag;
 
-		applyBelts(body);
+		if (body.kind == kBodyBall)
+			applyBelts(body);
 
 		// Cap the speed before working out how finely to step, so that a
 		// ball flung out of a bad contact cannot ask for a huge step count.
@@ -522,10 +709,13 @@ void Simulation::tick() {
 			checkHoops(body, previousY);
 		}
 
-		// A ball that has left the playfield is gone for good.
+		// Anything that has left the playfield is gone for good.
 		if (body.x < -32 || body.x > _width + 32 || body.y > _height + 32)
 			body.active = false;
 	}
+
+	applyRopes();
+	syncParts();
 }
 
 } // End of namespace Tim

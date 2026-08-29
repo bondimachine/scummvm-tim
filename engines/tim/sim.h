@@ -23,6 +23,7 @@
 #define TIM_SIM_H
 
 #include "common/array.h"
+#include "common/array.h"
 #include "common/rect.h"
 #include "common/scummsys.h"
 
@@ -32,16 +33,37 @@ class Level;
 class Renderer;
 struct Part;
 
-/** A ball the simulation moves, in screen coordinates. */
+/** How a moving part answers to gravity, and what shape it collides as. */
+enum BodyKind {
+	kBodyBall = 0, ///< a circle that falls, bounces and rolls
+	kBodyHanging,  ///< a box that falls, such as a bucket
+	kBodyFloating  ///< a box that rises, such as a balloon
+};
+
+/** A part the simulation moves, in screen coordinates. */
 struct Body {
+	uint part;    ///< which entry of the board this is
+	BodyKind kind;
 	uint16 type;
 	uint16 appearance;
 	float x, y;   ///< centre
 	float vx, vy; ///< pixels per tick
-	int radius;
-	bool active;  ///< cleared once the ball leaves the playfield
+	int radius;   ///< for a ball
+	int halfW;    ///< for a box
+	int halfH;
+	bool active;  ///< cleared once it leaves the playfield
 
-	Body() : type(0), appearance(0), x(0), y(0), vx(0), vy(0), radius(0), active(true) {}
+	Body() : part(0), kind(kBodyBall), type(0), appearance(0), x(0), y(0),
+			 vx(0), vy(0), radius(0), halfW(0), halfH(0), active(true) {}
+};
+
+/** A rope tying two parts together, which can pull but never push. */
+struct Rope {
+	uint part;                 ///< the rope's own entry on the board
+	Common::Array<uint> path;  ///< from one end, over any pulleys, to the other
+	float restLength;          ///< the whole path, as it was tied
+
+	Rope() : part(0), restLength(0.0f) {}
 };
 
 /**
@@ -84,6 +106,9 @@ public:
 
 	const Common::Array<Body> &bodies() const { return _bodies; }
 
+	/** The ropes on the board, with the length each was tied at. */
+	const Common::Array<Rope> &ropes() const { return _ropes; }
+
 	/** The gaps balls have to drop through, in screen coordinates. */
 	const Common::Array<Common::Rect> &hoops() const { return _hoops; }
 
@@ -107,6 +132,21 @@ private:
 
 	/** Tip each teeter-totter towards whichever side is carrying more. */
 	void updateTeeters();
+
+	/** Hold every rope to the length it was tied at. */
+	void applyRopes();
+
+	/** Draw one end of a rope back towards whatever the rope next touches. */
+	void haulIn(Body &body, uint from, uint towards, float distance);
+
+	/** Where a part's rope is tied on, following it if the part moves. */
+	void ropeEnd(uint part, float &x, float &y) const;
+
+	/** The body standing for a part, or -1 if the part does not move. */
+	int bodyForPart(uint part) const;
+
+	/** Write each body's position back so the board matches what is drawn. */
+	void syncParts();
 
 	bool solidAt(int x, int y) const;
 	int8 beltAt(int x, int y) const;
@@ -138,6 +178,7 @@ private:
 	int _height;
 
 	Common::Array<Body> _bodies;
+	Common::Array<Rope> _ropes;
 	Common::Array<Common::Rect> _hoops;
 
 	float _gravity;

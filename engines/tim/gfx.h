@@ -40,9 +40,9 @@ class TimArchive;
 /** Which of the parts on the board a drawing pass should touch. */
 enum DrawFilter {
 	kDrawEverything = 0,
-	kDrawScenery,   ///< everything a ball can hit, so all but the balls themselves
+	kDrawScenery,   ///< everything that stays put, so all a ball can hit
 	kDrawConveyors, ///< conveyor belts alone, for building the transport mask
-	kDrawBalls      ///< the balls alone, at their resting positions
+	kDrawMovable    ///< the parts the simulation moves, at their resting places
 };
 
 /** How wide a drawn belt is. */
