@@ -20,6 +20,8 @@
  */
 
 #include "common/debug.h"
+
+#include "tim/detection.h"
 #include "common/stream.h"
 #include "common/textconsole.h"
 #include "graphics/surface.h"
@@ -174,8 +176,18 @@ void Renderer::drawPart(Graphics::Surface &dest, const Part &part) {
 	const Graphics::Surface *sprite = spriteForPart(part);
 
 	if (!sprite) {
-		warning("Renderer: part type %d has no appearance %d", part.type, part.appearance);
-		return;
+		// A few parts ask for an appearance their artwork does not hold,
+		// because the number is a state rather than a frame. Showing the
+		// first frame beats showing nothing.
+		const Bitmap *bitmap = bitmapForPart(part.type);
+
+		sprite = bitmap ? bitmap->frame(0) : nullptr;
+
+		debugC(1, kDebugGraphics, "Renderer: part type %d has no appearance %d, using the first",
+			   part.type, part.appearance);
+
+		if (!sprite)
+			return;
 	}
 
 	blit(dest, *sprite, part.x + _originX, part.y + _originY, part.flipHoriz(), part.flipVert());
