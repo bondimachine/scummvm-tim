@@ -198,11 +198,16 @@ void Renderer::beltAnchor(const Part &part, int &x, int &y) const {
 	y = part.y + _originY + part.beltCentreY();
 }
 
-void Renderer::drawLinks(Graphics::Surface &dest, const Common::Array<Part> &parts, byte color) {
+void Renderer::drawLinks(Graphics::Surface &dest, const Common::Array<Part> &parts, byte color,
+						 int skip) {
 	for (uint i = 0; i < parts.size(); i++) {
 		const Part &link = parts[i];
 
 		if (!link.isLink() || link.linkA < 0 || link.linkB < 0)
+			continue;
+
+		// One being moved trails from the pointer instead.
+		if ((int)i == skip)
 			continue;
 
 		if ((uint)link.linkA >= parts.size() || (uint)link.linkB >= parts.size()) {

@@ -159,17 +159,21 @@ static bool gearsMesh(const Part &a, const Part &b) {
 	return dx * dx + dy * dy < reach * reach;
 }
 
-void Simulation::computeDrive(const Common::Array<Part> &parts, Common::Array<int8> &drive) {
+void Simulation::computeDrive(const Common::Array<Part> &parts, Common::Array<int8> &drive) const {
 	drive.clear();
 	drive.resize(parts.size());
 
 	for (uint i = 0; i < parts.size(); i++)
 		drive[i] = 0;
 
-	// Mort in his cage runs whenever the machine does, and a windmill turns
-	// under its own steam. Which way round each goes is set by flipping it.
+	// A windmill turns under its own steam, but Mort sits still in his cage
+	// until something startles him into running. Which way round each goes is
+	// set by flipping it.
 	for (uint i = 0; i < parts.size(); i++) {
 		if (parts[i].placement == kPlacementBin)
+			continue;
+
+		if (parts[i].type == kPartMouseCage && !hasFired(i))
 			continue;
 
 		if (parts[i].type == kPartMouseCage || parts[i].type == kPartWindmill)
@@ -1466,6 +1470,9 @@ void Simulation::updateTriggers() {
 			break;
 
 		case kPartMouseCage:
+			// He may be the one turning a conveyor, so which way the belts
+			// carry has to be worked out again.
+			_masksDirty = true;
 			requestSound(kSoundMouse);
 			break;
 

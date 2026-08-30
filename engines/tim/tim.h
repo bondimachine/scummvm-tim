@@ -185,6 +185,20 @@ private:
 	uint pointerFrame() const;
 	void refreshPointer();
 	int partTakingBeltAt(int x, int y) const;
+
+	// Whether what is being carried will fit where the pointer is
+	void rebuildOccupied(int ignore);
+	bool placementFits(const Part &part, int x, int y);
+	void heldPartPosition(const Part &part, int &x, int &y) const;
+	void drawPlacementHint();
+
+	// Taking a belt or a rope off what it is hooked to
+	void linkEndAnchor(const Part &link, int end, int &x, int &y) const;
+	int linkEndAt(int x, int y, int &end) const;
+	int hoveredLinkEnd(int &end) const;
+	Common::Rect linkTrashRect(const Part &link, int end) const;
+	void drawLinkEnd();
+
 	void placeHeldPart(int x, int y);
 	void dropHeldPart();
 	void attachBelt(int from, int to);
@@ -251,6 +265,12 @@ private:
 
 	/** While stringing a belt, the part its first end is hooked to. */
 	int _beltFrom;
+	Graphics::Surface _occupied; ///< where the parts already on the board are
+	Graphics::Surface _probe;    ///< scratch for the one being put down
+	int _dragFromX;  ///< where a part being carried was picked up from
+	int _dragFromY;
+	int _linkPart;   ///< the belt or rope whose end is being moved, or -1
+	int _linkEnd;    ///< which end of it is loose, 0 for the first
 
 	/** What is being carried or stretched, and where it was taken hold of. */
 	DragMode _drag;

@@ -81,7 +81,8 @@ public:
 	 * A belt has no artwork of its own; it is drawn as a loop around the
 	 * pulleys of the two parts it joins.
 	 */
-	void drawLinks(Graphics::Surface &dest, const Common::Array<Part> &parts, byte color);
+	void drawLinks(Graphics::Surface &dest, const Common::Array<Part> &parts, byte color,
+				   int skip = -1);
 
 	/** Centre of a part's pulley in screen coordinates. */
 	void beltAnchor(const Part &part, int &x, int &y) const;

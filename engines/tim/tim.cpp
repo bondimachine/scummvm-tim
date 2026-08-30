@@ -142,6 +142,7 @@ TimEngine::TimEngine(OSystem *syst, const TimGameDescription *gameDesc) :
 		_transparentColor(0), _backgroundColor(0), _levelIndex(0),
 		_playingMusic(0), _placedFirst(0), _heldSlot(-1), _binScroll(0), _beltFrom(-1),
 		_mode(kModeBuild), _heldButton(kButtonNone), _quit(false),
+		_dragFromX(0), _dragFromY(0), _linkPart(-1), _linkEnd(0),
 		_drag(kDragNothing), _dragPart(-1), _dragOffsetX(0), _dragOffsetY(0),
 		_pointer(kFramePointer) {
 }
@@ -149,6 +150,8 @@ TimEngine::TimEngine(OSystem *syst, const TimGameDescription *gameDesc) :
 TimEngine::~TimEngine() {
 	_screen.free();
 	_playfield.free();
+	_occupied.free();
+	_probe.free();
 
 	delete _icons;
 	delete _scorePanels;
@@ -354,6 +357,7 @@ void TimEngine::layOutLevel() {
 	_heldSlot = -1;
 	_binScroll = 0;
 	_beltFrom = -1;
+	_linkPart = -1;
 	_heldButton = kButtonNone;
 	_mode = kModeBuild;
 
@@ -552,6 +556,95 @@ int TimEngine::placedPartAt(int x, int y) const {
 	return -1;
 }
 
+/** How near the pointer has to come to an end before it answers. */
+static const int kLinkEndReach = 8;
+
+void TimEngine::linkEndAnchor(const Part &link, int end, int &x, int &y) const {
+	const int on = end ? link.linkB : link.linkA;
+
+	x = y = -1000;
+
+	if (on < 0 || on >= (int)_parts.size())
+		return;
+
+	const Part &part = _parts[on];
+
+	// A belt sits on the pulley, a rope is tied where the part says.
+	if (link.drivesLink()) {
+		_renderer->beltAnchor(part, x, y);
+		return;
+	}
+
+	x = part.x + _level->originX() + part.ropeAnchorX;
+	y = part.y + _level->originY() + part.ropeAnchorY;
+}
+
+Common::Rect TimEngine::linkTrashRect(const Part &link, int end) const {
+	const Graphics::Surface *art = _pointerArt ? _pointerArt->frame(kFrameTrash) : nullptr;
+	const int w = art ? art->w : kToolSize;
+	const int h = art ? art->h : kToolSize;
+
+	int x, y;
+
+	linkEndAnchor(link, end, x, y);
+
+	const int on = end ? link.linkB : link.linkA;
+	const int radius = (on >= 0 && on < (int)_parts.size())
+					   ? MAX(_parts[on].beltRadius(), 4) : 4;
+
+	// Up and to the right of the end, clear of the ring drawn round it.
+	return Common::Rect(x + radius + 2, y - radius - 2 - h,
+						x + radius + 2 + w, y - radius - 2);
+}
+
+int TimEngine::linkEndAt(int x, int y, int &end) const {
+	int best = -1;
+	int bestDistance = 0;
+
+	// Only what the player strung up can be unhooked, and the end nearest
+	// the pointer wins when two of them sit on the same pulley.
+	for (uint i = _placedFirst; i < _parts.size(); i++) {
+		const Part &link = _parts[i];
+
+		if (!link.isLink() || link.placement == kPlacementBin)
+			continue;
+
+		for (int e = 0; e < 2; e++) {
+			int ax, ay;
+
+			linkEndAnchor(link, e, ax, ay);
+
+			const int dx = x - ax;
+			const int dy = y - ay;
+			const int distance = dx * dx + dy * dy;
+
+			// The little trash can counts as part of the end, so that it
+			// stays up while the pointer travels onto it.
+			if (distance > kLinkEndReach * kLinkEndReach
+				&& !linkTrashRect(link, e).contains(x, y))
+				continue;
+
+			if (best < 0 || distance < bestDistance) {
+				best = (int)i;
+				bestDistance = distance;
+				end = e;
+			}
+		}
+	}
+
+	return best;
+}
+
+int TimEngine::hoveredLinkEnd(int &end) const {
+	if (_mode != kModeBuild || _heldSlot >= 0 || _linkPart >= 0 || _drag != kDragNothing)
+		return -1;
+
+	if (_mouse.x >= kPlayfieldWidth || _mouse.y >= kPlayfieldHeight)
+		return -1;
+
+	return linkEndAt(_mouse.x, _mouse.y, end);
+}
+
 int TimEngine::partTakingBeltAt(int x, int y) const {
 	int best = -1;
 	int bestDistance = 0;
@@ -636,6 +729,13 @@ int TimEngine::hoveredPart() const {
 		return -1;
 
 	if (_mouse.x >= kPlayfieldWidth || _mouse.y >= kPlayfieldHeight)
+		return -1;
+
+	// An end hooked to this part is the nearer thing to be working on, so it
+	// takes the pointer and the tools stay down.
+	int end;
+
+	if (linkEndAt(_mouse.x, _mouse.y, end) >= 0)
 		return -1;
 
 	const int index = placedPartAt(_mouse.x, _mouse.y);
@@ -845,6 +945,11 @@ void TimEngine::beginDrag(int index, PartTool tool) {
 	_drag = kDragMove;
 	_dragOffsetX = _mouse.x - (part.x + _level->originX());
 	_dragOffsetY = _mouse.y - (part.y + _level->originY());
+	_dragFromX = part.x;
+	_dragFromY = part.y;
+
+	// Everything except the one in hand is now in the way.
+	rebuildOccupied(index);
 }
 
 void TimEngine::setLength(Part &part, int wanted, bool fromLeft) {
@@ -1054,10 +1159,22 @@ void TimEngine::drawPartTools() {
 }
 
 void TimEngine::dropHeldPart() {
-	// Whatever is in hand is let go of first.
+	// Whatever is in hand is let go of first, and one that was being carried
+	// goes back where it was picked up from.
 	if (_drag != kDragNothing) {
+		if (_drag == kDragMove && _dragPart >= 0 && _dragPart < (int)_parts.size()) {
+			_parts[_dragPart].x = (int16)_dragFromX;
+			_parts[_dragPart].y = (int16)_dragFromY;
+		}
+
 		_drag = kDragNothing;
 		_dragPart = -1;
+		return;
+	}
+
+	// A belt taken off at one end goes back where it was.
+	if (_linkPart >= 0) {
+		_linkPart = -1;
 		return;
 	}
 
@@ -1085,23 +1202,103 @@ void TimEngine::attachBelt(int from, int to) {
 		_heldSlot = -1;
 }
 
+void TimEngine::rebuildOccupied(int ignore) {
+	if (_occupied.w != kPlayfieldWidth || _occupied.h != kPlayfieldHeight) {
+		_occupied.create(kPlayfieldWidth, kPlayfieldHeight,
+						 Graphics::PixelFormat::createFormatCLUT8());
+		_probe.create(kPlayfieldWidth, kPlayfieldHeight,
+					  Graphics::PixelFormat::createFormatCLUT8());
+	}
+
+	const Common::Rect all(kPlayfieldWidth, kPlayfieldHeight);
+
+	_occupied.fillRect(all, _transparentColor);
+	_probe.fillRect(all, _transparentColor);
+
+	// Everything already on the board, bar the one in hand. Belts and ropes
+	// are strung between parts rather than laid down, so they are not in the
+	// way of anything.
+	for (uint i = 0; i < _parts.size(); i++) {
+		if ((int)i == ignore || _parts[i].placement == kPlacementBin || _parts[i].isLink())
+			continue;
+
+		_renderer->drawPart(_occupied, _parts[i]);
+	}
+}
+
+void TimEngine::heldPartPosition(const Part &part, int &x, int &y) const {
+	// Centred on the pointer and snapped to the grid the game lays its own
+	// parts out on.
+	const int width = MAX<int>(part.width1, 8);
+	const int height = MAX<int>(part.height1, 8);
+
+	x = _mouse.x - _level->originX() - width / 2;
+	y = _mouse.y - _level->originY() - height / 2;
+	x -= x % kPlacementGrid;
+	y -= y % kPlacementGrid;
+}
+
+bool TimEngine::placementFits(const Part &part, int x, int y) {
+	if (_occupied.w != kPlayfieldWidth)
+		return true;
+
+	const int width = MAX<int>(part.width1, 8);
+	const int height = MAX<int>(part.height1, 8);
+	const int left = x + _level->originX();
+	const int top = y + _level->originY();
+
+	// It has to sit on the board to begin with.
+	if (left < 0 || top < 0
+		|| left + width > kPlayfieldWidth || top + height > kPlayfieldHeight)
+		return false;
+
+	Part probe = part;
+
+	probe.x = (int16)x;
+	probe.y = (int16)y;
+
+	Common::Rect box(left, top, left + width, top + height);
+
+	box.grow(2);
+	box.clip(Common::Rect(kPlayfieldWidth, kPlayfieldHeight));
+
+	_probe.fillRect(box, _transparentColor);
+	_renderer->drawPart(_probe, probe);
+
+	// Parts may lean over one another, so it is the artwork that has to miss,
+	// not the boxes round it. A ball can sit in the crook of a ramp.
+	for (int py = box.top; py < box.bottom; py++) {
+		const byte *mine = (const byte *)_probe.getBasePtr(box.left, py);
+		const byte *theirs = (const byte *)_occupied.getBasePtr(box.left, py);
+
+		for (int px = 0; px < box.width(); px++)
+			if (mine[px] != _transparentColor && theirs[px] != _transparentColor)
+				return false;
+	}
+
+	return true;
+}
+
 void TimEngine::placeHeldPart(int x, int y) {
 	if (_heldSlot < 0 || _heldSlot >= (int)_bin.size() || !_bin[_heldSlot].count)
 		return;
+
+	_mouse = Common::Point(x, y);
 
 	Part part = _bin[_heldSlot].part;
 
 	part.placement = kPlacementMoving;
 
-	// Drop the part centred on the pointer, snapped to the grid the game
-	// lays its own parts out on.
-	const int width = MAX<int>(part.width1, 8);
-	const int height = MAX<int>(part.height1, 8);
+	int px, py;
 
-	part.x = x - _level->originX() - width / 2;
-	part.y = y - _level->originY() - height / 2;
-	part.x -= part.x % kPlacementGrid;
-	part.y -= part.y % kPlacementGrid;
+	heldPartPosition(part, px, py);
+
+	// It stays in hand until the player finds somewhere it will go.
+	if (!placementFits(part, px, py))
+		return;
+
+	part.x = (int16)px;
+	part.y = (int16)py;
 
 	_parts.push_back(part);
 
@@ -1348,7 +1545,9 @@ void TimEngine::drawStatusText() {
 		break;
 
 	default:
-		if (_heldSlot >= 0 && _bin[_heldSlot].part.isLink()) {
+		if (_linkPart >= 0) {
+			caption = Common::String("Click the pulley to hook the loose end on");
+		} else if (_heldSlot >= 0 && _bin[_heldSlot].part.isLink()) {
 			caption = (_beltFrom < 0)
 					  ? Common::String("Belt: click the first pulley")
 					  : Common::String("Belt: click the pulley to join it to");
@@ -1370,21 +1569,87 @@ void TimEngine::drawStatusText() {
 }
 
 void TimEngine::drawPendingBelt() {
-	if (_mode != kModeBuild || _beltFrom < 0 || _beltFrom >= (int)_parts.size())
+	if (_mode != kModeBuild)
 		return;
 
-	const byte color = _palette.findBestColor(255, 255, 85);
+	// Either a new belt whose first pulley has been picked, or one already
+	// strung up that has been taken off at one end. Both trail from the end
+	// that is still hooked on.
+	int held = -1;
+	bool rope = false;
+
+	if (_linkPart >= 0 && _linkPart < (int)_parts.size()) {
+		const Part &link = _parts[_linkPart];
+
+		held = _linkEnd ? link.linkA : link.linkB;
+		rope = !link.drivesLink();
+	} else if (_beltFrom >= 0 && _beltFrom < (int)_parts.size()) {
+		held = _beltFrom;
+		rope = (_heldSlot >= 0) && !_bin[_heldSlot].part.drivesLink();
+	}
+
+	if (held < 0 || held >= (int)_parts.size())
+		return;
+
+	const Part &part = _parts[held];
+	const bool inside = (_mouse.x < kPlayfieldWidth && _mouse.y < kPlayfieldHeight);
+	const int over = inside ? partTakingBeltAt(_mouse.x, _mouse.y) : -1;
+
+	// Red while it has nowhere to go, green over something it can be hooked
+	// to, so the player can see the click will take.
+	const byte color = (over >= 0 && over != held)
+					   ? _palette.findBestColor(0, 255, 0)
+					   : _palette.findBestColor(255, 0, 0);
 
 	int x, y;
 
-	_renderer->beltAnchor(_parts[_beltFrom], x, y);
+	if (rope) {
+		x = part.x + _level->originX() + part.ropeAnchorX;
+		y = part.y + _level->originY() + part.ropeAnchorY;
+	} else {
+		_renderer->beltAnchor(part, x, y);
+	}
 
-	const int radius = MAX(_parts[_beltFrom].beltRadius(), 3);
+	const int radius = MAX(part.beltRadius(), 3);
 
 	_screen.drawEllipse(x - radius - 2, y - radius - 2, x + radius + 2, y + radius + 2, color, false);
 
-	if (_mouse.x < kPlayfieldWidth && _mouse.y < kPlayfieldHeight)
+	if (inside)
 		_screen.drawLine(x, y, _mouse.x, _mouse.y, color);
+}
+
+void TimEngine::drawLinkEnd() {
+	int end = 0;
+	const int link = hoveredLinkEnd(end);
+
+	if (link < 0)
+		return;
+
+	int x, y;
+
+	linkEndAnchor(_parts[link], end, x, y);
+
+	const int on = end ? _parts[link].linkB : _parts[link].linkA;
+	const int radius = ((on >= 0 && on < (int)_parts.size())
+						? MAX(_parts[on].beltRadius(), 4) : 4) + 2;
+	const byte marker = _palette.findBestColor(255, 255, 255);
+
+	// A ring round the end to show it can be taken off here.
+	_screen.drawEllipse(x - radius, y - radius, x + radius, y + radius, marker, false);
+	_screen.drawEllipse(x - radius + 1, y - radius + 1, x + radius - 1, y + radius - 1,
+						marker, false);
+
+	// And the trash can, for doing away with the whole belt.
+	const Common::Rect box = linkTrashRect(_parts[link], end);
+	const Graphics::Surface *art = _pointerArt ? _pointerArt->frame(kFrameTrash) : nullptr;
+
+	if (art) {
+		_renderer->blit(_screen, *art, box.left, box.top);
+		return;
+	}
+
+	_screen.fillRect(box, marker);
+	_screen.frameRect(box, _palette.findBestColor(0, 0, 0));
 }
 
 void TimEngine::drawControls() {
@@ -1529,13 +1794,47 @@ void TimEngine::drawHeldPart() {
 	if (!image)
 		return;
 
-	int x = _mouse.x - image->w / 2;
-	int y = _mouse.y - image->h / 2;
+	int x, y;
 
-	x -= x % kPlacementGrid;
-	y -= y % kPlacementGrid;
+	heldPartPosition(part, x, y);
 
-	_renderer->blit(_screen, *image, x, y, part.flipHoriz(), part.flipVert());
+	_renderer->blit(_screen, *image, x + _level->originX(), y + _level->originY(),
+					part.flipHoriz(), part.flipVert());
+}
+
+void TimEngine::drawPlacementHint() {
+	if (_mode != kModeBuild)
+		return;
+
+	// Round whatever is being carried, whether it came out of the bin or off
+	// the board: green where it will go, red where it will not.
+	const Part *part = nullptr;
+	int x = 0, y = 0;
+
+	if (_drag == kDragMove && _dragPart >= 0 && _dragPart < (int)_parts.size()) {
+		part = &_parts[_dragPart];
+		x = part->x;
+		y = part->y;
+	} else if (_heldSlot >= 0 && _heldSlot < (int)_bin.size()
+			   && !_bin[_heldSlot].part.isLink()
+			   && _mouse.x < kPlayfieldWidth && _mouse.y < kPlayfieldHeight) {
+		part = &_bin[_heldSlot].part;
+		heldPartPosition(*part, x, y);
+	}
+
+	if (!part)
+		return;
+
+	const bool fits = placementFits(*part, x, y);
+	const byte color = fits ? _palette.findBestColor(0, 255, 0)
+							: _palette.findBestColor(255, 0, 0);
+
+	const int left = x + _level->originX() - 2;
+	const int top = y + _level->originY() - 2;
+	const Common::Rect box(left, top, left + MAX<int>(part->width1, 8) + 4,
+						   top + MAX<int>(part->height1, 8) + 4);
+
+	_screen.frameRect(box, color);
 }
 
 void TimEngine::drawLight() {
@@ -1575,7 +1874,7 @@ void TimEngine::drawPlayfield() {
 
 	if (_mode == kModeBuild) {
 		_renderer->drawParts(_playfield, _parts);
-		_renderer->drawLinks(_playfield, _parts, beltColor);
+		_renderer->drawLinks(_playfield, _parts, beltColor, _linkPart);
 		return;
 	}
 
@@ -1614,7 +1913,9 @@ void TimEngine::redraw() {
 	// The held part follows the pointer over the playfield, so it is drawn
 	// on the screen rather than into the playfield the simulation reads.
 	drawHeldPart();
+	drawPlacementHint();
 	drawPendingBelt();
+	drawLinkEnd();
 	drawPartTools();
 
 	drawPartsBin();
@@ -1643,17 +1944,72 @@ void TimEngine::handleEvent(const Common::Event &event) {
 		_mouse = event.mouse;
 		_heldButton = buttonAt(_mouse.x, _mouse.y);
 
-		// A control takes the click, and the dialog swallows anything else
-		// while it is up.
-		if (_heldButton != kButtonNone || _mode != kModeBuild)
+		if (_heldButton != kButtonNone)
 			break;
 
-		// Putting down whatever is being carried or stretched.
+		// A click on the board while the machine runs stops it, the way the
+		// game does it.
+		if (_mode == kModeRun) {
+			if (_mouse.x < kPlayfieldWidth && _mouse.y < kPlayfieldHeight)
+				stopMachine();
+			break;
+		}
+
+		// The dialog swallows anything else while it is up.
+		if (_mode != kModeBuild)
+			break;
+
+		// Putting down whatever is being carried or stretched. One being
+		// carried stays in hand until it has somewhere it will go.
 		if (_drag != kDragNothing) {
+			if (_drag == kDragMove && _dragPart >= 0 && _dragPart < (int)_parts.size()
+				&& !placementFits(_parts[_dragPart], _parts[_dragPart].x, _parts[_dragPart].y))
+				break;
+
 			_drag = kDragNothing;
 			_dragPart = -1;
 			refreshPointer();
 			break;
+		}
+
+		// Hooking the loose end of a belt back on to something.
+		if (_linkPart >= 0) {
+			if (_linkPart < (int)_parts.size()) {
+				Part &link = _parts[_linkPart];
+				const int held = _linkEnd ? link.linkA : link.linkB;
+				const int hit = partTakingBeltAt(_mouse.x, _mouse.y);
+
+				if (hit < 0 || hit == held)
+					break;
+
+				if (_linkEnd)
+					link.linkB = (int16)hit;
+				else
+					link.linkA = (int16)hit;
+			}
+
+			_linkPart = -1;
+			refreshPointer();
+			break;
+		}
+
+		// An end of a belt or rope under the pointer can be taken off what it
+		// is hooked to, or thrown away along with the rest of the belt.
+		if (_heldSlot < 0) {
+			int end = 0;
+			const int link = hoveredLinkEnd(end);
+
+			if (link >= 0) {
+				if (linkTrashRect(_parts[link], end).contains(_mouse.x, _mouse.y)) {
+					returnPartToBin(link);
+				} else {
+					_linkPart = link;
+					_linkEnd = end;
+				}
+
+				refreshPointer();
+				break;
+			}
 		}
 
 		// A tool hovering over a placed part takes the click. The two that
@@ -1688,6 +2044,9 @@ void TimEngine::handleEvent(const Common::Event &event) {
 
 				_heldSlot = (slot >= 0 && _bin[slot].count) ? slot : -1;
 				_beltFrom = -1;
+
+				if (_heldSlot >= 0)
+					rebuildOccupied(-1);
 			}
 		} else if (_mouse.y < kPlayfieldHeight && _heldSlot >= 0) {
 			if (!_bin[_heldSlot].part.isLink()) {
@@ -1740,7 +2099,7 @@ void TimEngine::handleEvent(const Common::Event &event) {
 		if (_mode != kModeBuild)
 			break;
 
-		if (_beltFrom >= 0 || _heldSlot >= 0) {
+		if (_beltFrom >= 0 || _heldSlot >= 0 || _linkPart >= 0) {
 			dropHeldPart();
 		} else if (_mouse.x < kPlayfieldWidth && _mouse.y < kPlayfieldHeight) {
 			const int index = placedPartAt(_mouse.x, _mouse.y);

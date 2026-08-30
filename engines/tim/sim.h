@@ -144,6 +144,11 @@ public:
 		return part < _firedAt.size() && _firedAt[part] != 0;
 	}
 
+	/** Which way the given part is being turned, if at all. */
+	int8 driveOf(uint part) const {
+		return part < _drive.size() ? _drive[part] : 0;
+	}
+
 	/** Whether the given part has power. */
 	bool isPowered(uint part) const {
 		return part < _powered.size() && _powered[part];
@@ -175,7 +180,7 @@ public:
 	 * only runs once a chain of belts joins it to a cage. The result is one
 	 * entry per part: 1 or -1 for the direction it turns, 0 for stopped.
 	 */
-	static void computeDrive(const Common::Array<Part> &parts, Common::Array<int8> &drive);
+	void computeDrive(const Common::Array<Part> &parts, Common::Array<int8> &drive) const;
 
 private:
 	void freeMasks();
