@@ -502,6 +502,15 @@ int TimEngine::partTakingBeltAt(int x, int y) const {
 	return best;
 }
 
+void TimEngine::dropHeldPart() {
+	// Stringing a belt takes two clicks, so a belt half hooked up is put down
+	// before the belt itself is.
+	if (_beltFrom >= 0)
+		_beltFrom = -1;
+	else
+		_heldSlot = -1;
+}
+
 void TimEngine::attachBelt(int from, int to) {
 	if (_heldSlot < 0 || from < 0 || to < 0 || from == to)
 		return;
@@ -1093,10 +1102,8 @@ void TimEngine::handleEvent(const Common::Event &event) {
 		if (_mode != kModeBuild)
 			break;
 
-		if (_beltFrom >= 0) {
-			_beltFrom = -1;
-		} else if (_heldSlot >= 0) {
-			_heldSlot = -1;
+		if (_beltFrom >= 0 || _heldSlot >= 0) {
+			dropHeldPart();
 		} else if (_mouse.x < kPlayfieldWidth && _mouse.y < kPlayfieldHeight) {
 			const int index = placedPartAt(_mouse.x, _mouse.y);
 
@@ -1108,7 +1115,9 @@ void TimEngine::handleEvent(const Common::Event &event) {
 	case Common::EVENT_KEYDOWN:
 		switch (event.kbd.keycode) {
 		case Common::KEYCODE_ESCAPE:
-			_quit = true;
+			// Escape puts down whatever is being held rather than leaving the
+			// game. ScummVM's own quit and menu keys still do that.
+			dropHeldPart();
 			break;
 
 		case Common::KEYCODE_SPACE:

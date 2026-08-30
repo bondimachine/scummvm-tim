@@ -133,6 +133,7 @@ private:
 	int placedPartAt(int x, int y) const;
 	int partTakingBeltAt(int x, int y) const;
 	void placeHeldPart(int x, int y);
+	void dropHeldPart();
 	void attachBelt(int from, int to);
 	void creditToBin(const Part &part);
 	void returnPartToBin(int index);
