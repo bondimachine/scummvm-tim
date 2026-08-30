@@ -78,6 +78,22 @@ enum GameMode {
 	kModeSolved     ///< the machine ran and the puzzle was solved
 };
 
+/**
+ * The little tools that appear over a part the player has put down.
+ *
+ * Which of them show depends on the part: everything can be taken away and
+ * turned about, but only something with more than one length can be
+ * stretched, and then from either end.
+ */
+enum PartTool {
+	kToolNone = 0,
+	kToolDelete,
+	kToolFlipHoriz,
+	kToolFlipVert,
+	kToolSizeLeft,
+	kToolSizeRight
+};
+
 /** The controls the player can press, and what the pointer is over. */
 enum Button {
 	kButtonNone = 0,
@@ -145,6 +161,14 @@ private:
 	int placedPartAt(int x, int y) const;
 	int partAt(int x, int y) const;
 	void flipPart();
+
+	// The tools that hover over a part the player has put down
+	int hoveredPart() const;
+	bool canResize(const Part &part) const;
+	Common::Rect toolRect(const Part &part, PartTool tool) const;
+	PartTool toolAt(int index, int x, int y) const;
+	void applyTool(int index, PartTool tool);
+	void drawPartTools();
 	int partTakingBeltAt(int x, int y) const;
 	void placeHeldPart(int x, int y);
 	void dropHeldPart();

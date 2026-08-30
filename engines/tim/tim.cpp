@@ -62,6 +62,12 @@ static const uint kFramePlayPressed = 17;
 static const uint kFrameStop = 18;
 static const uint kFrameStopPressed = 19;
 
+/** How big the little tools that hover over a placed part are. */
+static const int kToolSize = 11;
+
+/** Walls are built from tiles of this size. */
+static const int kWallTileSize = 16;
+
 /** Parts snap to this grid, which is what every shipped puzzle lines up to. */
 static const int kPlacementGrid = 8;
 
@@ -601,6 +607,215 @@ void TimEngine::flipPart() {
 		_parts[index].flags2 ^= kAppearanceFlipHoriz;
 }
 
+int TimEngine::hoveredPart() const {
+	// Only what the player put down can be fiddled with.
+	if (_mode != kModeBuild || _heldSlot >= 0)
+		return -1;
+
+	if (_mouse.x >= kPlayfieldWidth || _mouse.y >= kPlayfieldHeight)
+		return -1;
+
+	const int index = placedPartAt(_mouse.x, _mouse.y);
+
+	if (index >= 0)
+		return index;
+
+	// Keep the tools up while the pointer is on one of them.
+	for (uint i = _parts.size(); i > _placedFirst; i--) {
+		for (int t = kToolDelete; t <= kToolSizeRight; t++) {
+			const Common::Rect box = toolRect(_parts[i - 1], (PartTool)t);
+
+			if (!box.isEmpty() && box.contains(_mouse.x, _mouse.y))
+				return (int)(i - 1);
+		}
+	}
+
+	return -1;
+}
+
+bool TimEngine::canResize(const Part &part) const {
+	// A wall is built from tiles and can be made any number of them long.
+	if (part.isWall())
+		return true;
+
+	// Anything else can only be stretched if its artwork holds more than one
+	// length of it.
+	const Bitmap *bitmap = _renderer->bitmapForPart(part.type);
+
+	if (!bitmap || bitmap->frameCount() < 2)
+		return false;
+
+	const Graphics::Surface *first = bitmap->frame(0);
+
+	for (uint i = 1; i < bitmap->frameCount(); i++) {
+		const Graphics::Surface *other = bitmap->frame(i);
+
+		if (first && other && other->w != first->w)
+			return true;
+	}
+
+	return false;
+}
+
+Common::Rect TimEngine::toolRect(const Part &part, PartTool tool) const {
+	const int left = part.x + _level->originX();
+	const int top = part.y + _level->originY();
+	const int width = MAX<int>(part.width1, 8);
+	const int height = MAX<int>(part.height1, 8);
+	const int row = MAX(top - kToolSize - 1, 0);
+
+	switch (tool) {
+	case kToolDelete:
+		return Common::Rect(left, row, left + kToolSize, row + kToolSize);
+
+	case kToolFlipHoriz:
+		return Common::Rect(left + kToolSize + 1, row,
+							left + 2 * kToolSize + 1, row + kToolSize);
+
+	case kToolFlipVert:
+		return Common::Rect(left + 2 * kToolSize + 2, row,
+							left + 3 * kToolSize + 2, row + kToolSize);
+
+	case kToolSizeLeft:
+		if (!canResize(part))
+			return Common::Rect();
+
+		return Common::Rect(left - kToolSize - 1, top + height / 2 - kToolSize / 2,
+							left - 1, top + height / 2 + kToolSize / 2);
+
+	case kToolSizeRight:
+		if (!canResize(part))
+			return Common::Rect();
+
+		return Common::Rect(left + width + 1, top + height / 2 - kToolSize / 2,
+							left + width + 1 + kToolSize, top + height / 2 + kToolSize / 2);
+
+	default:
+		return Common::Rect();
+	}
+}
+
+PartTool TimEngine::toolAt(int index, int x, int y) const {
+	if (index < 0 || index >= (int)_parts.size())
+		return kToolNone;
+
+	for (int t = kToolDelete; t <= kToolSizeRight; t++) {
+		const Common::Rect box = toolRect(_parts[index], (PartTool)t);
+
+		if (!box.isEmpty() && box.contains(x, y))
+			return (PartTool)t;
+	}
+
+	return kToolNone;
+}
+
+void TimEngine::applyTool(int index, PartTool tool) {
+	if (index < 0 || index >= (int)_parts.size())
+		return;
+
+	Part &part = _parts[index];
+
+	switch (tool) {
+	case kToolDelete:
+		returnPartToBin(index);
+		return;
+
+	case kToolFlipHoriz:
+		part.flags2 ^= kAppearanceFlipHoriz;
+		return;
+
+	case kToolFlipVert:
+		part.flags2 ^= kAppearanceFlipVert;
+		return;
+
+	case kToolSizeLeft:
+	case kToolSizeRight:
+		break;
+
+	default:
+		return;
+	}
+
+	const bool fromLeft = (tool == kToolSizeLeft);
+
+	if (part.isWall()) {
+		// A wall grows a tile at a time along whichever way it already runs.
+		const bool upright = (part.width1 <= kWallTileSize);
+		const int was = upright ? part.height1 : part.width1;
+		int now = was + kWallTileSize;
+
+		if (now > kWallTileSize * 12)
+			now = kWallTileSize * 2;
+
+		if (upright) {
+			part.height1 = (uint16)now;
+
+			if (fromLeft)
+				part.y = (int16)(part.y - (now - was));
+		} else {
+			part.width1 = (uint16)now;
+
+			if (fromLeft)
+				part.x = (int16)(part.x - (now - was));
+		}
+
+		return;
+	}
+
+	// Otherwise the artwork holds the lengths, so step to the next one and
+	// keep the far end where it was.
+	const Bitmap *bitmap = _renderer->bitmapForPart(part.type);
+
+	if (!bitmap || !bitmap->frameCount())
+		return;
+
+	const Graphics::Surface *was = bitmap->frame(part.appearance);
+	const uint16 next = (uint16)((part.appearance + 1) % bitmap->frameCount());
+	const Graphics::Surface *now = bitmap->frame(next);
+
+	part.appearance = next;
+
+	if (now) {
+		if (fromLeft && was)
+			part.x = (int16)(part.x - (now->w - was->w));
+
+		part.width1 = (uint16)now->w;
+		part.height1 = (uint16)now->h;
+	}
+}
+
+void TimEngine::drawPartTools() {
+	const int index = hoveredPart();
+
+	if (index < 0)
+		return;
+
+	const Graphics::Font *font = FontMan.getFontByUsage(Graphics::FontManager::kGUIFont);
+	const byte face = _palette.findBestColor(243, 178, 0);
+	const byte hot = _palette.findBestColor(243, 243, 0);
+	const byte ink = _palette.findBestColor(0, 0, 0);
+
+	static const char *const labels[] = {"", "X", "H", "V", "<", ">"};
+
+	for (int t = kToolDelete; t <= kToolSizeRight; t++) {
+		const Common::Rect box = toolRect(_parts[index], (PartTool)t);
+
+		if (box.isEmpty())
+			continue;
+
+		const bool under = box.contains(_mouse.x, _mouse.y);
+
+		_screen.fillRect(box, under ? hot : face);
+		_screen.frameRect(box, ink);
+
+		if (font) {
+			font->drawString(&_screen, labels[t], box.left,
+							 box.top + (box.height() - font->getFontHeight()) / 2 + 1,
+							 box.width(), ink, Graphics::kTextAlignCenter);
+		}
+	}
+}
+
 void TimEngine::dropHeldPart() {
 	// Stringing a belt takes two clicks, so a belt half hooked up is put down
 	// before the belt itself is.
@@ -1049,11 +1264,20 @@ void TimEngine::drawHeldPart() {
 	if (_heldSlot < 0 || _mouse.x >= kPlayfieldWidth || _mouse.y >= kPlayfieldHeight)
 		return;
 
-	const Graphics::Surface *image = _bin[_heldSlot].image;
-
 	// A belt is strung between two parts rather than dropped somewhere, so
 	// there is nothing to preview under the pointer.
-	if (!image || _bin[_heldSlot].part.isLink())
+	if (_bin[_heldSlot].part.isLink())
+		return;
+
+	// Show the part itself rather than the little picture off the bin, so
+	// that what follows the pointer is what will be put down.
+	const Part &part = _bin[_heldSlot].part;
+	const Graphics::Surface *image = _renderer->spriteForPart(part);
+
+	if (!image)
+		image = _bin[_heldSlot].image;
+
+	if (!image)
 		return;
 
 	int x = _mouse.x - image->w / 2;
@@ -1062,8 +1286,7 @@ void TimEngine::drawHeldPart() {
 	x -= x % kPlacementGrid;
 	y -= y % kPlacementGrid;
 
-	_renderer->blit(_screen, *image, x, y,
-					_bin[_heldSlot].part.flipHoriz(), _bin[_heldSlot].part.flipVert());
+	_renderer->blit(_screen, *image, x, y, part.flipHoriz(), part.flipVert());
 }
 
 void TimEngine::drawLight() {
@@ -1143,6 +1366,7 @@ void TimEngine::redraw() {
 	// on the screen rather than into the playfield the simulation reads.
 	drawHeldPart();
 	drawPendingBelt();
+	drawPartTools();
 
 	drawPartsBin();
 	drawControls();
@@ -1172,6 +1396,17 @@ void TimEngine::handleEvent(const Common::Event &event) {
 		// while it is up.
 		if (_heldButton != kButtonNone || _mode != kModeBuild)
 			break;
+
+		// A tool hovering over a placed part takes the click.
+		{
+			const int hovered = hoveredPart();
+			const PartTool tool = toolAt(hovered, _mouse.x, _mouse.y);
+
+			if (tool != kToolNone) {
+				applyTool(hovered, tool);
+				break;
+			}
+		}
 
 		if (_mouse.x >= kPlayfieldWidth) {
 			if (_mouse.y < kPlayfieldHeight) {
