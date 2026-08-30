@@ -203,6 +203,8 @@ struct Part {
 	uint16 appearance;
 	uint16 width1;
 	uint16 height1;
+	uint16 unknownA;
+	uint16 unknownB;
 	uint16 width2;
 	uint16 height2;
 	int16 x;

@@ -265,6 +265,7 @@ bool isLinkType(uint16 type) {
 Part::Part() :
 		type(0), flags1(0), flags2(0), flags3(0), appearance(0),
 		width1(0), height1(0), width2(0), height2(0), x(0), y(0),
+		unknownA(0), unknownB(0),
 		behavior(0), beltAnchorX(0), beltAnchorY(0), beltAnchorSize(0),
 		linkA(-1), linkB(-1), ropeAnchorX(0), ropeAnchorY(0), plugA(-1), plugB(-1),
 		ropeNeighbourA(-1), ropeNeighbourB(-1),
@@ -334,7 +335,7 @@ bool Level::readPart(Common::SeekableReadStream &stream, PartPlacement placement
 	part.flags2 = stream.readUint16LE();
 	part.flags3 = stream.readUint16LE();
 	part.appearance = stream.readUint16LE();
-	stream.readUint16LE(); // unknown
+	part.unknownA = stream.readUint16LE();
 	part.width1 = stream.readUint16LE();
 	part.height1 = stream.readUint16LE();
 	part.width2 = stream.readUint16LE();
@@ -342,7 +343,7 @@ bool Level::readPart(Common::SeekableReadStream &stream, PartPlacement placement
 	part.x = stream.readSint16LE();
 	part.y = stream.readSint16LE();
 	part.behavior = stream.readUint16LE();
-	stream.readUint16LE(); // unknown
+	part.unknownB = stream.readUint16LE();
 	part.beltAnchorX = stream.readByte();
 	part.beltAnchorY = stream.readByte();
 	part.beltAnchorSize = stream.readUint16LE();

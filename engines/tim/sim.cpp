@@ -73,6 +73,15 @@ static const int kScissorsHandleShare = 60;
 /** How far the tip of the second blade hangs past the box round the pair. */
 static const int kScissorsTipOverhang = 4;
 
+/**
+ * How near a balloon has to come to something sharp to burst on it.
+ *
+ * Resting against a part touches it exactly, which does not count as an
+ * overlap, and the teeth of a gear stand a little proud of the box drawn
+ * round it.
+ */
+static const int kSharpTouch = 2;
+
 
 
 
@@ -1435,7 +1444,12 @@ void Simulation::updateBalloons() {
 					continue;
 			}
 
-			if (!sharp || !edge.intersects(skin))
+			if (!sharp)
+				continue;
+
+			edge.grow(kSharpTouch);
+
+			if (!edge.intersects(skin))
 				continue;
 
 			balloon.popped = true;
@@ -1513,7 +1527,13 @@ void Simulation::updateTriggers() {
 			if (!body.active || body.part == i)
 				continue;
 
-			if (body.vx * body.vx + body.vy * body.vy < kTriggerSpeed * kTriggerSpeed)
+			// Something has to arrive against a trigger to work it, or a
+			// puzzle whose parts are stacked would go off before it started.
+			// Mort is the exception: a weight left standing on his cage is
+			// what sets him running, and puzzles are built with one already
+			// resting there.
+			if (part.type != kPartMouseCage
+				&& body.vx * body.vx + body.vy * body.vy < kTriggerSpeed * kTriggerSpeed)
 				continue;
 
 			const int spanX = (body.kind == kBodyBall) ? body.radius : body.halfW;
