@@ -517,10 +517,27 @@ void TimEngine::pressButton(Button button) {
 }
 
 int TimEngine::binSlotHeight(uint slot) const {
-	const Graphics::Surface *image = (slot < _bin.size()) ? _bin[slot].image : nullptr;
+	if (slot >= _bin.size())
+		return 0;
+
+	// One the player has used up leaves the bin rather than sitting there
+	// with nothing against it, and the rest close up over its place.
+	if (!_bin[slot].count)
+		return 0;
+
+	const Graphics::Surface *image = _bin[slot].image;
 
 	// Enough room for the icon plus the count printed underneath it.
 	return MAX<int>(image ? image->h : 0, 16) + 12;
+}
+
+int TimEngine::binTotalHeight() const {
+	int total = 0;
+
+	for (uint i = 0; i < _bin.size(); i++)
+		total += binSlotHeight(i);
+
+	return total;
 }
 
 int TimEngine::slotAtBinPosition(int y) const {
@@ -1412,8 +1429,6 @@ void TimEngine::drawPartsBin() {
 	const byte backColor = _palette.findBestColor(85, 255, 255);
 	const byte inkColor = _palette.findBestColor(0, 0, 0);
 	const byte pickedColor = _palette.findBestColor(170, 0, 0);
-	const byte spentColor = _palette.findBestColor(85, 85, 85);
-
 	const Common::Rect column(kPlayfieldWidth, 0, kScreenWidth, kPlayfieldHeight);
 
 	_screen.fillRect(column, backColor);
@@ -1421,16 +1436,22 @@ void TimEngine::drawPartsBin() {
 
 	const Graphics::Font *font = FontMan.getFontByUsage(Graphics::FontManager::kGUIFont);
 
+	// Using the last of something shortens the list, so the scroll may have
+	// run off the end of it.
+	_binScroll = CLIP(_binScroll, 0, MAX(binTotalHeight() - kPlayfieldHeight + 4, 0));
+
 	int top = kBinHeaderHeight + 2 - _binScroll;
 
 	for (uint i = 0; i < _bin.size(); i++) {
 		const int height = binSlotHeight(i);
 
+		if (!height)
+			continue;
+
 		if (top + height > kBinHeaderHeight && top < kPlayfieldHeight) {
 			const Graphics::Surface *image = _bin[i].image;
-			const bool usable = _bin[i].count > 0;
 
-			if (image && _bin[i].count) {
+			if (image) {
 				const int x = kPlayfieldWidth + (kBinWidth - image->w) / 2;
 
 				_renderer->blit(_screen, *image, x, top + 2);
@@ -1445,8 +1466,7 @@ void TimEngine::drawPartsBin() {
 				const Common::String count = Common::String::format("%d", _bin[i].count);
 
 				font->drawString(&_screen, count, kPlayfieldWidth, top + height - 12,
-								 kBinWidth - 4, usable ? inkColor : spentColor,
-								 Graphics::kTextAlignRight);
+								 kBinWidth - 4, inkColor, Graphics::kTextAlignRight);
 			}
 		}
 
@@ -2083,15 +2103,10 @@ void TimEngine::handleEvent(const Common::Event &event) {
 		_binScroll = MAX(_binScroll - 16, 0);
 		break;
 
-	case Common::EVENT_WHEELDOWN: {
-		int total = 0;
-
-		for (uint i = 0; i < _bin.size(); i++)
-			total += binSlotHeight(i);
-
-		_binScroll = CLIP(_binScroll + 16, 0, MAX(total - kPlayfieldHeight + 4, 0));
+	case Common::EVENT_WHEELDOWN:
+		_binScroll = CLIP(_binScroll + 16, 0,
+						  MAX(binTotalHeight() - kPlayfieldHeight + 4, 0));
 		break;
-	}
 
 	case Common::EVENT_RBUTTONDOWN:
 		_mouse = event.mouse;

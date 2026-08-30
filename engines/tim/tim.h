@@ -166,6 +166,7 @@ private:
 	// Building
 	int slotAtBinPosition(int y) const;
 	int binSlotHeight(uint slot) const;
+	int binTotalHeight() const;
 	int placedPartAt(int x, int y) const;
 	int partAt(int x, int y) const;
 	void flipPart();
