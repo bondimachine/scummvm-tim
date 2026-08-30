@@ -73,7 +73,7 @@ static const int kHoopSpan = 64;
 
 Simulation::Simulation() :
 		_renderer(nullptr), _level(nullptr), _masksDirty(false),
-		_solid(nullptr), _belt(nullptr), _bouncy(nullptr), _width(0), _height(0), _goal(kGoalUnknown),
+		_solid(nullptr), _belt(nullptr), _bouncy(nullptr), _width(0), _height(0),
 		_gravity(kBaseGravity), _drag(1.0f), _won(false) {
 }
 
@@ -196,7 +196,7 @@ void Simulation::computeDrive(const Common::Array<Part> &parts, Common::Array<in
 }
 
 void Simulation::build(Renderer &renderer, const Level &level, const Common::Array<Part> &parts,
-					   int width, int height, GoalKind goal) {
+					   int width, int height, const Goal &goal) {
 	freeMasks();
 
 	_bodies.clear();
@@ -815,7 +815,7 @@ void Simulation::checkHoops(Body &body, float previousY) {
 
 		debugC(1, kDebugLevel, "Simulation: part type %d dropped through a hoop", body.type);
 
-		if (_goal == kGoalBallThroughHoop && body.type == kPartBasketball) {
+		if (_goal.kind == kGoalBallThroughHoop && body.type == _goal.subject) {
 			_won = true;
 			requestSound(kSoundWhew);
 		}
@@ -868,11 +868,14 @@ void Simulation::tick() {
 
 			resolveContact(body);
 			checkHoops(body, previousY);
+			checkBuckets(body, previousY);
 		}
 
 		// Anything that has left the playfield is gone for good.
-		if (body.x < -32 || body.x > _width + 32 || body.y > _height + 32)
+		if (body.x < -32 || body.x > _width + 32 || body.y > _height + 32) {
 			body.active = false;
+			body.fellOut = body.y > _height;
+		}
 	}
 
 	applyRopes();
@@ -880,8 +883,55 @@ void Simulation::tick() {
 	checkGoal();
 }
 
+void Simulation::checkBuckets(Body &body, float previousY) {
+	if (_won || _goal.kind != kGoalBallInBucket || body.type != _goal.subject)
+		return;
+
+	// Bodies do not yet knock into one another, so a ball would drop clean
+	// through a bucket. Catching it crossing the rim on the way down is
+	// enough to say it went in.
+	for (uint i = 0; i < _bodies.size(); i++) {
+		const Body &bucket = _bodies[i];
+
+		if (bucket.type != kPartBucket || !bucket.active)
+			continue;
+
+		const float rim = bucket.y - bucket.halfH;
+
+		if (body.x < bucket.x - bucket.halfW || body.x > bucket.x + bucket.halfW)
+			continue;
+
+		if (previousY > rim || body.y <= rim)
+			continue;
+
+		debugC(1, kDebugLevel, "Simulation: part type %d dropped into a bucket", body.type);
+
+		_won = true;
+		requestSound(kSoundWhew);
+		return;
+	}
+}
+
 void Simulation::checkGoal() {
-	if (_won || _goal != kGoalBucketsLowered)
+	if (_won)
+		return;
+
+	if (_goal.kind == kGoalBallOffBottom) {
+		for (uint i = 0; i < _bodies.size(); i++) {
+			const Body &body = _bodies[i];
+
+			if (body.type != _goal.subject || body.active || !body.fellOut)
+				continue;
+
+			_won = true;
+			requestSound(kSoundWhew);
+			return;
+		}
+
+		return;
+	}
+
+	if (_goal.kind != kGoalBucketsLowered)
 		return;
 
 	// Every bucket has to end up well below where it was hanging. One that

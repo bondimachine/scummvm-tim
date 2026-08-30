@@ -86,19 +86,32 @@ bool isBallType(uint16 type) {
 static const struct {
 	const char *level;
 	GoalKind goal;
+	uint16 subject;
 } kLevelGoals[] = {
-	{"L1.LEV",  kGoalBallThroughHoop}, // put the ball in the hoop
-	{"L80.LEV", kGoalBallThroughHoop}, // basketball on the moon
-	{"L9.LEV",  kGoalBucketsLowered}   // lower all the buckets
+	// put the ball in the hoop / basketball on the moon
+	{"L1.LEV",  kGoalBallThroughHoop, kPartBasketball},
+	{"L80.LEV", kGoalBallThroughHoop, kPartBasketball},
+
+	// lower the buckets
+	{"L9.LEV",  kGoalBucketsLowered, 0},
+	{"L43.LEV", kGoalBucketsLowered, 0},
+
+	// make a ball fall off the bottom of the screen
+	{"L4.LEV",  kGoalBallOffBottom, 0},  // the bowling ball
+	{"L29.LEV", kGoalBallOffBottom, 28}, // the baseball
+
+	// put a ball in the bucket
+	{"L72.LEV", kGoalBallInBucket, 28},  // the baseball
+	{"L81.LEV", kGoalBallInBucket, 43}   // the cannonball
 };
 
-GoalKind goalForLevel(const Common::String &name) {
+Goal goalForLevel(const Common::String &name) {
 	for (uint i = 0; i < ARRAYSIZE(kLevelGoals); i++) {
 		if (name.equalsIgnoreCase(kLevelGoals[i].level))
-			return kLevelGoals[i].goal;
+			return Goal(kLevelGoals[i].goal, kLevelGoals[i].subject);
 	}
 
-	return kGoalUnknown;
+	return Goal();
 }
 
 bool isMovableType(uint16 type) {

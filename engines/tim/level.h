@@ -85,13 +85,24 @@ enum PartAppearanceFlags {
  * keeps it in its own code, so each puzzle's is named in a table here.
  */
 enum GoalKind {
-	kGoalUnknown = 0,     ///< nothing to check, so the puzzle cannot be won
-	kGoalBallThroughHoop, ///< a basketball drops between a pair of hoop posts
-	kGoalBucketsLowered   ///< every bucket ends up lower than it started
+	kGoalUnknown = 0,      ///< nothing to check, so the puzzle cannot be won
+	kGoalBallThroughHoop,  ///< a ball drops between a pair of hoop posts
+	kGoalBucketsLowered,   ///< every bucket ends up lower than it started
+	kGoalBallOffBottom,    ///< a ball of the named type leaves by the bottom
+	kGoalBallInBucket      ///< a ball of the named type drops into a bucket
 };
 
-/** The goal of the named puzzle, or kGoalUnknown if it has not been worked out. */
-GoalKind goalForLevel(const Common::String &name);
+/** What a puzzle asks for, and which part it asks it of. */
+struct Goal {
+	GoalKind kind;
+	uint16 subject; ///< the part type the goal is about, where it needs one
+
+	Goal() : kind(kGoalUnknown), subject(0) {}
+	Goal(GoalKind k, uint16 s = 0) : kind(k), subject(s) {}
+};
+
+/** The goal of the named puzzle, or an unknown one if it is not worked out. */
+Goal goalForLevel(const Common::String &name);
 
 /** Scissors rest open and stay shut once they have snipped. */
 enum ScissorsState {
