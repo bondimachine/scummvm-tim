@@ -47,6 +47,9 @@ static const float kTrampolineRestitution = 1.05f;
 /** How much a ball is slowed along a surface it scrapes against. */
 static const float kSurfaceFriction = 0.88f;
 
+/** Anything that is not a ball keeps its feet rather than rolling on. */
+static const float kStandingFriction = 0.25f;
+
 /** How far a beam of light has opened out by the time it lands. */
 static const int kLightSpread = 7;
 
@@ -62,6 +65,11 @@ static const uint16 kSoundCannon = 6;
 static const uint16 kSoundGunshot = 11;
 static const uint16 kSoundExplode = 8;
 static const uint16 kSoundRocket = 15;
+
+/** How close the walls of a container have to be to count as holding a ball. */
+static const int kContainerReach = 20;
+
+static const uint16 kSoundPop = 14;
 
 /** How hard something has to arrive to set a trigger off. */
 static const float kTriggerSpeed = 1.5f;
@@ -98,7 +106,7 @@ static const int kHoopSpan = 64;
 
 Simulation::Simulation() :
 		_renderer(nullptr), _level(nullptr), _masksDirty(false), _lightDirty(true),
-		_spin(0), _solid(nullptr), _belt(nullptr), _bouncy(nullptr), _width(0), _height(0),
+		_spin(0), _stillFor(0), _solid(nullptr), _belt(nullptr), _bouncy(nullptr), _width(0), _height(0),
 		_gravity(kBaseGravity), _drag(1.0f), _won(false) {
 }
 
@@ -229,6 +237,7 @@ void Simulation::build(Renderer &renderer, const Level &level, const Common::Arr
 	freeMasks();
 
 	_spin = 0;
+	_stillFor = 0;
 	_powered.clear();
 	_firedAt.clear();
 	_beams.clear();
@@ -1055,9 +1064,11 @@ void Simulation::resolveContact(Body &body) {
 		requestSound(kSoundBounce[body.part % ARRAYSIZE(kSoundBounce)]);
 
 	// A trampoline throws things back instead of soaking the knock up, and
-	// does not scrub off the speed along its surface either.
+	// does not scrub off the speed along its surface either. Anything that is
+	// not a ball does not roll, so it holds its ground instead of creeping.
 	const float bounce = sprung ? kTrampolineRestitution : kRestitution;
-	const float friction = sprung ? 1.0f : kSurfaceFriction;
+	const float friction = sprung ? 1.0f
+						 : ((body.kind == kBodyBall) ? kSurfaceFriction : kStandingFriction);
 
 	const float tangentX = body.vx - approach * nx;
 	const float tangentY = body.vy - approach * ny;
@@ -1125,6 +1136,7 @@ void Simulation::tick() {
 	updateBulbs();
 	updatePower();
 	updateTriggers();
+	updateBalloons();
 
 	// Light falls on parts that stay put, so it is only worth working out
 	// again once something has changed rather than every tick.
@@ -1194,6 +1206,25 @@ void Simulation::tick() {
 
 	applyRopes();
 	syncParts();
+
+	// Once nothing is moving any more the machine has finished, which is what
+	// the puzzles asking for nothing to happen are waiting on.
+	float fastest = 0.0f;
+
+	for (uint i = 0; i < _bodies.size(); i++) {
+		if (!_bodies[i].active)
+			continue;
+
+		const float speed = _bodies[i].vx * _bodies[i].vx + _bodies[i].vy * _bodies[i].vy;
+
+		fastest = MAX(fastest, speed);
+	}
+
+	if (fastest < 0.09f)
+		_stillFor++;
+	else
+		_stillFor = 0;
+
 	checkGoal();
 }
 
@@ -1284,6 +1315,62 @@ void Simulation::shove(uint index) {
 		else
 			body.vx += away * kShoveSpeed;
 	}
+}
+
+void Simulation::updateBalloons() {
+	// A balloon bursts on anything sharp or spinning: a turning gear, a pair
+	// of scissors that has closed, or something that has just gone off.
+	for (uint b = 0; b < _bodies.size(); b++) {
+		Body &balloon = _bodies[b];
+
+		if (balloon.type != kPartBalloon || !balloon.active || balloon.popped)
+			continue;
+
+		const Common::Rect skin((int)balloon.x - balloon.halfW, (int)balloon.y - balloon.halfH,
+								(int)balloon.x + balloon.halfW, (int)balloon.y + balloon.halfH);
+
+		for (uint i = 0; i < _parts.size(); i++) {
+			const Part &part = _parts[i];
+
+			if (part.placement == kPlacementBin)
+				continue;
+
+			const bool sharp = (part.type == kPartGear && _drive[i])
+							|| (part.type == kPartScissors && part.appearance == kScissorsShut)
+							|| (isTriggerType(part.type) && hasFired(i));
+
+			if (!sharp || !partBox(part).intersects(skin))
+				continue;
+
+			balloon.popped = true;
+			balloon.active = false;
+			requestSound(kSoundPop);
+			debugC(1, kDebugLevel, "Simulation: a balloon burst on part %d", i);
+			break;
+		}
+	}
+}
+
+bool Simulation::isBoxedIn(const Body &body) const {
+	// Something that has come to rest with walls close by on both sides and
+	// underneath has landed in a container rather than merely on the floor.
+	if (body.vx * body.vx + body.vy * body.vy > 0.25f)
+		return false;
+
+	const int spanX = (body.kind == kBodyBall) ? body.radius : body.halfW;
+	const int spanY = (body.kind == kBodyBall) ? body.radius : body.halfH;
+	const int cx = (int)body.x;
+	const int cy = (int)body.y;
+
+	bool below = false, left = false, right = false;
+
+	for (int step = 1; step <= kContainerReach; step++) {
+		below |= solidAt(cx, cy + spanY + step);
+		left |= solidAt(cx - spanX - step, cy);
+		right |= solidAt(cx + spanX + step, cy);
+	}
+
+	return below && left && right;
 }
 
 void Simulation::updateTriggers() {
@@ -1583,6 +1670,78 @@ void Simulation::checkGoal() {
 			any = true;
 
 			if (!hasFired(i))
+				return;
+		}
+
+		if (any) {
+			_won = true;
+			requestSound(kSoundWhew);
+		}
+
+		return;
+	}
+
+	if (_goal.kind == kGoalBalloonsPopped || _goal.kind == kGoalNonePopped) {
+		bool any = false;
+		bool allGone = true;
+
+		for (uint i = 0; i < _bodies.size(); i++) {
+			if (_bodies[i].type != kPartBalloon)
+				continue;
+
+			any = true;
+
+			if (!_bodies[i].popped)
+				allGone = false;
+			else if (_goal.kind == kGoalNonePopped)
+				return; // one has burst, so the puzzle is lost rather than won
+		}
+
+		if (!any)
+			return;
+
+		// Keeping them all whole is only settled once nothing is moving.
+		if (_goal.kind == kGoalNonePopped ? hasSettled() : allGone) {
+			_won = true;
+			requestSound(kSoundWhew);
+		}
+
+		return;
+	}
+
+	if (_goal.kind == kGoalContained) {
+		bool any = false;
+
+		for (uint i = 0; i < _bodies.size(); i++) {
+			const Body &body = _bodies[i];
+
+			if (body.type != _goal.subject)
+				continue;
+
+			any = true;
+
+			if (!body.active || !isBoxedIn(body))
+				return;
+		}
+
+		if (any) {
+			_won = true;
+			requestSound(kSoundWhew);
+		}
+
+		return;
+	}
+
+	if (_goal.kind == kGoalBulbsLit) {
+		bool any = false;
+
+		for (uint i = 0; i < _parts.size(); i++) {
+			if (_parts[i].type != kPartBulb || _parts[i].placement == kPlacementBin)
+				continue;
+
+			any = true;
+
+			if (!(_parts[i].appearance & 1))
 				return;
 		}
 

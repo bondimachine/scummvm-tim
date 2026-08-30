@@ -29,6 +29,9 @@
 
 namespace Tim {
 
+/** How long everything must stand still before the machine is called done. */
+static const uint32 kSettleTicks = 120;
+
 class Level;
 class Renderer;
 struct Part;
@@ -56,10 +59,11 @@ struct Body {
 	bool active;  ///< cleared once it leaves the playfield
 	bool fellOut; ///< and it went out by the bottom rather than the side
 	bool loaded;  ///< a bucket that has had something dropped into it
+	bool popped;  ///< a balloon that has burst
 
 	Body() : part(0), kind(kBodyBall), type(0), appearance(0), x(0), y(0),
 			 vx(0), vy(0), startY(0), radius(0), halfW(0), halfH(0),
-			 active(true), fellOut(false), loaded(false) {}
+			 active(true), fellOut(false), loaded(false), popped(false) {}
 };
 
 /**
@@ -156,6 +160,9 @@ public:
 
 	bool won() const { return _won; }
 
+	/** Whether the machine has stopped doing anything. */
+	bool hasSettled() const { return _stillFor > kSettleTicks; }
+
 	/** Sounds the machine has asked for since the last time they were taken. */
 	const Common::Array<uint16> &pendingSounds() const { return _pendingSounds; }
 	void clearPendingSounds() { _pendingSounds.clear(); }
@@ -245,6 +252,12 @@ private:
 	/** Push whatever is close in front of a part that has just gone off. */
 	void shove(uint index);
 
+	/** Burst any balloon that has drifted onto something sharp or turning. */
+	void updateBalloons();
+
+	/** Whether a body has come to rest boxed in on both sides and below. */
+	bool isBoxedIn(const Body &body) const;
+
 	/** Whether focused light is falling anywhere on the given box. */
 	bool lightFallsOn(const Common::Rect &box) const;
 
@@ -282,6 +295,9 @@ private:
 
 	/** Counts up while the machine runs, for turning things that spin. */
 	uint32 _spin;
+
+	/** How long everything has been still, so a machine can be called done. */
+	uint32 _stillFor;
 	Common::Array<uint16> _pendingSounds;
 	Common::Array<Body> _bodies;
 	Common::Array<Rope> _ropes;

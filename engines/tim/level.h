@@ -115,7 +115,11 @@ enum GoalKind {
 	kGoalFansOn,           ///< every fan on the board is turning
 	kGoalAllFired,         ///< every one of the named part has gone off
 	kGoalGearsTurning,     ///< every gear on the board is being driven
-	kGoalCreatureCaged     ///< the named animal is underneath the cage
+	kGoalCreatureCaged,    ///< the named animal is underneath the cage
+	kGoalBalloonsPopped,   ///< every balloon on the board has burst
+	kGoalNonePopped,       ///< no balloon has burst by the time it all settles
+	kGoalContained,        ///< the named part comes to rest boxed in by scenery
+	kGoalBulbsLit          ///< every bulb on the board is alight
 };
 
 /** What a puzzle asks for, and which part it asks it of. */

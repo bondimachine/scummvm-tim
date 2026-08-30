@@ -148,13 +148,73 @@ static const struct {
 
 	// turn every gear
 	{"L13.LEV", kGoalGearsTurning, 0},
-	{"L22.LEV", kGoalGearsTurning, 0},
 
 	// drop the cage on the animal
 	{"L39.LEV", kGoalCreatureCaged, kPartCat},
 	{"L52.LEV", kGoalCreatureCaged, kPartMouse},
 	{"L61.LEV", kGoalCreatureCaged, kPartMouse},
 	{"L68.LEV", kGoalCreatureCaged, kPartMouse},
+
+	// pop the balloons
+	{"L3.LEV",  kGoalBalloonsPopped, 0},
+	{"L8.LEV",  kGoalBalloonsPopped, 0},
+	{"L22.LEV", kGoalBalloonsPopped, 0}, // "any three of the four", taken as all
+	{"L25.LEV", kGoalBalloonsPopped, 0}, // "the two rightmost", taken as all
+	{"L27.LEV", kGoalBalloonsPopped, 0},
+	{"L30.LEV", kGoalBalloonsPopped, 0},
+	{"L33.LEV", kGoalBalloonsPopped, 0},
+	{"L45.LEV", kGoalBalloonsPopped, 0},
+	{"L50.LEV", kGoalBalloonsPopped, 0},
+	{"L62.LEV", kGoalBalloonsPopped, 0},
+
+	// keep the balloons whole
+	{"L24.LEV", kGoalNonePopped, 0},
+	{"L76.LEV", kGoalNonePopped, 0},
+
+	// land a ball in a container built out of scenery
+	{"L2.LEV",  kGoalContained, 0},               // both bowling balls
+	{"L5.LEV",  kGoalContained, 28},              // baseball up to the pipes
+	{"L12.LEV", kGoalContained, 44},              // tennis ball into the pipe hole
+	{"L26.LEV", kGoalContained, 0},               // bowling ball into the cave
+	{"L28.LEV", kGoalContained, 28},
+	{"L31.LEV", kGoalContained, kPartBasketball},
+	{"L35.LEV", kGoalContained, 0},
+	{"L38.LEV", kGoalContained, 0},
+	{"L40.LEV", kGoalContained, kPartBasketball},
+	{"L44.LEV", kGoalContained, 44},              // over the net and down
+	{"L47.LEV", kGoalContained, kPartBucket},     // two pails onto the pipes
+	{"L49.LEV", kGoalContained, 28},              // sort: the baseballs
+	{"L59.LEV", kGoalContained, kPartBucket},
+	{"L66.LEV", kGoalContained, 28},
+	{"L71.LEV", kGoalContained, 28},
+	{"L77.LEV", kGoalContained, 43},
+	{"L79.LEV", kGoalContained, 0},
+	{"L82.LEV", kGoalContained, kPartBasketball},
+	{"L84.LEV", kGoalContained, 43},
+	{"L85.LEV", kGoalContained, kPartBirdcage},
+
+	// send an animal off the bottom, or out of the puzzle
+	{"L21.LEV", kGoalBallOffBottom, kPartCat},
+	{"L57.LEV", kGoalBallOffBottom, kPartMouse},
+	{"L60.LEV", kGoalBallOffBottom, kPartCat},
+	{"L18.LEV", kGoalBallOffBottom, kPartMouse},
+	{"L37.LEV", kGoalBallOffBottom, kPartMouse},
+	{"L41.LEV", kGoalBallOffBottom, kPartCat},
+	{"L86.LEV", kGoalBallOffBottom, kPartMouse},
+	{"L46.LEV", kGoalBallOffBottom, 43},          // the cannonball, sparing Bob
+
+	// set something off
+	{"L17.LEV", kGoalAllFired, kPartDynamite},
+	{"L55.LEV", kGoalAllFired, kPartBoxingGlove},
+	{"L65.LEV", kGoalAllFired, kPartFishbowl},
+	{"L36.LEV", kGoalAllFired, kPartPistol},      // both guns must fire
+	{"L23.LEV", kGoalContained, 28},              // the baseballs, not the tennis balls
+	{"L20.LEV", kGoalContained, kPartBasketball}, // across the gaps and to rest
+	{"L78.LEV", kGoalAllFired, kPartMouseCage},   // the mice must run
+	{"L70.LEV", kGoalNonePopped, 0},              // no fishbowl smashed, taken as none popped
+
+	// turn on the lights
+	{"L69.LEV", kGoalBulbsLit, 0},
 
 	// light the candles
 	{"L16.LEV", kGoalCandlesLit, 0},
