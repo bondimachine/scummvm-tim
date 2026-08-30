@@ -661,7 +661,21 @@ int TimEngine::hoveredLinkEnd(int &end) const {
 	return linkEndAt(_mouse.x, _mouse.y, end);
 }
 
-int TimEngine::partTakingBeltAt(int x, int y) const {
+bool TimEngine::partHasBelt(int index, int ignoreLink) const {
+	for (uint i = 0; i < _parts.size(); i++) {
+		const Part &link = _parts[i];
+
+		if ((int)i == ignoreLink || !link.drivesLink() || link.placement == kPlacementBin)
+			continue;
+
+		if (link.linkA == index || link.linkB == index)
+			return true;
+	}
+
+	return false;
+}
+
+int TimEngine::partTakingBeltAt(int x, int y, bool forBelt, int ignoreLink) const {
 	int best = -1;
 	int bestDistance = 0;
 
@@ -671,6 +685,11 @@ int TimEngine::partTakingBeltAt(int x, int y) const {
 		const Part &part = _parts[i];
 
 		if (!part.takesBelt() || part.placement == kPlacementBin)
+			continue;
+
+		// One pulley carries one belt, so one that is already driving
+		// something is not on offer for another.
+		if (forBelt && partHasBelt((int)i, ignoreLink))
 			continue;
 
 		int px, py;
@@ -1208,6 +1227,10 @@ void TimEngine::attachBelt(int from, int to) {
 
 	Part belt = _bin[_heldSlot].part;
 
+	// A pulley takes one belt and no more.
+	if (belt.drivesLink() && (partHasBelt(from, -1) || partHasBelt(to, -1)))
+		return;
+
 	belt.placement = kPlacementMoving;
 	belt.linkA = (int16)from;
 	belt.linkB = (int16)to;
@@ -1612,7 +1635,7 @@ void TimEngine::drawPendingBelt() {
 
 	const Part &part = _parts[held];
 	const bool inside = (_mouse.x < kPlayfieldWidth && _mouse.y < kPlayfieldHeight);
-	const int over = inside ? partTakingBeltAt(_mouse.x, _mouse.y) : -1;
+	const int over = inside ? partTakingBeltAt(_mouse.x, _mouse.y, !rope, _linkPart) : -1;
 
 	// Red while it has nowhere to go, green over something it can be hooked
 	// to, so the player can see the click will take.
@@ -1994,7 +2017,8 @@ void TimEngine::handleEvent(const Common::Event &event) {
 			if (_linkPart < (int)_parts.size()) {
 				Part &link = _parts[_linkPart];
 				const int held = _linkEnd ? link.linkA : link.linkB;
-				const int hit = partTakingBeltAt(_mouse.x, _mouse.y);
+				const int hit = partTakingBeltAt(_mouse.x, _mouse.y, link.drivesLink(),
+												 _linkPart);
 
 				if (hit < 0 || hit == held)
 					break;
@@ -2072,7 +2096,8 @@ void TimEngine::handleEvent(const Common::Event &event) {
 			}
 
 			// Stringing a belt takes two clicks, one on each pulley.
-			const int hit = partTakingBeltAt(_mouse.x, _mouse.y);
+			const int hit = partTakingBeltAt(_mouse.x, _mouse.y,
+											 _bin[_heldSlot].part.drivesLink());
 
 			if (hit < 0)
 				break;

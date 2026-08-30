@@ -185,7 +185,8 @@ private:
 	void setLength(Part &part, int wanted, bool fromLeft);
 	uint pointerFrame() const;
 	void refreshPointer();
-	int partTakingBeltAt(int x, int y) const;
+	bool partHasBelt(int index, int ignoreLink) const;
+	int partTakingBeltAt(int x, int y, bool forBelt = false, int ignoreLink = -1) const;
 
 	// Whether what is being carried will fit where the pointer is
 	void rebuildOccupied(int ignore);
