@@ -100,6 +100,21 @@ enum PartAppearanceFlags {
 };
 
 /**
+ * Bits of Part::flags1 saying which way round a part may be turned.
+ *
+ * Every part that is turned about in any of the puzzles carries the first of
+ * these, and the only two that carry it without ever being turned are the
+ * teeter-totter and the pipe elbow, both of which plainly could be. The
+ * second is on the incline, the pipe elbow, the hook, the wall socket and the
+ * lamp, which are the ones it makes sense to turn upside down, and the hook
+ * is the only one any puzzle actually does it to.
+ */
+enum PartFlipFlags {
+	kMayFlipHoriz = 0x0400,
+	kMayFlipVert = 0x0200
+};
+
+/**
  * What a puzzle asks for.
  *
  * The goal is not written down anywhere in the level file: the original
@@ -227,6 +242,9 @@ struct Part {
 
 	bool flipHoriz() const { return (flags2 & kAppearanceFlipHoriz) != 0; }
 	bool flipVert() const { return (flags2 & kAppearanceFlipVert) != 0; }
+
+	bool mayFlipHoriz() const { return (flags1 & kMayFlipHoriz) != 0; }
+	bool mayFlipVert() const { return (flags1 & kMayFlipVert) != 0; }
 
 	bool isBall() const { return isBallType(type); }
 	bool isMovable() const { return isMovableType(type); }

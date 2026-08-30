@@ -20,12 +20,23 @@
  */
 
 
-#ifndef TIM_LZHUF_H
-#define TIM_LZHUF_H
+#ifndef TIM_DECOMPRESS_H
+#define TIM_DECOMPRESS_H
 
 #include "common/scummsys.h"
 
 namespace Tim {
+
+/**
+ * Decompress a block packed with Dynamix's compression method two.
+ *
+ * Adaptive LZW with a dictionary that grows from nine bits to twelve. The
+ * game keeps its interface artwork this way, and it is the same method the
+ * Dynamix games already in ScummVM use.
+ *
+ * @returns the number of bytes actually produced.
+ */
+uint32 decompressLzw(byte *dest, uint32 destSize, const byte *src, uint32 srcSize);
 
 /**
  * Decompress a block packed with Dynamix's compression method three.

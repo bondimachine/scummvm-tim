@@ -217,6 +217,7 @@ private:
 	Bitmap *_scorePanels;
 	Bitmap *_scoreDigits;
 	Bitmap *_controlPanel;
+	Bitmap *_pointerArt;
 	Graphics::Palette _palette;
 	byte _transparentColor;
 	byte _backgroundColor;

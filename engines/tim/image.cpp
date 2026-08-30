@@ -26,6 +26,7 @@
 #include "common/textconsole.h"
 #include "graphics/palette.h"
 
+#include "tim/decompress.h"
 #include "tim/image.h"
 
 namespace Tim {
@@ -160,6 +161,95 @@ static bool readChunkHeader(Common::SeekableReadStream &stream, const char *expe
 	return !stream.eos();
 }
 
+/**
+ * Read the dimensions out of an "INF:" chunk: a count, then every width,
+ * then every height.
+ */
+static void readDimensions(Common::SeekableReadStream &stream, Common::Array<uint16> &widths,
+						   Common::Array<uint16> &heights) {
+	const uint count = stream.readUint16LE();
+
+	widths.resize(count);
+	heights.resize(count);
+
+	for (uint i = 0; i < count; i++)
+		widths[i] = stream.readUint16LE();
+
+	for (uint i = 0; i < count; i++)
+		heights[i] = stream.readUint16LE();
+}
+
+bool Bitmap::loadBinChunk(Common::SeekableReadStream &stream, uint32 size,
+						  const Common::Array<uint16> &widths,
+						  const Common::Array<uint16> &heights, byte transparentColor) {
+	// A "BIN:" chunk names how it is packed and how big it unpacks to, and
+	// comes out as four bits a pixel with each row padded to whole bytes.
+	const byte method = stream.readByte();
+	const uint32 unpackedSize = stream.readUint32LE();
+
+	if (method != 2) {
+		warning("Bitmap::load: BIN chunk packed by method %d, which is not supported", method);
+		return false;
+	}
+
+	const uint32 packedSize = size - 5;
+	byte *packed = (byte *)malloc(packedSize);
+	byte *pixels = (byte *)malloc(unpackedSize);
+
+	if (!packed || !pixels) {
+		free(packed);
+		free(pixels);
+		return false;
+	}
+
+	stream.read(packed, packedSize);
+
+	const uint32 produced = decompressLzw(pixels, unpackedSize, packed, packedSize);
+
+	free(packed);
+
+	if (produced != unpackedSize) {
+		warning("Bitmap::load: BIN chunk unpacked to %d bytes of the %d it claims",
+				produced, unpackedSize);
+		free(pixels);
+		return false;
+	}
+
+	uint32 at = 0;
+
+	_frames.resize(widths.size());
+
+	for (uint i = 0; i < widths.size(); i++) {
+		Graphics::Surface *surface = new Graphics::Surface();
+
+		_frames[i] = surface;
+
+		if (!widths[i] || !heights[i])
+			continue;
+
+		surface->create(widths[i], heights[i], Graphics::PixelFormat::createFormatCLUT8());
+
+		const uint pitch = (widths[i] + 1) / 2;
+
+		for (uint16 y = 0; y < heights[i]; y++) {
+			byte *line = (byte *)surface->getBasePtr(0, y);
+
+			for (uint16 x = 0; x < widths[i]; x++) {
+				const uint32 at2 = at + x / 2;
+				const byte packedByte = (at2 < unpackedSize) ? pixels[at2] : 0;
+
+				line[x] = (x & 1) ? (packedByte & 0x0f) : (packedByte >> 4);
+			}
+
+			at += pitch;
+		}
+	}
+
+	free(pixels);
+
+	return true;
+}
+
 bool Bitmap::load(Common::SeekableReadStream &stream, byte transparentColor) {
 	clear();
 
@@ -172,7 +262,27 @@ bool Bitmap::load(Common::SeekableReadStream &stream, byte transparentColor) {
 		return false;
 
 	const int64 infStart = stream.pos();
+
+	Common::Array<uint16> binWidths, binHeights;
+
+	readDimensions(stream, binWidths, binHeights);
 	stream.seek(infStart + infSize);
+
+	// Some of the interface artwork is stored packed rather than as the
+	// run length encoded shapes the parts use.
+	{
+		char tag[5];
+
+		stream.read(tag, 4);
+		tag[4] = 0;
+
+		const uint32 chunkSize = stream.readUint32LE();
+
+		if (!scumm_stricmp(tag, "BIN:"))
+			return loadBinChunk(stream, chunkSize, binWidths, binHeights, transparentColor);
+
+		stream.seek(infStart + infSize);
+	}
 
 	if (!readChunkHeader(stream, "SCN:", scnSize))
 		return false;

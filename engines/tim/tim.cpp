@@ -30,6 +30,9 @@
 #include "common/file.h"
 #include "image/bmp.h"
 
+#include "common/file.h"
+#include "image/bmp.h"
+
 #include "engines/util.h"
 
 #include "graphics/cursorman.h"
@@ -62,7 +65,17 @@ static const uint kFramePlayPressed = 17;
 static const uint kFrameStop = 18;
 static const uint kFrameStopPressed = 19;
 
-/** How big the little tools that hover over a placed part are. */
+/**
+ * Frames of MOUSE.BMP. It holds the pointer itself and, after the pointers
+ * the game uses over its menus, the little tools that hover over a part.
+ */
+static const uint kFramePointer = 0;
+static const uint kFrameTrash = 27;
+static const uint kFrameStretch = 28;
+static const uint kFrameTurnOver = 30;
+static const uint kFrameTurnAbout = 31;
+
+/** How much room a tool takes when the artwork is missing. */
 static const int kToolSize = 11;
 
 /** Walls are built from tiles of this size. */
@@ -125,7 +138,7 @@ static const byte kCursorPalette[] = {
 TimEngine::TimEngine(OSystem *syst, const TimGameDescription *gameDesc) :
 		Engine(syst), _gameDescription(gameDesc), _archive(nullptr), _renderer(nullptr),
 		_level(nullptr), _icons(nullptr), _scorePanels(nullptr), _scoreDigits(nullptr),
-		_controlPanel(nullptr),
+		_controlPanel(nullptr), _pointerArt(nullptr),
 		_transparentColor(0), _backgroundColor(0), _levelIndex(0),
 		_playingMusic(0), _placedFirst(0), _heldSlot(-1), _binScroll(0), _beltFrom(-1),
 		_mode(kModeBuild), _heldButton(kButtonNone), _quit(false) {
@@ -139,6 +152,7 @@ TimEngine::~TimEngine() {
 	delete _scorePanels;
 	delete _scoreDigits;
 	delete _controlPanel;
+	delete _pointerArt;
 	delete _level;
 	delete _renderer;
 
@@ -198,8 +212,9 @@ bool TimEngine::loadGamePalette() {
 }
 
 bool TimEngine::loadInterfaceArt() {
-	static const char *const names[] = {"ICONS.BMP", "SCORE1.BMP", "SCORE2.BMP", "CP.BMP"};
-	Bitmap **targets[] = {&_icons, &_scorePanels, &_scoreDigits, &_controlPanel};
+	static const char *const names[] = {"ICONS.BMP", "SCORE1.BMP", "SCORE2.BMP", "CP.BMP",
+									   "MOUSE.BMP"};
+	Bitmap **targets[] = {&_icons, &_scorePanels, &_scoreDigits, &_controlPanel, &_pointerArt};
 
 	for (uint i = 0; i < ARRAYSIZE(names); i++) {
 		Common::SeekableReadStream *stream =
@@ -594,7 +609,9 @@ int TimEngine::partAt(int x, int y) const {
 void TimEngine::flipPart() {
 	// Flipping turns a wall switch on, and faces a part the other way.
 	if (_heldSlot >= 0) {
-		_bin[_heldSlot].part.flags2 ^= kAppearanceFlipHoriz;
+		if (_bin[_heldSlot].part.mayFlipHoriz())
+			_bin[_heldSlot].part.flags2 ^= kAppearanceFlipHoriz;
+
 		return;
 	}
 
@@ -603,7 +620,7 @@ void TimEngine::flipPart() {
 
 	const int index = partAt(_mouse.x, _mouse.y);
 
-	if (index >= 0)
+	if (index >= 0 && _parts[index].mayFlipHoriz())
 		_parts[index].flags2 ^= kAppearanceFlipHoriz;
 }
 
@@ -657,38 +674,60 @@ bool TimEngine::canResize(const Part &part) const {
 	return false;
 }
 
+/** The picture the game uses for each of the tools. */
+static uint toolFrame(PartTool tool) {
+	switch (tool) {
+	case kToolDelete:
+		return kFrameTrash;
+	case kToolFlipHoriz:
+		return kFrameTurnAbout;
+	case kToolFlipVert:
+		return kFrameTurnOver;
+	default:
+		return kFrameStretch;
+	}
+}
+
 Common::Rect TimEngine::toolRect(const Part &part, PartTool tool) const {
+	const Graphics::Surface *art = _pointerArt ? _pointerArt->frame(toolFrame(tool)) : nullptr;
+	const int w = art ? art->w : kToolSize;
+	const int h = art ? art->h : kToolSize;
+
 	const int left = part.x + _level->originX();
 	const int top = part.y + _level->originY();
 	const int width = MAX<int>(part.width1, 8);
 	const int height = MAX<int>(part.height1, 8);
-	const int row = MAX(top - kToolSize - 1, 0);
+	const int middle = top + height / 2 - h / 2;
 
 	switch (tool) {
 	case kToolDelete:
-		return Common::Rect(left, row, left + kToolSize, row + kToolSize);
+		// Above the part and off to the left, as the game puts it.
+		return Common::Rect(left - w - 2, top - h - 2, left - 2, top - 2);
 
 	case kToolFlipHoriz:
-		return Common::Rect(left + kToolSize + 1, row,
-							left + 2 * kToolSize + 1, row + kToolSize);
+		if (!part.mayFlipHoriz())
+			return Common::Rect();
+
+		return Common::Rect(left - w - 2, top + height + 2, left - 2, top + height + 2 + h);
 
 	case kToolFlipVert:
-		return Common::Rect(left + 2 * kToolSize + 2, row,
-							left + 3 * kToolSize + 2, row + kToolSize);
+		if (!part.mayFlipVert())
+			return Common::Rect();
+
+		return Common::Rect(left + width + 2, top + height + 2,
+							left + width + 2 + w, top + height + 2 + h);
 
 	case kToolSizeLeft:
 		if (!canResize(part))
 			return Common::Rect();
 
-		return Common::Rect(left - kToolSize - 1, top + height / 2 - kToolSize / 2,
-							left - 1, top + height / 2 + kToolSize / 2);
+		return Common::Rect(left - w - 2, middle, left - 2, middle + h);
 
 	case kToolSizeRight:
 		if (!canResize(part))
 			return Common::Rect();
 
-		return Common::Rect(left + width + 1, top + height / 2 - kToolSize / 2,
-							left + width + 1 + kToolSize, top + height / 2 + kToolSize / 2);
+		return Common::Rect(left + width + 2, middle, left + width + 2 + w, middle + h);
 
 	default:
 		return Common::Rect();
@@ -790,29 +829,50 @@ void TimEngine::drawPartTools() {
 	if (index < 0)
 		return;
 
-	const Graphics::Font *font = FontMan.getFontByUsage(Graphics::FontManager::kGUIFont);
-	const byte face = _palette.findBestColor(243, 178, 0);
-	const byte hot = _palette.findBestColor(243, 243, 0);
-	const byte ink = _palette.findBestColor(0, 0, 0);
+	const Part &part = _parts[index];
+	const byte marker = _palette.findBestColor(243, 243, 0);
 
-	static const char *const labels[] = {"", "X", "H", "V", "<", ">"};
+	// A dashed box round what is being worked on, the way the game marks it.
+	const int left = part.x + _level->originX() - 2;
+	const int top = part.y + _level->originY() - 2;
+	const int right = left + MAX<int>(part.width1, 8) + 4;
+	const int bottom = top + MAX<int>(part.height1, 8) + 4;
+
+	for (int x = left; x <= right; x += 2) {
+		if (x >= 0 && x < _screen.w) {
+			if (top >= 0)
+				*(byte *)_screen.getBasePtr(x, top) = marker;
+			if (bottom < _screen.h)
+				*(byte *)_screen.getBasePtr(x, bottom) = marker;
+		}
+	}
+
+	for (int y = top; y <= bottom; y += 2) {
+		if (y >= 0 && y < _screen.h) {
+			if (left >= 0)
+				*(byte *)_screen.getBasePtr(left, y) = marker;
+			if (right < _screen.w)
+				*(byte *)_screen.getBasePtr(right, y) = marker;
+		}
+	}
 
 	for (int t = kToolDelete; t <= kToolSizeRight; t++) {
-		const Common::Rect box = toolRect(_parts[index], (PartTool)t);
+		const Common::Rect box = toolRect(part, (PartTool)t);
 
 		if (box.isEmpty())
 			continue;
 
-		const bool under = box.contains(_mouse.x, _mouse.y);
+		const Graphics::Surface *art =
+			_pointerArt ? _pointerArt->frame(toolFrame((PartTool)t)) : nullptr;
 
-		_screen.fillRect(box, under ? hot : face);
-		_screen.frameRect(box, ink);
-
-		if (font) {
-			font->drawString(&_screen, labels[t], box.left,
-							 box.top + (box.height() - font->getFontHeight()) / 2 + 1,
-							 box.width(), ink, Graphics::kTextAlignCenter);
+		if (art) {
+			_renderer->blit(_screen, *art, box.left, box.top);
+			continue;
 		}
+
+		// No artwork, so a plain box will have to do.
+		_screen.fillRect(box, marker);
+		_screen.frameRect(box, _palette.findBestColor(0, 0, 0));
 	}
 }
 
@@ -861,8 +921,10 @@ void TimEngine::placeHeldPart(int x, int y) {
 
 	_parts.push_back(part);
 
-	if (--_bin[_heldSlot].count == 0)
-		_heldSlot = -1;
+	// Putting one down lets go of it, so the pointer goes back to being just
+	// a pointer rather than staying loaded with another.
+	_bin[_heldSlot].count--;
+	_heldSlot = -1;
 }
 
 void TimEngine::creditToBin(const Part &part) {
@@ -1563,8 +1625,14 @@ Common::Error TimEngine::run() {
 	if (!loadInterfaceArt())
 		return Common::Error(Common::kReadingFailed, "Could not read the interface artwork");
 
-	CursorMan.replaceCursor(kArrowCursor, 11, 16, 0, 0, 0);
-	CursorMan.replaceCursorPalette(kCursorPalette, 0, 3);
+	// The game keeps its pointer with the rest of its artwork.
+	const Graphics::Surface *pointer = _pointerArt ? _pointerArt->frame(kFramePointer) : nullptr;
+
+	if (pointer)
+		CursorMan.replaceCursor(*pointer, 0, 0, _transparentColor);
+	else
+		CursorMan.replaceCursor(kArrowCursor, 11, 16, 0, 0, 0);
+
 	CursorMan.showMouse(true);
 
 	showLevel(0);

@@ -5,7 +5,7 @@ MODULE_OBJS = \
 	gfx.o \
 	image.o \
 	level.o \
-	lzhuf.o \
+	decompress.o \
 	metaengine.o \
 	resource.o \
 	sim.o \

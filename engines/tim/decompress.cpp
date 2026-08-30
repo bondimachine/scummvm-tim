@@ -21,8 +21,9 @@
 
 
 #include "common/scummsys.h"
+#include "common/util.h"
 
-#include "tim/lzhuf.h"
+#include "tim/decompress.h"
 
 namespace Tim {
 
@@ -327,5 +328,182 @@ uint32 decompressLzHuf(byte *dest, uint32 destSize, const byte *src, uint32 srcS
 	return decoder.decode(dest, destSize);
 }
 
+
+// --- Dynamix compression method two ---------------------------------------
+//
+// Adaptive LZW. Codes start at nine bits and the dictionary grows to twelve,
+// with code 0x100 meaning start the dictionary over.
+
+namespace {
+
+class LzwDecoder {
+public:
+	LzwDecoder(const byte *src, uint32 srcSize) :
+			_src(src), _srcSize(srcSize), _srcPos(0), _bits(0), _bitCount(0) {
+		reset();
+	}
+
+	uint32 decode(byte *dest, uint32 destSize);
+
+private:
+	static const uint kMaxCode = 0x1000;
+	static const uint kMaxLength = 128;
+
+	struct Entry {
+		byte text[kMaxLength];
+		uint length;
+	};
+
+	void reset();
+	uint32 read(uint bits);
+
+	const byte *_src;
+	uint32 _srcSize;
+	uint32 _srcPos;
+
+	uint32 _bits;
+	uint _bitCount;
+
+	Entry _table[kMaxCode];
+	uint _size;
+	uint _limit;
+	uint _codeBits;
+	bool _full;
+
+	byte _current[kMaxLength];
+	uint _currentLength;
+	uint _cache;
+};
+
+void LzwDecoder::reset() {
+	for (uint i = 0; i < 256; i++) {
+		_table[i].text[0] = (byte)i;
+		_table[i].length = 1;
+	}
+
+	for (uint i = 256; i < kMaxCode; i++)
+		_table[i].length = 0;
+
+	_size = 0x101;
+	_limit = 0x200;
+	_full = false;
+	_codeBits = 9;
+	_currentLength = 0;
+	_cache = 0;
+}
+
+uint32 LzwDecoder::read(uint bits) {
+	static const byte masks[9] = {0x00, 0x01, 0x03, 0x07, 0x0f, 0x1f, 0x3f, 0x7f, 0xff};
+
+	uint wanted = bits;
+	uint32 result = 0;
+
+	while (wanted > 0) {
+		if (_srcPos >= _srcSize && !_bitCount)
+			return 0xffffffff;
+
+		if (!_bitCount) {
+			_bitCount = 8;
+			_bits = _src[_srcPos++];
+		}
+
+		uint take = MIN(MIN(wanted, (uint)8), _bitCount);
+
+		result |= (uint32)(_bits & masks[take]) << (bits - wanted);
+
+		wanted -= take;
+		_bitCount -= take;
+		_bits >>= take;
+	}
+
+	return result;
+}
+
+uint32 LzwDecoder::decode(byte *dest, uint32 destSize) {
+	uint32 written = 0;
+
+	while (written < destSize) {
+		const uint32 code = read(_codeBits);
+
+		if (code == 0xffffffff)
+			break;
+
+		_cache += _codeBits;
+
+		if (_cache >= _codeBits * 8)
+			_cache -= _codeBits * 8;
+
+		if (code == 0x100) {
+			// Start the dictionary over, after skipping to the end of the
+			// group of codes this one was packed with.
+			if (_cache > 0)
+				read(_codeBits * 8 - _cache);
+
+			reset();
+			continue;
+		}
+
+		if (code >= _size && !_full) {
+			// The code is the one being defined right now, so it stands for
+			// what came last plus its own first byte.
+			if (_currentLength < kMaxLength)
+				_current[_currentLength++] = _current[0];
+
+			for (uint i = 0; i < _currentLength && written < destSize; i++)
+				dest[written++] = _current[i];
+		} else {
+			for (uint i = 0; i < _table[code].length && written < destSize; i++)
+				dest[written++] = _table[code].text[i];
+
+			if (_currentLength < kMaxLength && _table[code].length)
+				_current[_currentLength++] = _table[code].text[0];
+		}
+
+		if (_currentLength < 2)
+			continue;
+
+		if (!_full) {
+			uint slot;
+
+			if (_size == _limit && _codeBits == 12) {
+				_full = true;
+				slot = _size;
+			} else {
+				slot = _size++;
+				_cache = 0;
+			}
+
+			if (_size == _limit && _codeBits < 12) {
+				_codeBits++;
+				_limit <<= 1;
+			}
+
+			if (slot < kMaxCode) {
+				_table[slot].length = 0;
+
+				for (uint i = 0; i < _currentLength; i++)
+					_table[slot].text[_table[slot].length++] = _current[i];
+			}
+		}
+
+		_currentLength = _table[code].length;
+
+		for (uint i = 0; i < _currentLength; i++)
+			_current[i] = _table[code].text[i];
+	}
+
+	return written;
+}
+
+} // End of anonymous namespace
+
+uint32 decompressLzw(byte *dest, uint32 destSize, const byte *src, uint32 srcSize) {
+	if (!dest || !src || !destSize)
+		return 0;
+
+	LzwDecoder decoder(src, srcSize);
+
+	return decoder.decode(dest, destSize);
+}
 
 } // End of namespace Tim

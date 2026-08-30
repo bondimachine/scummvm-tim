@@ -34,7 +34,7 @@
 #include "common/textconsole.h"
 
 #include "tim/detection.h"
-#include "tim/lzhuf.h"
+#include "tim/decompress.h"
 #include "tim/resource.h"
 #include "tim/sound.h"
 
