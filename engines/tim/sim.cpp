@@ -41,6 +41,9 @@ static const float kNormalGravity = 272.0f;
 /** How much of its approach speed a ball keeps when it bounces. */
 static const float kRestitution = 0.45f;
 
+/** A trampoline gives back rather more than it takes. */
+static const float kTrampolineRestitution = 1.05f;
+
 /** How much a ball is slowed along a surface it scrapes against. */
 static const float kSurfaceFriction = 0.88f;
 
@@ -70,7 +73,7 @@ static const int kHoopSpan = 64;
 
 Simulation::Simulation() :
 		_renderer(nullptr), _level(nullptr), _masksDirty(false),
-		_solid(nullptr), _belt(nullptr), _width(0), _height(0),
+		_solid(nullptr), _belt(nullptr), _bouncy(nullptr), _width(0), _height(0), _goal(kGoalUnknown),
 		_gravity(kBaseGravity), _drag(1.0f), _won(false) {
 }
 
@@ -81,9 +84,11 @@ Simulation::~Simulation() {
 void Simulation::freeMasks() {
 	delete[] _solid;
 	delete[] _belt;
+	delete[] _bouncy;
 
 	_solid = nullptr;
 	_belt = nullptr;
+	_bouncy = nullptr;
 }
 
 bool Simulation::solidAt(int x, int y) const {
@@ -98,6 +103,13 @@ int8 Simulation::beltAt(int x, int y) const {
 		return 0;
 
 	return _belt[y * _width + x];
+}
+
+bool Simulation::bouncyAt(int x, int y) const {
+	if (!_bouncy || x < 0 || y < 0 || x >= _width || y >= _height)
+		return false;
+
+	return _bouncy[y * _width + x] != 0;
 }
 
 /** Whether two gears are close enough to be meshing. */
@@ -184,7 +196,7 @@ void Simulation::computeDrive(const Common::Array<Part> &parts, Common::Array<in
 }
 
 void Simulation::build(Renderer &renderer, const Level &level, const Common::Array<Part> &parts,
-					   int width, int height) {
+					   int width, int height, GoalKind goal) {
 	freeMasks();
 
 	_bodies.clear();
@@ -195,6 +207,7 @@ void Simulation::build(Renderer &renderer, const Level &level, const Common::Arr
 	_renderer = &renderer;
 	_level = &level;
 	_parts = parts;
+	_goal = goal;
 
 	_width = width;
 	_height = height;
@@ -261,6 +274,8 @@ void Simulation::build(Renderer &renderer, const Level &level, const Common::Arr
 			body.halfH = MAX(part.height1 / 2 - 1, 1);
 		}
 
+		body.startY = body.y;
+
 		_bodies.push_back(body);
 	}
 
@@ -311,11 +326,14 @@ void Simulation::rebuildMasks() {
 
 	delete[] _solid;
 	delete[] _belt;
+	delete[] _bouncy;
 
 	_solid = new byte[_width * _height];
 	_belt = new int8[_width * _height];
+	_bouncy = new byte[_width * _height];
 
 	memset(_belt, 0, _width * _height);
+	memset(_bouncy, 0, _width * _height);
 
 	// Going through the drawing code means anything that draws is something a
 	// ball can hit, with no per part geometry to keep in step.
@@ -359,6 +377,27 @@ void Simulation::rebuildMasks() {
 			for (int x = 0; x < _width; x++) {
 				if (line[x] != empty)
 					_belt[y * _width + x] = direction;
+			}
+		}
+	}
+
+	// And the trampolines, so that landing on one can be told apart from
+	// landing on anything else.
+	for (uint i = 0; i < _parts.size(); i++) {
+		const Part &part = _parts[i];
+
+		if (part.type != kPartTrampoline || part.placement == kPlacementBin)
+			continue;
+
+		scratch.fillRect(Common::Rect(_width, _height), empty);
+		_renderer->drawPart(scratch, part);
+
+		for (int y = 0; y < _height; y++) {
+			const byte *line = (const byte *)scratch.getBasePtr(0, y);
+
+			for (int x = 0; x < _width; x++) {
+				if (line[x] != empty)
+					_bouncy[y * _width + x] = 1;
 			}
 		}
 	}
@@ -676,6 +715,7 @@ void Simulation::resolveContact(Body &body) {
 	// The direction to push is the average of the directions away from every
 	// solid pixel the body has swallowed.
 	float pushX = 0.0f, pushY = 0.0f;
+	bool sprung = false;
 
 	for (int dy = -spanY; dy <= spanY; dy++) {
 		for (int dx = -spanX; dx <= spanX; dx++) {
@@ -684,6 +724,9 @@ void Simulation::resolveContact(Body &body) {
 
 			if (!solidAt(cx + dx, cy + dy))
 				continue;
+
+			if (bouncyAt(cx + dx, cy + dy))
+				sprung = true;
 
 			pushX -= dx;
 			pushY -= dy;
@@ -721,11 +764,16 @@ void Simulation::resolveContact(Body &body) {
 	if (body.kind == kBodyBall && -approach > kAudibleImpact)
 		requestSound(kSoundBounce[body.part % ARRAYSIZE(kSoundBounce)]);
 
+	// A trampoline throws things back instead of soaking the knock up, and
+	// does not scrub off the speed along its surface either.
+	const float bounce = sprung ? kTrampolineRestitution : kRestitution;
+	const float friction = sprung ? 1.0f : kSurfaceFriction;
+
 	const float tangentX = body.vx - approach * nx;
 	const float tangentY = body.vy - approach * ny;
 
-	body.vx = tangentX * kSurfaceFriction - approach * kRestitution * nx;
-	body.vy = tangentY * kSurfaceFriction - approach * kRestitution * ny;
+	body.vx = tangentX * friction - approach * bounce * nx;
+	body.vy = tangentY * friction - approach * bounce * ny;
 }
 
 void Simulation::applyBelts(Body &body) {
@@ -767,7 +815,7 @@ void Simulation::checkHoops(Body &body, float previousY) {
 
 		debugC(1, kDebugLevel, "Simulation: part type %d dropped through a hoop", body.type);
 
-		if (body.type == kPartBasketball) {
+		if (_goal == kGoalBallThroughHoop && body.type == kPartBasketball) {
 			_won = true;
 			requestSound(kSoundWhew);
 		}
@@ -829,6 +877,35 @@ void Simulation::tick() {
 
 	applyRopes();
 	syncParts();
+	checkGoal();
+}
+
+void Simulation::checkGoal() {
+	if (_won || _goal != kGoalBucketsLowered)
+		return;
+
+	// Every bucket has to end up well below where it was hanging. One that
+	// has left the playfield altogether has certainly come down.
+	const float kLowered = 24.0f;
+	bool any = false;
+
+	for (uint i = 0; i < _bodies.size(); i++) {
+		const Body &body = _bodies[i];
+
+		if (body.type != kPartBucket)
+			continue;
+
+		any = true;
+
+		if (body.active && body.y < body.startY + kLowered)
+			return;
+	}
+
+	if (!any)
+		return;
+
+	_won = true;
+	requestSound(kSoundWhew);
 }
 
 } // End of namespace Tim

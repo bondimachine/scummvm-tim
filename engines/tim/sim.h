@@ -48,13 +48,14 @@ struct Body {
 	uint16 appearance;
 	float x, y;   ///< centre
 	float vx, vy; ///< pixels per tick
+	float startY; ///< where it began, for goals that ask how far it has come
 	int radius;   ///< for a ball
 	int halfW;    ///< for a box
 	int halfH;
 	bool active;  ///< cleared once it leaves the playfield
 
 	Body() : part(0), kind(kBodyBall), type(0), appearance(0), x(0), y(0),
-			 vx(0), vy(0), radius(0), halfW(0), halfH(0), active(true) {}
+			 vx(0), vy(0), startY(0), radius(0), halfW(0), halfH(0), active(true) {}
 };
 
 /** A rope tying two parts together, which can pull but never push. */
@@ -91,7 +92,7 @@ public:
 	 * @param parts     everything on the board, including parts the player placed
 	 */
 	void build(Renderer &renderer, const Level &level, const Common::Array<Part> &parts,
-			   int width, int height);
+			   int width, int height, GoalKind goal);
 
 	/**
 	 * The board as the simulation currently has it.
@@ -161,6 +162,9 @@ private:
 	bool solidAt(int x, int y) const;
 	int8 beltAt(int x, int y) const;
 
+	/** Whether the scenery at this point throws things back. */
+	bool bouncyAt(int x, int y) const;
+
 	/** Whether a ball centred at (cx, cy) is inside any scenery. */
 	bool overlaps(const Body &body, int cx, int cy) const;
 
@@ -173,6 +177,9 @@ private:
 	/** Score a ball that has just dropped through a hoop. */
 	void checkHoops(Body &body, float previousY);
 
+	/** See whether what the puzzle asks for has happened. */
+	void checkGoal();
+
 	Renderer *_renderer;
 	const Level *_level;
 
@@ -184,6 +191,7 @@ private:
 
 	byte *_solid;
 	int8 *_belt;
+	byte *_bouncy;
 	int _width;
 	int _height;
 
@@ -195,6 +203,7 @@ private:
 	Common::Array<Rope> _ropes;
 	Common::Array<Common::Rect> _hoops;
 
+	GoalKind _goal;
 	float _gravity;
 	float _drag;
 	bool _won;

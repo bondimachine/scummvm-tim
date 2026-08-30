@@ -696,7 +696,8 @@ void TimEngine::returnPartToBin(int index) {
 }
 
 void TimEngine::startMachine() {
-	_simulation.build(*_renderer, *_level, _parts, kPlayfieldWidth, kPlayfieldHeight);
+	_simulation.build(*_renderer, *_level, _parts, kPlayfieldWidth, kPlayfieldHeight,
+					  goalForLevel(_levelNames[_levelIndex]));
 	_mode = kModeRun;
 	_heldSlot = -1;
 	_beltFrom = -1;

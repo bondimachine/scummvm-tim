@@ -77,6 +77,30 @@ bool isBallType(uint16 type) {
 	}
 }
 
+/**
+ * Which puzzle asks for what.
+ *
+ * Only the ones worked out so far are listed; the rest run but cannot yet
+ * be won.
+ */
+static const struct {
+	const char *level;
+	GoalKind goal;
+} kLevelGoals[] = {
+	{"L1.LEV",  kGoalBallThroughHoop}, // put the ball in the hoop
+	{"L80.LEV", kGoalBallThroughHoop}, // basketball on the moon
+	{"L9.LEV",  kGoalBucketsLowered}   // lower all the buckets
+};
+
+GoalKind goalForLevel(const Common::String &name) {
+	for (uint i = 0; i < ARRAYSIZE(kLevelGoals); i++) {
+		if (name.equalsIgnoreCase(kLevelGoals[i].level))
+			return kLevelGoals[i].goal;
+	}
+
+	return kGoalUnknown;
+}
+
 bool isMovableType(uint16 type) {
 	return isBallType(type) || type == kPartBucket || type == kPartBalloon;
 }

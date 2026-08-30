@@ -25,6 +25,7 @@
 #include "common/array.h"
 #include "common/scummsys.h"
 #include "common/str.h"
+#include "common/util.h"
 
 namespace Common {
 class SeekableReadStream;
@@ -60,6 +61,7 @@ enum PartType {
 	kPartBucket = 17,
 	kPartHook = 23,
 	kPartScissors = 37,
+	kPartTrampoline = 39,
 	kPartPulley = 7,
 	kPartBelt = 8,
 	kPartRope = 10,
@@ -75,6 +77,21 @@ enum PartAppearanceFlags {
 	kAppearanceFlipHoriz = 0x10,
 	kAppearanceFlipVert = 0x20
 };
+
+/**
+ * What a puzzle asks for.
+ *
+ * The goal is not written down anywhere in the level file: the original
+ * keeps it in its own code, so each puzzle's is named in a table here.
+ */
+enum GoalKind {
+	kGoalUnknown = 0,     ///< nothing to check, so the puzzle cannot be won
+	kGoalBallThroughHoop, ///< a basketball drops between a pair of hoop posts
+	kGoalBucketsLowered   ///< every bucket ends up lower than it started
+};
+
+/** The goal of the named puzzle, or kGoalUnknown if it has not been worked out. */
+GoalKind goalForLevel(const Common::String &name);
 
 /** Scissors rest open and stay shut once they have snipped. */
 enum ScissorsState {
