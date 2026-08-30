@@ -592,8 +592,7 @@ void TimEngine::linkEndAnchor(const Part &link, int end, int &x, int &y) const {
 		return;
 	}
 
-	x = part.x + _level->originX() + part.ropeAnchorX;
-	y = part.y + _level->originY() + part.ropeAnchorY;
+	_renderer->ropeAnchor(part, x, y);
 }
 
 Common::Rect TimEngine::linkTrashRect(const Part &link, int end) const {
@@ -1623,12 +1622,10 @@ void TimEngine::drawPendingBelt() {
 
 	int x, y;
 
-	if (rope) {
-		x = part.x + _level->originX() + part.ropeAnchorX;
-		y = part.y + _level->originY() + part.ropeAnchorY;
-	} else {
+	if (rope)
+		_renderer->ropeAnchor(part, x, y);
+	else
 		_renderer->beltAnchor(part, x, y);
-	}
 
 	const int radius = MAX(part.beltRadius(), 3);
 

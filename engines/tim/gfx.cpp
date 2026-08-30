@@ -193,9 +193,61 @@ void Renderer::drawPart(Graphics::Surface &dest, const Part &part) {
 	blit(dest, *sprite, part.x + _originX, part.y + _originY, part.flipHoriz(), part.flipVert());
 }
 
-void Renderer::beltAnchor(const Part &part, int &x, int &y) const {
-	x = part.x + _originX + part.beltCentreX();
-	y = part.y + _originY + part.beltCentreY();
+void Renderer::partSpan(const Part &part, int &w, int &h) {
+	const Graphics::Surface *sprite = spriteForPart(part);
+
+	w = sprite ? sprite->w : MAX<int>(part.width1, 1);
+	h = sprite ? sprite->h : MAX<int>(part.height1, 1);
+}
+
+/**
+ * Where on a part a belt or a rope is fastened.
+ *
+ * Turning a part about or over mirrors its picture, so the pulley on it and
+ * the point a rope is tied to travel with the picture rather than staying
+ * where they were drawn. The picture is mirrored within its own width and
+ * height, so that is what the offset is measured against.
+ */
+void Renderer::beltAnchor(const Part &part, int &x, int &y) {
+	int w, h;
+
+	partSpan(part, w, h);
+
+	int ox = part.beltCentreX();
+	int oy = part.beltCentreY();
+
+	if (part.flipHoriz())
+		ox = w - 1 - ox;
+
+	if (part.flipVert())
+		oy = h - 1 - oy;
+
+	x = part.x + _originX + ox;
+	y = part.y + _originY + oy;
+}
+
+void Renderer::ropeAnchorOffset(const Part &part, int &ox, int &oy) {
+	int w, h;
+
+	partSpan(part, w, h);
+
+	ox = part.ropeAnchorX;
+	oy = part.ropeAnchorY;
+
+	if (part.flipHoriz())
+		ox = w - 1 - ox;
+
+	if (part.flipVert())
+		oy = h - 1 - oy;
+}
+
+void Renderer::ropeAnchor(const Part &part, int &x, int &y) {
+	int ox, oy;
+
+	ropeAnchorOffset(part, ox, oy);
+
+	x = part.x + _originX + ox;
+	y = part.y + _originY + oy;
 }
 
 void Renderer::drawLinks(Graphics::Surface &dest, const Common::Array<Part> &parts, byte color,
@@ -230,9 +282,12 @@ void Renderer::drawLinks(Graphics::Surface &dest, const Common::Array<Part> &par
 				const Part &a = parts[path[k]];
 				const Part &b = parts[path[k + 1]];
 
-				dest.drawLine(a.x + _originX + a.ropeAnchorX, a.y + _originY + a.ropeAnchorY,
-							  b.x + _originX + b.ropeAnchorX, b.y + _originY + b.ropeAnchorY,
-							  color);
+				int ax, ay, bx, by;
+
+				ropeAnchor(a, ax, ay);
+				ropeAnchor(b, bx, by);
+
+				dest.drawLine(ax, ay, bx, by, color);
 			}
 
 			continue;

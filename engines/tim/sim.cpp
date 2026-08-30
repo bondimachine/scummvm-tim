@@ -557,15 +557,23 @@ void Simulation::ropeEnd(uint part, float &x, float &y) const {
 	const Part &p = _parts[part];
 	const int body = bodyForPart(part);
 
+	int ox = p.ropeAnchorX;
+	int oy = p.ropeAnchorY;
+
+	// Turning a part over moves the point the rope is tied to along with its
+	// picture, so the renderer is asked where that has ended up.
+	if (_renderer)
+		_renderer->ropeAnchorOffset(p, ox, oy);
+
 	if (body >= 0) {
 		// A part that moves carries its tie point along with it.
-		x = _bodies[body].x - p.width1 / 2.0f + p.ropeAnchorX;
-		y = _bodies[body].y - p.height1 / 2.0f + p.ropeAnchorY;
+		x = _bodies[body].x - p.width1 / 2.0f + ox;
+		y = _bodies[body].y - p.height1 / 2.0f + oy;
 		return;
 	}
 
-	x = (float)(p.x + _level->originX() + p.ropeAnchorX);
-	y = (float)(p.y + _level->originY() + p.ropeAnchorY);
+	x = (float)(p.x + _level->originX() + ox);
+	y = (float)(p.y + _level->originY() + oy);
 }
 
 bool Simulation::ropeCrosses(const Rope &rope, const Common::Rect &box) const {

@@ -85,7 +85,10 @@ public:
 				   int skip = -1);
 
 	/** Centre of a part's pulley in screen coordinates. */
-	void beltAnchor(const Part &part, int &x, int &y) const;
+	void partSpan(const Part &part, int &w, int &h);
+	void beltAnchor(const Part &part, int &x, int &y);
+	void ropeAnchor(const Part &part, int &x, int &y);
+	void ropeAnchorOffset(const Part &part, int &ox, int &oy);
 
 	/** Copy @p src onto @p dest at (x, y), skipping transparent pixels. */
 	void blit(Graphics::Surface &dest, const Graphics::Surface &src, int x, int y,
