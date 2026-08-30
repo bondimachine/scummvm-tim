@@ -1823,23 +1823,27 @@ void TimEngine::drawHeldPart() {
 	if (_bin[_heldSlot].part.isLink())
 		return;
 
-	// Show the part itself rather than the little picture off the bin, so
-	// that what follows the pointer is what will be put down.
-	const Part &part = _bin[_heldSlot].part;
-	const Graphics::Surface *image = _renderer->spriteForPart(part);
-
-	if (!image)
-		image = _bin[_heldSlot].image;
-
-	if (!image)
-		return;
+	// Show the part itself rather than the little picture off the bin, and
+	// draw it the way it will be drawn once it is down, so that one made of
+	// more than one piece of artwork, a pair of scissors say, is whole under
+	// the pointer too.
+	Part probe = _bin[_heldSlot].part;
 
 	int x, y;
 
-	heldPartPosition(part, x, y);
+	heldPartPosition(probe, x, y);
 
-	_renderer->blit(_screen, *image, x + _level->originX(), y + _level->originY(),
-					part.flipHoriz(), part.flipVert());
+	if (!_renderer->spriteForPart(probe) && _bin[_heldSlot].image) {
+		_renderer->blit(_screen, *_bin[_heldSlot].image,
+						x + _level->originX(), y + _level->originY(),
+						probe.flipHoriz(), probe.flipVert());
+		return;
+	}
+
+	probe.x = (int16)x;
+	probe.y = (int16)y;
+
+	_renderer->drawPart(_screen, probe);
 }
 
 void TimEngine::drawPlacementHint() {
