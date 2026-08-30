@@ -172,9 +172,9 @@ enum ScissorsState {
  * frames of its artwork.
  */
 enum TeeterState {
-	kTeeterRightDown = 0,
+	kTeeterLeftDown = 0,
 	kTeeterLevel = 1,
-	kTeeterLeftDown = 2
+	kTeeterRightDown = 2
 };
 
 /** Loose round parts that the simulation moves around. */
