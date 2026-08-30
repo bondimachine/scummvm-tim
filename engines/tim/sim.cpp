@@ -851,6 +851,32 @@ void Simulation::updateLight() {
 	}
 }
 
+Common::Rect Simulation::scissorsHandles(const Part &part) const {
+	Common::Rect box = partBox(part);
+	const int width = part.width1 * kScissorsHandleShare / 100;
+
+	// The handles are the near end of the artwork, which turning the pair
+	// about puts at the other side.
+	if (part.flipHoriz())
+		box.left = box.right - width;
+	else
+		box.right = box.left + width;
+
+	return box;
+}
+
+Common::Rect Simulation::scissorsBlades(const Part &part) const {
+	Common::Rect box = partBox(part);
+	const Common::Rect handles = scissorsHandles(part);
+
+	if (part.flipHoriz())
+		box.right = handles.left;
+	else
+		box.left = handles.right;
+
+	return box;
+}
+
 void Simulation::updateScissors() {
 	for (uint i = 0; i < _parts.size(); i++) {
 		Part &part = _parts[i];
@@ -872,14 +898,11 @@ void Simulation::updateScissors() {
 		touching.grow(2);
 
 		// Only a knock on the handles works them; something landing on the
-		// blades is what they are meant to cut. The handles are the near end
-		// of the artwork, which turning the pair about puts at the other
-		// side. Which end has been hit goes by the middle of whatever hit
-		// them, as a ball is wider than the pair is and would otherwise
-		// reach the handles whatever it came down on.
-		const int handleWidth = part.width1 * kScissorsHandleShare / 100;
-		const int handleFrom = part.flipHoriz() ? blades.right - handleWidth : blades.left;
-		const int handleTo = part.flipHoriz() ? blades.right : blades.left + handleWidth;
+		// blades is what they are meant to cut. Which end has been hit goes
+		// by the middle of whatever hit them, as a ball is wider than the
+		// pair is and would otherwise reach the handles whatever it came
+		// down on.
+		const Common::Rect handles = scissorsHandles(part);
 
 		bool knocked = false;
 
@@ -889,7 +912,7 @@ void Simulation::updateScissors() {
 			if (!body.active)
 				continue;
 
-			if ((int)body.x < handleFrom || (int)body.x >= handleTo)
+			if ((int)body.x < handles.left || (int)body.x >= handles.right)
 				continue;
 
 			const int spanX = (body.kind == kBodyBall) ? body.radius : body.halfW;
@@ -1346,8 +1369,8 @@ void Simulation::shove(uint index) {
 }
 
 void Simulation::updateBalloons() {
-	// A balloon bursts on anything sharp or spinning: a turning gear, a pair
-	// of scissors that has closed, or something that has just gone off.
+	// A balloon bursts on anything sharp or spinning: a turning gear, the
+	// blades of a pair of scissors, or something that has just gone off.
 	for (uint b = 0; b < _bodies.size(); b++) {
 		Body &balloon = _bodies[b];
 
@@ -1363,11 +1386,25 @@ void Simulation::updateBalloons() {
 			if (part.placement == kPlacementBin)
 				continue;
 
-			const bool sharp = (part.type == kPartGear && _drive[i])
-							|| (part.type == kPartScissors && part.appearance == kScissorsShut)
-							|| (isTriggerType(part.type) && hasFired(i));
+			bool sharp = (part.type == kPartGear && _drive[i])
+					  || (isTriggerType(part.type) && hasFired(i));
 
-			if (!sharp || !partBox(part).intersects(skin))
+			Common::Rect edge = partBox(part);
+
+			// The blades of a pair of scissors are sharp whether the pair is
+			// open or shut. The handles never are, so a balloon working them
+			// shuts the scissors and comes away whole. Which end it is
+			// against goes by the middle of the balloon, or one over the
+			// handles would burst on the pixel of blade beside it.
+			if (part.type == kPartScissors) {
+				sharp = true;
+				edge = scissorsBlades(part);
+
+				if ((int)balloon.x < edge.left || (int)balloon.x >= edge.right)
+					continue;
+			}
+
+			if (!sharp || !edge.intersects(skin))
 				continue;
 
 			balloon.popped = true;

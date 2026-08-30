@@ -205,6 +205,8 @@ private:
 
 	/** Snip any rope lying in a pair of scissors that has been set off. */
 	void updateScissors();
+	Common::Rect scissorsHandles(const Part &part) const;
+	Common::Rect scissorsBlades(const Part &part) const;
 
 	/** Whether a rope's path runs through the given box. */
 	bool ropeCrosses(const Rope &rope, const Common::Rect &box) const;

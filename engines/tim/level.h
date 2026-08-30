@@ -116,8 +116,8 @@ enum PartAppearanceFlags {
  * left of the pair to put the blade on the rivet the way the game does.
  */
 enum ScissorsBlade {
-	kScissorsBladeX = 12,
-	kScissorsBladeY = 8
+	kScissorsBladeX = 20,
+	kScissorsBladeY = 16
 };
 
 enum PartFlipFlags {
