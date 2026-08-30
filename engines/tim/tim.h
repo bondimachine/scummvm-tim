@@ -205,6 +205,19 @@ private:
 	void dropHeldPart();
 	void attachBelt(int from, int to);
 	void creditToBin(const Part &part);
+
+public:
+	/**
+	 * Put down every piece out of the drawer where the puzzle's own answer
+	 * says it goes, and return how many went down.
+	 *
+	 * Each puzzle carries the places its pieces belong, which is how the
+	 * game shows the player the answer. Laying it out is the only way to see
+	 * whether a machine runs the way it was built to.
+	 */
+	int layOutShippedAnswer();
+
+private:
 	void returnPartToBin(int index);
 
 	// Running

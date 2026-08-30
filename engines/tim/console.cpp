@@ -38,6 +38,7 @@ Console::Console(TimEngine *engine) : GUI::Debugger(), _engine(engine) {
 	registerCmd("levels", WRAP_METHOD(Console, cmdListLevels));
 	registerCmd("level", WRAP_METHOD(Console, cmdLevel));
 	registerCmd("parts", WRAP_METHOD(Console, cmdParts));
+	registerCmd("solution", WRAP_METHOD(Console, cmdSolution));
 	registerCmd("archive", WRAP_METHOD(Console, cmdListArchive));
 	registerCmd("bitmap", WRAP_METHOD(Console, cmdBitmap));
 	registerCmd("sounds", WRAP_METHOD(Console, cmdSounds));
@@ -118,6 +119,20 @@ bool Console::cmdParts(int argc, const char **argv) {
 	debugPrintf("%d part(s)\n", (int)parts.size());
 
 	return true;
+}
+
+bool Console::cmdSolution(int argc, const char **argv) {
+	const int placed = _engine->layOutShippedAnswer();
+
+	if (!placed) {
+		debugPrintf("Nothing was put down. The answer only goes out while the puzzle is "
+					"being built, and only once.\n");
+		return true;
+	}
+
+	debugPrintf("Put down %d of the puzzle's own pieces. Set it going to watch it.\n",
+				placed);
+	return false;
 }
 
 bool Console::cmdListArchive(int argc, const char **argv) {

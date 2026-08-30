@@ -37,6 +37,7 @@ private:
 	bool cmdListLevels(int argc, const char **argv);
 	bool cmdLevel(int argc, const char **argv);
 	bool cmdParts(int argc, const char **argv);
+	bool cmdSolution(int argc, const char **argv);
 	bool cmdListArchive(int argc, const char **argv);
 	bool cmdBitmap(int argc, const char **argv);
 	bool cmdSounds(int argc, const char **argv);

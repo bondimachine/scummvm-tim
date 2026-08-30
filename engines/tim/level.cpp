@@ -367,11 +367,9 @@ bool Level::readPart(Common::SeekableReadStream &stream, PartPlacement placement
 		part.linkB = (int16)field38;
 	}
 
-	// A link that is still in the bin is not tied to anything yet.
-	if (placement == kPlacementBin) {
-		part.linkA = -1;
-		part.linkB = -1;
-	}
+	// A link in the bin carries the two parts the puzzle's own answer ties
+	// it to. It is not tied to them until the player strings it up, and
+	// stringing it up names its ends afresh, so the pair is left alone here.
 	part.connected1 = stream.readSint16LE();
 	part.connected2 = stream.readSint16LE();
 	// The last two fields of the record name what the part is plugged into,

@@ -1347,6 +1347,52 @@ void TimEngine::placeHeldPart(int x, int y) {
 	_heldSlot = -1;
 }
 
+int TimEngine::layOutShippedAnswer() {
+	if (!_level || _mode != kModeBuild)
+		return 0;
+
+	dropHeldPart();
+
+	// The pieces come after the puzzle's own parts in the file, so a belt
+	// naming the two it joins names them by the same numbers the board uses.
+	const Common::Array<Part> &shipped = _level->parts();
+	int placed = 0;
+
+	for (uint i = 0; i < shipped.size(); i++) {
+		const Part &piece = shipped[i];
+
+		if (piece.placement != kPlacementBin)
+			continue;
+
+		// A belt belongs to the two parts it is strung between; everything
+		// else belongs somewhere on the board.
+		if (piece.isLink()) {
+			if (piece.linkA < 0 || piece.linkB < 0
+				|| piece.linkA >= (int16)_parts.size() || piece.linkB >= (int16)_parts.size())
+				continue;
+		} else if (piece.x <= 0 && piece.y <= 0) {
+			continue;
+		}
+
+		Part copy = piece;
+
+		copy.placement = kPlacementMoving;
+		_parts.push_back(copy);
+
+		for (uint b = 0; b < _bin.size(); b++) {
+			if (_bin[b].count && _bin[b].part.type == piece.type
+				&& _bin[b].part.appearance == piece.appearance) {
+				_bin[b].count--;
+				break;
+			}
+		}
+
+		placed++;
+	}
+
+	return placed;
+}
+
 void TimEngine::creditToBin(const Part &part) {
 	for (uint i = 0; i < _bin.size(); i++) {
 		if (_bin[i].part.type == part.type && _bin[i].part.appearance == part.appearance) {
@@ -2174,6 +2220,13 @@ void TimEngine::handleEvent(const Common::Event &event) {
 		case Common::KEYCODE_f:
 			if (_mode == kModeBuild)
 				flipPart();
+			break;
+
+		case Common::KEYCODE_s:
+			// Lay out the puzzle's own answer, to see the machine run the
+			// way it was built to.
+			if (_mode == kModeBuild)
+				debug("Put down %d of the puzzle's own pieces", layOutShippedAnswer());
 			break;
 
 		case Common::KEYCODE_r:
