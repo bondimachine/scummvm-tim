@@ -50,6 +50,7 @@ static const float kAudibleImpact = 2.5f;
 /** Numbers of the sounds the machine plays, from the bank's own table. */
 static const uint16 kSoundBounce[3] = {3, 4, 5};
 static const uint16 kSoundTeeter = 18;
+static const uint16 kSoundShears = 16;
 static const uint16 kSoundWhew = 19;
 
 /** How hard a balloon pulls upwards, against the gravity of the puzzle. */
@@ -472,6 +473,93 @@ void Simulation::ropeEnd(uint part, float &x, float &y) const {
 	y = (float)(p.y + _level->originY() + p.ropeAnchorY);
 }
 
+bool Simulation::ropeCrosses(const Rope &rope, const Common::Rect &box) const {
+	// Walk each straight run of the rope a step at a time and see whether any
+	// of it lies between the blades.
+	for (uint i = 0; i + 1 < rope.path.size(); i++) {
+		float ax, ay, bx, by;
+
+		ropeEnd(rope.path[i], ax, ay);
+		ropeEnd(rope.path[i + 1], bx, by);
+
+		const float dx = bx - ax;
+		const float dy = by - ay;
+		const int steps = (int)(MAX(ABS(dx), ABS(dy))) + 1;
+
+		for (int step = 0; step <= steps; step++) {
+			const float t = (float)step / steps;
+
+			if (box.contains((int)(ax + dx * t), (int)(ay + dy * t)))
+				return true;
+		}
+	}
+
+	return false;
+}
+
+void Simulation::updateScissors() {
+	for (uint i = 0; i < _parts.size(); i++) {
+		Part &part = _parts[i];
+
+		if (part.type != kPartScissors || part.placement == kPlacementBin)
+			continue;
+
+		if (part.appearance == kScissorsShut)
+			continue;
+
+		const Common::Rect blades(part.x + _level->originX(), part.y + _level->originY(),
+								  part.x + _level->originX() + part.width1,
+								  part.y + _level->originY() + part.height1);
+
+		// Something resting on the blades touches them exactly, which does
+		// not count as an overlap, so give the trigger a pixel either way.
+		Common::Rect trigger = blades;
+
+		trigger.grow(2);
+
+		// Anything knocking into the scissors sets them off.
+		bool knocked = false;
+
+		for (uint b = 0; b < _bodies.size() && !knocked; b++) {
+			const Body &body = _bodies[b];
+
+			if (!body.active)
+				continue;
+
+			const int spanX = (body.kind == kBodyBall) ? body.radius : body.halfW;
+			const int spanY = (body.kind == kBodyBall) ? body.radius : body.halfH;
+			const Common::Rect reach((int)body.x - spanX, (int)body.y - spanY,
+									 (int)body.x + spanX, (int)body.y + spanY);
+
+			knocked = trigger.intersects(reach);
+		}
+
+		if (!knocked)
+			continue;
+
+		part.appearance = kScissorsShut;
+		_masksDirty = true;
+		requestSound(kSoundShears);
+
+		// Whatever was lying between the blades parts company.
+		for (uint r = _ropes.size(); r > 0; r--) {
+			const Rope &rope = _ropes[r - 1];
+
+			if (!ropeCrosses(rope, blades))
+				continue;
+
+			debugC(1, kDebugLevel, "Simulation: scissors %d cut rope %d", i, rope.part);
+
+			if (rope.part < _parts.size()) {
+				_parts[rope.part].linkA = -1;
+				_parts[rope.part].linkB = -1;
+			}
+
+			_ropes.remove_at(r - 1);
+		}
+	}
+}
+
 void Simulation::applyRopes() {
 	// A rope can pull but never push, so it only acts once its path has been
 	// drawn out longer than the length it was tied at. Only the ends move,
@@ -689,6 +777,7 @@ void Simulation::checkHoops(Body &body, float previousY) {
 void Simulation::tick() {
 	// A teeter-totter that has just tipped changes what the balls can hit.
 	updateTeeters();
+	updateScissors();
 
 	if (_masksDirty)
 		rebuildMasks();

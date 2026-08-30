@@ -137,6 +137,12 @@ private:
 	/** Tip each teeter-totter towards whichever side is carrying more. */
 	void updateTeeters();
 
+	/** Snip any rope lying in a pair of scissors that has been set off. */
+	void updateScissors();
+
+	/** Whether a rope's path runs through the given box. */
+	bool ropeCrosses(const Rope &rope, const Common::Rect &box) const;
+
 	/** Hold every rope to the length it was tied at. */
 	void applyRopes();
 

@@ -59,6 +59,7 @@ enum PartType {
 	kPartGear = 14,
 	kPartBucket = 17,
 	kPartHook = 23,
+	kPartScissors = 37,
 	kPartPulley = 7,
 	kPartBelt = 8,
 	kPartRope = 10,
@@ -73,6 +74,12 @@ enum PartType {
 enum PartAppearanceFlags {
 	kAppearanceFlipHoriz = 0x10,
 	kAppearanceFlipVert = 0x20
+};
+
+/** Scissors rest open and stay shut once they have snipped. */
+enum ScissorsState {
+	kScissorsOpen = 0,
+	kScissorsShut = 2
 };
 
 /**
