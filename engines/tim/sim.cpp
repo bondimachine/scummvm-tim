@@ -69,6 +69,14 @@ static const float kTriggerSpeed = 1.5f;
 /** How far the blast from a stick of dynamite reaches. */
 static const int kBlastReach = 48;
 
+/** How far a punch or a puff of air carries, and how hard it lands. */
+static const int kShoveReach = 12;
+static const float kShoveSpeed = 6.0f;
+
+static const uint16 kSoundGlass = 10;
+static const uint16 kSoundMouse = 13;
+static const uint16 kSoundBike = 2;
+
 /** How hard a rocket climbs once it is lit. */
 static const float kRocketThrust = 0.5f;
 static const uint16 kSoundWhew = 19;
@@ -150,9 +158,13 @@ void Simulation::computeDrive(const Common::Array<Part> &parts, Common::Array<in
 	for (uint i = 0; i < parts.size(); i++)
 		drive[i] = 0;
 
-	// Mort in his cage runs whenever the machine does.
+	// Mort in his cage runs whenever the machine does, and a windmill turns
+	// under its own steam. Which way round each goes is set by flipping it.
 	for (uint i = 0; i < parts.size(); i++) {
-		if (parts[i].type == kPartMouseCage && parts[i].placement != kPlacementBin)
+		if (parts[i].placement == kPlacementBin)
+			continue;
+
+		if (parts[i].type == kPartMouseCage || parts[i].type == kPartWindmill)
 			drive[i] = parts[i].flipHoriz() ? -1 : 1;
 	}
 
@@ -1104,6 +1116,10 @@ void Simulation::tick() {
 	// A teeter-totter that has just tipped changes what the balls can hit.
 	_spin++;
 
+	// What is turning what only changes when the board does, so it is worked
+	// out once here and read by everything that needs it.
+	computeDrive(_parts, _drive);
+
 	updateTeeters();
 	updateScissors();
 	updateBulbs();
@@ -1239,6 +1255,37 @@ bool Simulation::lightFallsOn(const Common::Rect &box) const {
 	return false;
 }
 
+void Simulation::shove(uint index) {
+	const Part &part = _parts[index];
+	// A punch, a puff of air or a jack springing up all push whatever is
+	// close in front of them. A jack goes up; the others go the way they face.
+	const float away = part.flipHoriz() ? -1.0f : 1.0f;
+	const bool upwards = (part.type == kPartJackInTheBox);
+
+	Common::Rect reach = partBox(part);
+
+	reach.grow(kShoveReach);
+
+	for (uint b = 0; b < _bodies.size(); b++) {
+		Body &body = _bodies[b];
+
+		if (!body.active || body.part == index)
+			continue;
+
+		const int spanX = (body.kind == kBodyBall) ? body.radius : body.halfW;
+		const int spanY = (body.kind == kBodyBall) ? body.radius : body.halfH;
+
+		if (!reach.intersects(Common::Rect((int)body.x - spanX, (int)body.y - spanY,
+										   (int)body.x + spanX, (int)body.y + spanY)))
+			continue;
+
+		if (upwards)
+			body.vy -= kShoveSpeed;
+		else
+			body.vx += away * kShoveSpeed;
+	}
+}
+
 void Simulation::updateTriggers() {
 	for (uint i = 0; i < _parts.size(); i++) {
 		Part &part = _parts[i];
@@ -1327,6 +1374,40 @@ void Simulation::updateTriggers() {
 			requestSound(kSoundGunshot);
 			break;
 
+		case kPartFishbowl:
+			requestSound(kSoundGlass);
+			break;
+
+		case kPartMouseCage:
+			requestSound(kSoundMouse);
+			break;
+
+		case kPartMonkey:
+			requestSound(kSoundBike);
+			break;
+
+		case kPartPlunger:
+			// The plunger fires whatever it is wired to.
+			requestSound(kSoundSwitch);
+
+			for (uint k = 0; k < _parts.size(); k++) {
+				if (_parts[k].type != kPartDynamite || _parts[k].placement == kPlacementBin)
+					continue;
+
+				if (_parts[k].plugA == (int16)i || _parts[k].plugB == (int16)i
+					|| part.plugA == (int16)k || part.plugB == (int16)k)
+					_firedAt[k] = _spin ? _spin : 1;
+			}
+			break;
+
+		case kPartJackInTheBox:
+		case kPartBoxingGlove:
+		case kPartBellows:
+			// These shove whatever is in front of them.
+			shove(i);
+			requestSound(kSoundSwitch);
+			break;
+
 		default:
 			requestSound(kSoundRocket);
 			break;
@@ -1348,9 +1429,7 @@ void Simulation::updatePower() {
 	for (uint i = 0; i < _parts.size(); i++)
 		_powered[i] = false;
 
-	Common::Array<int8> drive;
-
-	computeDrive(_parts, drive);
+	const Common::Array<int8> &drive = _drive;
 
 	// Two things make electricity: a generator with something turning it,
 	// and a wall switch that has been flipped on.
@@ -1494,6 +1573,28 @@ void Simulation::checkGoal() {
 			any = true;
 
 			if (!hasFired(i))
+				return;
+		}
+
+		if (any) {
+			_won = true;
+			requestSound(kSoundWhew);
+		}
+
+		return;
+	}
+
+	if (_goal.kind == kGoalGearsTurning) {
+		const Common::Array<int8> &drive = _drive;
+		bool any = false;
+
+		for (uint i = 0; i < _parts.size(); i++) {
+			if (_parts[i].type != kPartGear || _parts[i].placement == kPlacementBin)
+				continue;
+
+			any = true;
+
+			if (!drive[i])
 				return;
 		}
 

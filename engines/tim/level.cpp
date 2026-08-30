@@ -128,6 +128,28 @@ static const struct {
 	{"L42.LEV", kGoalAllFired, kPartDynamite},
 	{"L75.LEV", kGoalAllFired, kPartDynamite},
 
+	// break the fishbowl
+	{"L7.LEV",  kGoalAllFired, kPartFishbowl},
+	{"L51.LEV", kGoalAllFired, kPartFishbowl},
+
+	// get the monkeys pedalling
+	{"L19.LEV", kGoalAllFired, kPartMonkey},
+	{"L48.LEV", kGoalAllFired, kPartMonkey},
+
+	// make the jack-in-the-box spring up
+	{"L34.LEV", kGoalAllFired, kPartJackInTheBox},
+
+	// set Mort running in his cage
+	{"L6.LEV",  kGoalAllFired, kPartMouseCage},
+	{"L58.LEV", kGoalAllFired, kPartMouseCage},
+
+	// make the mice leave by the bottom
+	{"L74.LEV", kGoalBallOffBottom, kPartMouse},
+
+    // turn every gear
+	{"L13.LEV", kGoalGearsTurning, 0},
+	{"L22.LEV", kGoalGearsTurning, 0},
+
 	// light the candles
 	{"L16.LEV", kGoalCandlesLit, 0},
 	{"L56.LEV", kGoalCandlesLit, 0},
@@ -144,8 +166,10 @@ Goal goalForLevel(const Common::String &name) {
 }
 
 bool isMovableType(uint16 type) {
+	// Animals wander about rather than sit still, but for now they simply
+	// answer to gravity like anything else that is not fixed down.
 	return isBallType(type) || type == kPartBucket || type == kPartBalloon
-		|| type == kPartRocket;
+		|| type == kPartRocket || type == kPartCat || type == kPartMouse;
 }
 
 bool isTriggerType(uint16 type) {
@@ -154,6 +178,13 @@ bool isTriggerType(uint16 type) {
 	case kPartDynamite:
 	case kPartPistol:
 	case kPartRocket:
+	case kPartJackInTheBox: // springs up
+	case kPartFishbowl:     // breaks
+	case kPartBellows:      // puffs
+	case kPartPlunger:      // pushed down
+	case kPartMonkey:       // starts pedalling
+	case kPartBoxingGlove:  // throws a punch
+	case kPartMouseCage:    // Mort starts running
 		return true;
 	default:
 		return false;

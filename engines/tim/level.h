@@ -58,6 +58,11 @@ enum PartType {
 	kPartBasketball = 9,
 	kPartMouseCage = 6,
 	kPartGear = 14,
+	kPartBirdcage = 11,
+	kPartCat = 12,
+	kPartJackInTheBox = 13,
+	kPartFishbowl = 15,
+	kPartBellows = 16,
 	kPartBucket = 17,
 	kPartCandle = 45,
 	kPartHook = 23,
@@ -66,11 +71,16 @@ enum PartType {
 	kPartCannon = 18,
 	kPartDynamite = 19,
 	kPartOutlet = 21,
+	kPartPlunger = 22,
 	kPartPistol = 27,
 	kPartBulb = 29,
 	kPartGenerator = 50,
 	kPartMagnifier = 30,
+	kPartMonkey = 31,
+	kPartBoxingGlove = 35,
 	kPartRocket = 36,
+	kPartWindmill = 40,
+	kPartMouse = 42,
 	kPartScissors = 37,
 	kPartTrampoline = 39,
 	kPartPulley = 7,
@@ -103,7 +113,8 @@ enum GoalKind {
 	kGoalBallInBucket,     ///< a ball of the named type drops into a bucket
 	kGoalCandlesLit,       ///< every candle on the board is burning
 	kGoalFansOn,           ///< every fan on the board is turning
-	kGoalAllFired          ///< every one of the named part has gone off
+	kGoalAllFired,         ///< every one of the named part has gone off
+	kGoalGearsTurning      ///< every gear on the board is being driven
 };
 
 /** What a puzzle asks for, and which part it asks it of. */

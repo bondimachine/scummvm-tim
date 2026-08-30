@@ -242,6 +242,9 @@ private:
 	/** Set off anything that has been knocked, lit or pulled. */
 	void updateTriggers();
 
+	/** Push whatever is close in front of a part that has just gone off. */
+	void shove(uint index);
+
 	/** Whether focused light is falling anywhere on the given box. */
 	bool lightFallsOn(const Common::Rect &box) const;
 
@@ -270,6 +273,9 @@ private:
 
 	/** Which parts have power, one entry per part on the board. */
 	Common::Array<bool> _powered;
+
+	/** Which way each part is being turned, worked out once a tick. */
+	Common::Array<int8> _drive;
 
 	/** Which parts have gone off, and how long ago. */
 	Common::Array<uint32> _firedAt;
