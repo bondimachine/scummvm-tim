@@ -199,6 +199,7 @@ void Simulation::build(Renderer &renderer, const Level &level, const Common::Arr
 					   int width, int height, const Goal &goal) {
 	freeMasks();
 
+	_beams.clear();
 	_bodies.clear();
 	_ropes.clear();
 	_hoops.clear();
@@ -536,6 +537,75 @@ bool Simulation::ropeCrosses(const Rope &rope, const Common::Rect &box) const {
 	return false;
 }
 
+void Simulation::updateLight() {
+	// What follows is a first guess at how light behaves, and it does not
+	// yet reproduce the way the puzzles are meant to be solved. A laser
+	// shines straight ahead until something stops it, glass lets it through
+	// and a candle in its way catches. In the game the glass appears to bend
+	// the light instead, and the lamps start switched off with nothing found
+	// so far that turns them on, so the puzzles that need light cannot be
+	// finished yet.
+	_beams.clear();
+
+	for (uint i = 0; i < _parts.size(); i++) {
+		const Part &source = _parts[i];
+
+		if (source.placement == kPlacementBin)
+			continue;
+
+		// A laser always shines. A lamp only does once it has been switched
+		// on, which its appearance says.
+		const bool shining = (source.type == kPartLaser)
+						  || (source.type == kPartLamp && (source.appearance & 1));
+
+		if (!shining)
+			continue;
+
+		const int step = source.flipHoriz() ? -1 : 1;
+		int x = source.x + _level->originX() + (step > 0 ? source.width1 : 0);
+		const int y = source.y + _level->originY() + source.height1 / 2;
+		const int from = x;
+
+		// Follow the light along until something stops it.
+		while (x > -8 && x < _width + 8) {
+			bool blocked = solidAt(x, y);
+
+			for (uint k = 0; k < _parts.size(); k++) {
+				const Part &part = _parts[k];
+
+				if (part.placement == kPlacementBin)
+					continue;
+
+				if (part.type != kPartMagnifier && part.type != kPartCandle)
+					continue;
+
+				const Common::Rect box(part.x + _level->originX(), part.y + _level->originY(),
+									   part.x + _level->originX() + part.width1,
+									   part.y + _level->originY() + part.height1);
+
+				if (!box.contains(x, y))
+					continue;
+
+				// Light goes through a glass, and sets a candle burning.
+				blocked = false;
+
+				if (part.type == kPartCandle && _parts[k].appearance == 0) {
+					_parts[k].appearance = 1;
+					requestSound(kSoundShears);
+					debugC(1, kDebugLevel, "Simulation: candle %d lit", k);
+				}
+			}
+
+			if (blocked)
+				break;
+
+			x += step;
+		}
+
+		_beams.push_back(Beam(from, y, x, y));
+	}
+}
+
 void Simulation::updateScissors() {
 	for (uint i = 0; i < _parts.size(); i++) {
 		Part &part = _parts[i];
@@ -826,6 +896,7 @@ void Simulation::tick() {
 	// A teeter-totter that has just tipped changes what the balls can hit.
 	updateTeeters();
 	updateScissors();
+	updateLight();
 
 	if (_masksDirty)
 		rebuildMasks();
@@ -926,6 +997,27 @@ void Simulation::checkGoal() {
 			_won = true;
 			requestSound(kSoundWhew);
 			return;
+		}
+
+		return;
+	}
+
+	if (_goal.kind == kGoalCandlesLit) {
+		bool any = false;
+
+		for (uint i = 0; i < _parts.size(); i++) {
+			if (_parts[i].type != kPartCandle || _parts[i].placement == kPlacementBin)
+				continue;
+
+			any = true;
+
+			if (_parts[i].appearance == 0)
+				return;
+		}
+
+		if (any) {
+			_won = true;
+			requestSound(kSoundWhew);
 		}
 
 		return;

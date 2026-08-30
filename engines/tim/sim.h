@@ -60,6 +60,14 @@ struct Body {
 			 active(true), fellOut(false) {}
 };
 
+/** A run of light, from where it starts to where it stops. */
+struct Beam {
+	int x1, y1, x2, y2;
+
+	Beam() : x1(0), y1(0), x2(0), y2(0) {}
+	Beam(int a, int b, int c, int d) : x1(a), y1(b), x2(c), y2(d) {}
+};
+
 /** A rope tying two parts together, which can pull but never push. */
 struct Rope {
 	uint part;                 ///< the rope's own entry on the board
@@ -109,6 +117,9 @@ public:
 
 	const Common::Array<Body> &bodies() const { return _bodies; }
 
+	/** Where light is falling, for drawing. */
+	const Common::Array<Beam> &beams() const { return _beams; }
+
 	/** The ropes on the board, with the length each was tied at. */
 	const Common::Array<Rope> &ropes() const { return _ropes; }
 
@@ -139,6 +150,9 @@ private:
 
 	/** Tip each teeter-totter towards whichever side is carrying more. */
 	void updateTeeters();
+
+	/** Trace the light from every lamp and laser, and burn what it lands on. */
+	void updateLight();
 
 	/** Snip any rope lying in a pair of scissors that has been set off. */
 	void updateScissors();
@@ -203,6 +217,7 @@ private:
 	/** Ask for a sound, unless the same one is already waiting. */
 	void requestSound(uint16 id);
 
+	Common::Array<Beam> _beams;
 	Common::Array<uint16> _pendingSounds;
 	Common::Array<Body> _bodies;
 	Common::Array<Rope> _ropes;

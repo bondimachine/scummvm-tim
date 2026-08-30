@@ -1052,6 +1052,13 @@ void TimEngine::drawPlayfield() {
 	_renderer->drawParts(_playfield, running, kDrawScenery);
 	_renderer->drawLinks(_playfield, running, beltColor);
 
+	// Light shows as a bright line from whatever is casting it.
+	const byte beamColor = _palette.findBestColor(255, 255, 85);
+	const Common::Array<Beam> &beams = _simulation.beams();
+
+	for (uint i = 0; i < beams.size(); i++)
+		_playfield.drawLine(beams[i].x1, beams[i].y1, beams[i].x2, beams[i].y2, beamColor);
+
 	const Common::Array<Body> &bodies = _simulation.bodies();
 
 	for (uint i = 0; i < bodies.size(); i++) {

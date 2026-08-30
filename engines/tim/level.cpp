@@ -102,7 +102,12 @@ static const struct {
 
 	// put a ball in the bucket
 	{"L72.LEV", kGoalBallInBucket, 28},  // the baseball
-	{"L81.LEV", kGoalBallInBucket, 43}   // the cannonball
+	{"L81.LEV", kGoalBallInBucket, 43},  // the cannonball
+
+	// light the candles
+	{"L16.LEV", kGoalCandlesLit, 0},
+	{"L56.LEV", kGoalCandlesLit, 0},
+	{"L83.LEV", kGoalCandlesLit, 0}
 };
 
 Goal goalForLevel(const Common::String &name) {

@@ -59,7 +59,11 @@ enum PartType {
 	kPartMouseCage = 6,
 	kPartGear = 14,
 	kPartBucket = 17,
+	kPartCandle = 45,
 	kPartHook = 23,
+	kPartLaser = 25,
+	kPartLamp = 29,
+	kPartMagnifier = 30,
 	kPartScissors = 37,
 	kPartTrampoline = 39,
 	kPartPulley = 7,
@@ -89,7 +93,8 @@ enum GoalKind {
 	kGoalBallThroughHoop,  ///< a ball drops between a pair of hoop posts
 	kGoalBucketsLowered,   ///< every bucket ends up lower than it started
 	kGoalBallOffBottom,    ///< a ball of the named type leaves by the bottom
-	kGoalBallInBucket      ///< a ball of the named type drops into a bucket
+	kGoalBallInBucket,     ///< a ball of the named type drops into a bucket
+	kGoalCandlesLit        ///< every candle on the board is burning
 };
 
 /** What a puzzle asks for, and which part it asks it of. */
