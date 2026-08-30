@@ -70,6 +70,12 @@ static const uint16 kSoundRocket = 15;
 /** How much of the length of a pair of scissors is handle. */
 static const int kScissorsHandleShare = 60;
 
+/** How far the tip of the second blade hangs past the box round the pair. */
+static const int kScissorsTipOverhang = 4;
+
+
+
+
 static const int kContainerReach = 48;
 static const int kFloorReach = 20;
 
@@ -869,10 +875,15 @@ Common::Rect Simulation::scissorsBlades(const Part &part) const {
 	Common::Rect box = partBox(part);
 	const Common::Rect handles = scissorsHandles(part);
 
-	if (part.flipHoriz())
+	// The tips reach a little past the box the part is measured by, and it
+	// is the tips something is most likely to be touched by.
+	if (part.flipHoriz()) {
 		box.right = handles.left;
-	else
+		box.left -= kScissorsTipOverhang;
+	} else {
 		box.left = handles.right;
+		box.right += kScissorsTipOverhang;
+	}
 
 	return box;
 }
@@ -1393,14 +1404,27 @@ void Simulation::updateBalloons() {
 
 			// The blades of a pair of scissors are sharp whether the pair is
 			// open or shut. The handles never are, so a balloon working them
-			// shuts the scissors and comes away whole. Which end it is
-			// against goes by the middle of the balloon, or one over the
-			// handles would burst on the pixel of blade beside it.
+			// shuts the scissors and comes away whole. It has to be properly
+			// against the blades to burst, or one at the handles would go on
+			// the pixel of blade beside it.
 			if (part.type == kPartScissors) {
 				sharp = true;
 				edge = scissorsBlades(part);
 
-				if ((int)balloon.x < edge.left || (int)balloon.x >= edge.right)
+				Common::Rect bite = edge;
+
+				bite.clip(skin);
+
+				// Either the middle of it is over the blades, or enough of it
+				// is that it cannot be said to be anywhere else. A balloon
+				// at the finger holes laps a few pixels on to the blades
+				// beside them, and shuffles about as it presses against the
+				// pair, which neither of these mistakes for a cut.
+				const bool middleOn = (int)balloon.x >= edge.left
+									  && (int)balloon.x < edge.right;
+				const bool mostlyOn = !bite.isEmpty() && bite.width() * 2 >= skin.width();
+
+				if (!middleOn && !mostlyOn)
 					continue;
 			}
 
