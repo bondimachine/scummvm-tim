@@ -107,6 +107,27 @@ static const struct {
 	// turn on all the fans
 	{"L11.LEV", kGoalFansOn, 0},
 
+	// shoot all the guns
+	{"L10.LEV", kGoalAllFired, kPartPistol},
+	{"L32.LEV", kGoalAllFired, kPartPistol},
+
+	// fire all the cannons
+	{"L14.LEV", kGoalAllFired, kPartCannon},
+	{"L15.LEV", kGoalAllFired, kPartCannon},
+	{"L64.LEV", kGoalAllFired, kPartCannon},
+	{"L73.LEV", kGoalAllFired, kPartCannon},
+
+	// launch all the rockets
+	{"L53.LEV", kGoalAllFired, kPartRocket},
+	{"L54.LEV", kGoalAllFired, kPartRocket},
+	{"L63.LEV", kGoalAllFired, kPartRocket},
+	{"L67.LEV", kGoalAllFired, kPartRocket},
+	{"L87.LEV", kGoalAllFired, kPartRocket},
+
+	// set off all the dynamite
+	{"L42.LEV", kGoalAllFired, kPartDynamite},
+	{"L75.LEV", kGoalAllFired, kPartDynamite},
+
 	// light the candles
 	{"L16.LEV", kGoalCandlesLit, 0},
 	{"L56.LEV", kGoalCandlesLit, 0},
@@ -123,7 +144,20 @@ Goal goalForLevel(const Common::String &name) {
 }
 
 bool isMovableType(uint16 type) {
-	return isBallType(type) || type == kPartBucket || type == kPartBalloon;
+	return isBallType(type) || type == kPartBucket || type == kPartBalloon
+		|| type == kPartRocket;
+}
+
+bool isTriggerType(uint16 type) {
+	switch (type) {
+	case kPartCannon:
+	case kPartDynamite:
+	case kPartPistol:
+	case kPartRocket:
+		return true;
+	default:
+		return false;
+	}
 }
 
 bool isLinkType(uint16 type) {

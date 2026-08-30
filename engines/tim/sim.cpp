@@ -58,6 +58,19 @@ static const uint16 kSoundBounce[3] = {3, 4, 5};
 static const uint16 kSoundTeeter = 18;
 static const uint16 kSoundShears = 16;
 static const uint16 kSoundSwitch = 17;
+static const uint16 kSoundCannon = 6;
+static const uint16 kSoundGunshot = 11;
+static const uint16 kSoundExplode = 8;
+static const uint16 kSoundRocket = 15;
+
+/** How hard something has to arrive to set a trigger off. */
+static const float kTriggerSpeed = 1.5f;
+
+/** How far the blast from a stick of dynamite reaches. */
+static const int kBlastReach = 48;
+
+/** How hard a rocket climbs once it is lit. */
+static const float kRocketThrust = 0.5f;
 static const uint16 kSoundWhew = 19;
 
 /** How hard a balloon pulls upwards, against the gravity of the puzzle. */
@@ -205,6 +218,7 @@ void Simulation::build(Renderer &renderer, const Level &level, const Common::Arr
 
 	_spin = 0;
 	_powered.clear();
+	_firedAt.clear();
 	_beams.clear();
 	_bodies.clear();
 	_ropes.clear();
@@ -269,7 +283,11 @@ void Simulation::build(Renderer &renderer, const Level &level, const Common::Arr
 		body.x = part.x + level.originX() + part.width1 / 2.0f;
 		body.y = part.y + level.originY() + part.height1 / 2.0f;
 
-		if (part.isBall()) {
+		if (part.type == kPartRocket) {
+			body.kind = kBodyRocket;
+			body.halfW = MAX(part.width1 / 2 - 1, 1);
+			body.halfH = MAX(part.height1 / 2 - 1, 1);
+		} else if (part.isBall()) {
 			body.kind = kBodyBall;
 			// The artwork does not quite fill its box, and starting a ball a
 			// pixel clear of what it rests on keeps it from being shoved out
@@ -322,6 +340,11 @@ void Simulation::build(Renderer &renderer, const Level &level, const Common::Arr
 
 		_ropes.push_back(rope);
 	}
+
+	_firedAt.resize(_parts.size());
+
+	for (uint i = 0; i < _parts.size(); i++)
+		_firedAt[i] = 0;
 
 	debugC(1, kDebugLevel, "Simulation: %d moving part(s), %d rope(s), %d hoop(s), gravity %.3f",
 		   (int)_bodies.size(), (int)_ropes.size(), (int)_hoops.size(), _gravity);
@@ -626,6 +649,7 @@ void Simulation::updateLight() {
 		float dirY = 0.0f;
 
 		Common::Array<uint> used;
+		bool focused = false;
 
 		// Follow the light, letting each glass it meets aim it onwards.
 		for (int leg = 0; leg < 8; leg++) {
@@ -667,7 +691,7 @@ void Simulation::updateLight() {
 
 					blocked = false;
 
-					if (part.type == kPartCandle) {
+					if (part.type == kPartCandle && focused) {
 						if (_parts[k].appearance == 0) {
 							_parts[k].appearance = 1;
 							_lightDirty = true;
@@ -697,12 +721,16 @@ void Simulation::updateLight() {
 				y += dirY;
 			}
 
-			_beams.push_back(Beam((int)fromX, (int)fromY, (int)x, (int)y, kLightSpread));
+			_beams.push_back(Beam((int)fromX, (int)fromY, (int)x, (int)y,
+								  kLightSpread, focused));
 
 			if (hitGlass < 0)
 				break;
 
 			used.push_back((uint)hitGlass);
+
+			// Past a glass the light is brought to a point, and hot.
+			focused = true;
 
 			// The glass aims the light at whatever it could light: an unlit
 			// candle for choice, otherwise the next glass along.
@@ -1080,6 +1108,7 @@ void Simulation::tick() {
 	updateScissors();
 	updateBulbs();
 	updatePower();
+	updateTriggers();
 
 	// Light falls on parts that stay put, so it is only worth working out
 	// again once something has changed rather than every tick.
@@ -1097,8 +1126,16 @@ void Simulation::tick() {
 		if (!body.active)
 			continue;
 
-		// A balloon is lighter than the air around it and goes the other way.
-		body.vy += (body.kind == kBodyFloating) ? -_gravity * kBalloonLift : _gravity;
+		if (body.kind == kBodyRocket) {
+			// A rocket sits where it was put until it is lit, then climbs.
+			if (!hasFired(body.part))
+				continue;
+
+			body.vy -= kRocketThrust;
+		} else {
+			// A balloon is lighter than the air and goes the other way.
+			body.vy += (body.kind == kBodyFloating) ? -_gravity * kBalloonLift : _gravity;
+		}
 		body.vx *= _drag;
 		body.vy *= _drag;
 
@@ -1176,6 +1213,131 @@ void Simulation::checkBuckets(Body &body, float previousY) {
 		}
 
 		return;
+	}
+}
+
+bool Simulation::lightFallsOn(const Common::Rect &box) const {
+	for (uint i = 0; i < _beams.size(); i++) {
+		const Beam &beam = _beams[i];
+
+		// Only light brought to a point by a glass will set anything off.
+		if (!beam.focused)
+			continue;
+
+		const float dx = (float)(beam.x2 - beam.x1);
+		const float dy = (float)(beam.y2 - beam.y1);
+		const int steps = (int)MAX(ABS(dx), ABS(dy)) + 1;
+
+		for (int step = 0; step <= steps; step++) {
+			const float t = (float)step / steps;
+
+			if (box.contains((int)(beam.x1 + dx * t), (int)(beam.y1 + dy * t)))
+				return true;
+		}
+	}
+
+	return false;
+}
+
+void Simulation::updateTriggers() {
+	for (uint i = 0; i < _parts.size(); i++) {
+		Part &part = _parts[i];
+
+		if (!isTriggerType(part.type) || part.placement == kPlacementBin)
+			continue;
+
+		if (_firedAt[i])
+			continue;
+
+		Common::Rect box = partBox(part);
+		Common::Rect knock = box;
+
+		knock.grow(2);
+
+		bool set = false;
+
+		// Something running into it. Resting against one is not enough, or
+		// a puzzle whose parts are stacked would go off before it started.
+		for (uint b = 0; b < _bodies.size() && !set; b++) {
+			const Body &body = _bodies[b];
+
+			if (!body.active || body.part == i)
+				continue;
+
+			if (body.vx * body.vx + body.vy * body.vy < kTriggerSpeed * kTriggerSpeed)
+				continue;
+
+			const int spanX = (body.kind == kBodyBall) ? body.radius : body.halfW;
+			const int spanY = (body.kind == kBodyBall) ? body.radius : body.halfH;
+
+			set = knock.intersects(Common::Rect((int)body.x - spanX, (int)body.y - spanY,
+												(int)body.x + spanX, (int)body.y + spanY));
+		}
+
+		// A flame or a beam of light on the fuse.
+		if (!set)
+			set = lightFallsOn(box);
+
+		// A rope tied to it and hauled on, which is how a trigger is pulled.
+		for (uint r = 0; r < _ropes.size() && !set; r++) {
+			const Rope &rope = _ropes[r];
+
+			if (rope.path.size() < 2)
+				continue;
+
+			const uint ends[2] = {rope.path[0], rope.path[rope.path.size() - 1]};
+
+			for (uint e = 0; e < 2 && !set; e++) {
+				if (ends[e] != i)
+					continue;
+
+				const int body = bodyForPart(ends[1 - e]);
+
+				set = (body >= 0) && (_bodies[body].loaded
+					  || _bodies[body].y > _bodies[body].startY + 8.0f);
+			}
+		}
+
+		// And a blast next door sets off the next stick along.
+		for (uint k = 0; k < _parts.size() && !set; k++) {
+			if (k == i || _parts[k].type != kPartDynamite || !_firedAt[k])
+				continue;
+
+			Common::Rect blast = partBox(_parts[k]);
+
+			blast.grow(kBlastReach);
+			set = blast.intersects(box);
+		}
+
+		if (!set)
+			continue;
+
+		_firedAt[i] = _spin ? _spin : 1;
+
+		switch (part.type) {
+		case kPartCannon:
+			requestSound(kSoundCannon);
+			break;
+
+		case kPartDynamite:
+			requestSound(kSoundExplode);
+			break;
+
+		case kPartPistol:
+			requestSound(kSoundGunshot);
+			break;
+
+		default:
+			requestSound(kSoundRocket);
+			break;
+		}
+
+		// Show it going off, and let the light be worked out again since a
+		// flame is something that can set other things alight.
+		part.appearance = 1;
+		_lightDirty = true;
+
+		debugC(1, kDebugLevel, "Simulation: part %d (type %d) went off", i, part.type);
 	}
 }
 
@@ -1317,6 +1479,27 @@ void Simulation::checkGoal() {
 			_won = true;
 			requestSound(kSoundWhew);
 			return;
+		}
+
+		return;
+	}
+
+	if (_goal.kind == kGoalAllFired) {
+		bool any = false;
+
+		for (uint i = 0; i < _parts.size(); i++) {
+			if (_parts[i].type != _goal.subject || _parts[i].placement == kPlacementBin)
+				continue;
+
+			any = true;
+
+			if (!hasFired(i))
+				return;
+		}
+
+		if (any) {
+			_won = true;
+			requestSound(kSoundWhew);
 		}
 
 		return;

@@ -63,10 +63,14 @@ enum PartType {
 	kPartHook = 23,
 	kPartFlashlight = 25,
 	kPartFan = 24,
+	kPartCannon = 18,
+	kPartDynamite = 19,
 	kPartOutlet = 21,
+	kPartPistol = 27,
 	kPartBulb = 29,
 	kPartGenerator = 50,
 	kPartMagnifier = 30,
+	kPartRocket = 36,
 	kPartScissors = 37,
 	kPartTrampoline = 39,
 	kPartPulley = 7,
@@ -98,7 +102,8 @@ enum GoalKind {
 	kGoalBallOffBottom,    ///< a ball of the named type leaves by the bottom
 	kGoalBallInBucket,     ///< a ball of the named type drops into a bucket
 	kGoalCandlesLit,       ///< every candle on the board is burning
-	kGoalFansOn            ///< every fan on the board is turning
+	kGoalFansOn,           ///< every fan on the board is turning
+	kGoalAllFired          ///< every one of the named part has gone off
 };
 
 /** What a puzzle asks for, and which part it asks it of. */
@@ -131,6 +136,9 @@ enum TeeterState {
 
 /** Loose round parts that the simulation moves around. */
 bool isBallType(uint16 type);
+
+/** Parts that go off once, when something sets them off. */
+bool isTriggerType(uint16 type);
 
 /**
  * Parts the simulation moves rather than leaving as scenery.

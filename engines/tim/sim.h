@@ -37,7 +37,8 @@ struct Part;
 enum BodyKind {
 	kBodyBall = 0, ///< a circle that falls, bounces and rolls
 	kBodyHanging,  ///< a box that falls, such as a bucket
-	kBodyFloating  ///< a box that rises, such as a balloon
+	kBodyFloating, ///< a box that rises, such as a balloon
+	kBodyRocket    ///< a box that stays put until lit, then climbs
 };
 
 /** A part the simulation moves, in screen coordinates. */
@@ -72,8 +73,17 @@ struct Beam {
 	int x1, y1, x2, y2;
 	int spread;
 
-	Beam() : x1(0), y1(0), x2(0), y2(0), spread(0) {}
-	Beam(int a, int b, int c, int d, int s) : x1(a), y1(b), x2(c), y2(d), spread(s) {}
+	/**
+	 * Whether the light has been through a glass.
+	 *
+	 * Plain light is not hot enough to set anything alight; it has to be
+	 * brought to a point by a magnifying glass first.
+	 */
+	bool focused;
+
+	Beam() : x1(0), y1(0), x2(0), y2(0), spread(0), focused(false) {}
+	Beam(int a, int b, int c, int d, int s, bool f) :
+			x1(a), y1(b), x2(c), y2(d), spread(s), focused(f) {}
 };
 
 /** A rope tying two parts together, which can pull but never push. */
@@ -124,6 +134,11 @@ public:
 	void tick();
 
 	const Common::Array<Body> &bodies() const { return _bodies; }
+
+	/** Whether the given part has gone off. */
+	bool hasFired(uint part) const {
+		return part < _firedAt.size() && _firedAt[part] != 0;
+	}
 
 	/** Whether the given part has power. */
 	bool isPowered(uint part) const {
@@ -224,6 +239,12 @@ private:
 	/** Work out what has power, and set the fans turning. */
 	void updatePower();
 
+	/** Set off anything that has been knocked, lit or pulled. */
+	void updateTriggers();
+
+	/** Whether focused light is falling anywhere on the given box. */
+	bool lightFallsOn(const Common::Rect &box) const;
+
 	Renderer *_renderer;
 	const Level *_level;
 
@@ -249,6 +270,9 @@ private:
 
 	/** Which parts have power, one entry per part on the board. */
 	Common::Array<bool> _powered;
+
+	/** Which parts have gone off, and how long ago. */
+	Common::Array<uint32> _firedAt;
 
 	/** Counts up while the machine runs, for turning things that spin. */
 	uint32 _spin;
