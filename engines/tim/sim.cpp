@@ -82,6 +82,10 @@ static const int kScissorsTipOverhang = 4;
  */
 static const int kSharpTouch = 2;
 
+/** How far below a see-saw something can be and still be bearing on it. */
+static const int kTeeterBearing = 12;
+
+
 
 
 
@@ -512,7 +516,11 @@ void Simulation::updateTeeters() {
 			if (body.x < left || body.x > left + part.width1)
 				continue;
 
-			if (body.y + body.radius < top - 4 || body.y > top + part.height1)
+			// The plank swings through the whole of the part, so something
+			// bearing on the end that is down sits near the bottom of it,
+			// and something on the end that is up rides above the top.
+			if (body.y + body.radius < top - 4
+				|| body.y - body.radius > top + part.height1 + kTeeterBearing)
 				continue;
 
 			if (body.x < middle)
@@ -520,6 +528,11 @@ void Simulation::updateTeeters() {
 			else
 				onRight++;
 		}
+
+		// A see-saw with nothing on it stays where it was left rather than
+		// righting itself, which is how the puzzles set them up.
+		if (!onLeft && !onRight)
+			continue;
 
 		const uint16 wanted = (onLeft > onRight) ? kTeeterLeftDown
 							: (onRight > onLeft) ? kTeeterRightDown
@@ -1527,20 +1540,19 @@ void Simulation::updateTriggers() {
 			if (!body.active || body.part == i)
 				continue;
 
-			// Something has to arrive against a trigger to work it, or a
-			// puzzle whose parts are stacked would go off before it started.
-			// Mort is the exception: a weight left standing on his cage is
-			// what sets him running, and puzzles are built with one already
-			// resting there.
-			if (part.type != kPartMouseCage
-				&& body.vx * body.vx + body.vy * body.vy < kTriggerSpeed * kTriggerSpeed)
-				continue;
-
 			const int spanX = (body.kind == kBodyBall) ? body.radius : body.halfW;
 			const int spanY = (body.kind == kBodyBall) ? body.radius : body.halfH;
 
+			// Something has to arrive against a trigger to work it. A
+			// weight already standing on one when the machine starts is not
+			// enough, or a puzzle built with a ball resting on Mort's cage
+			// would set him running before the player had done anything.
+			if (body.vx * body.vx + body.vy * body.vy < kTriggerSpeed * kTriggerSpeed)
+				continue;
+
 			set = knock.intersects(Common::Rect((int)body.x - spanX, (int)body.y - spanY,
 												(int)body.x + spanX, (int)body.y + spanY));
+
 		}
 
 		// A flame or a beam of light on the fuse.
