@@ -566,6 +566,41 @@ int TimEngine::partTakingBeltAt(int x, int y) const {
 	return best;
 }
 
+int TimEngine::partAt(int x, int y) const {
+	// Later parts are drawn on top, so search backwards.
+	for (uint i = _parts.size(); i > 0; i--) {
+		const Part &part = _parts[i - 1];
+
+		if (part.placement == kPlacementBin)
+			continue;
+
+		const Common::Rect box(part.x + _level->originX(), part.y + _level->originY(),
+							   part.x + _level->originX() + MAX<int>(part.width1, 8),
+							   part.y + _level->originY() + MAX<int>(part.height1, 8));
+
+		if (box.contains(x, y))
+			return (int)(i - 1);
+	}
+
+	return -1;
+}
+
+void TimEngine::flipPart() {
+	// Flipping turns a wall switch on, and faces a part the other way.
+	if (_heldSlot >= 0) {
+		_bin[_heldSlot].part.flags2 ^= kAppearanceFlipHoriz;
+		return;
+	}
+
+	if (_mouse.x >= kPlayfieldWidth || _mouse.y >= kPlayfieldHeight)
+		return;
+
+	const int index = partAt(_mouse.x, _mouse.y);
+
+	if (index >= 0)
+		_parts[index].flags2 ^= kAppearanceFlipHoriz;
+}
+
 void TimEngine::dropHeldPart() {
 	// Stringing a belt takes two clicks, so a belt half hooked up is put down
 	// before the belt itself is.
@@ -1225,6 +1260,11 @@ void TimEngine::handleEvent(const Common::Event &event) {
 		case Common::KEYCODE_KP_ENTER:
 			if (_mode == kModeSolved)
 				pressButton(kButtonAdvance);
+			break;
+
+		case Common::KEYCODE_f:
+			if (_mode == kModeBuild)
+				flipPart();
 			break;
 
 		case Common::KEYCODE_r:

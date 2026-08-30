@@ -62,7 +62,10 @@ enum PartType {
 	kPartCandle = 45,
 	kPartHook = 23,
 	kPartFlashlight = 25,
+	kPartFan = 24,
+	kPartOutlet = 21,
 	kPartBulb = 29,
+	kPartGenerator = 50,
 	kPartMagnifier = 30,
 	kPartScissors = 37,
 	kPartTrampoline = 39,
@@ -94,7 +97,8 @@ enum GoalKind {
 	kGoalBucketsLowered,   ///< every bucket ends up lower than it started
 	kGoalBallOffBottom,    ///< a ball of the named type leaves by the bottom
 	kGoalBallInBucket,     ///< a ball of the named type drops into a bucket
-	kGoalCandlesLit        ///< every candle on the board is burning
+	kGoalCandlesLit,       ///< every candle on the board is burning
+	kGoalFansOn            ///< every fan on the board is turning
 };
 
 /** What a puzzle asks for, and which part it asks it of. */
@@ -174,6 +178,10 @@ struct Part {
 	/** Where a rope is tied on, relative to the part. */
 	byte ropeAnchorX;
 	byte ropeAnchorY;
+
+	/** What this part is plugged into, or -1. Sockets pair both ways. */
+	int16 plugA;
+	int16 plugB;
 
 	/**
 	 * On a pulley, the two things the rope running over it goes on to,

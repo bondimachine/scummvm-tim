@@ -77,7 +77,7 @@ static const int kHoopSpan = 64;
 
 Simulation::Simulation() :
 		_renderer(nullptr), _level(nullptr), _masksDirty(false), _lightDirty(true),
-		_solid(nullptr), _belt(nullptr), _bouncy(nullptr), _width(0), _height(0),
+		_spin(0), _solid(nullptr), _belt(nullptr), _bouncy(nullptr), _width(0), _height(0),
 		_gravity(kBaseGravity), _drag(1.0f), _won(false) {
 }
 
@@ -203,6 +203,8 @@ void Simulation::build(Renderer &renderer, const Level &level, const Common::Arr
 					   int width, int height, const Goal &goal) {
 	freeMasks();
 
+	_spin = 0;
+	_powered.clear();
 	_beams.clear();
 	_bodies.clear();
 	_ropes.clear();
@@ -1072,9 +1074,12 @@ void Simulation::checkHoops(Body &body, float previousY) {
 
 void Simulation::tick() {
 	// A teeter-totter that has just tipped changes what the balls can hit.
+	_spin++;
+
 	updateTeeters();
 	updateScissors();
 	updateBulbs();
+	updatePower();
 
 	// Light falls on parts that stay put, so it is only worth working out
 	// again once something has changed rather than every tick.
@@ -1174,6 +1179,96 @@ void Simulation::checkBuckets(Body &body, float previousY) {
 	}
 }
 
+void Simulation::updatePower() {
+	_powered.clear();
+	_powered.resize(_parts.size());
+
+	for (uint i = 0; i < _parts.size(); i++)
+		_powered[i] = false;
+
+	Common::Array<int8> drive;
+
+	computeDrive(_parts, drive);
+
+	// Two things make electricity: a generator with something turning it,
+	// and a wall switch that has been flipped on.
+	for (uint i = 0; i < _parts.size(); i++) {
+		const Part &part = _parts[i];
+
+		if (part.placement == kPlacementBin)
+			continue;
+
+		if (part.type == kPartGenerator && drive[i])
+			_powered[i] = true;
+
+		if (part.type == kPartOutlet && part.flipHoriz())
+			_powered[i] = true;
+	}
+
+	// Current runs along the leads from socket to socket.
+	bool changed = true;
+
+	while (changed) {
+		changed = false;
+
+		for (uint i = 0; i < _parts.size(); i++) {
+			const Part &part = _parts[i];
+
+			if (part.placement == kPlacementBin)
+				continue;
+
+			const int16 ends[2] = {part.plugA, part.plugB};
+
+			for (uint e = 0; e < 2; e++) {
+				const int16 other = ends[e];
+
+				if (other < 0 || (uint)other >= _parts.size())
+					continue;
+
+				if (_powered[i] == _powered[other])
+					continue;
+
+				_powered[i] = true;
+				_powered[other] = true;
+				changed = true;
+			}
+		}
+	}
+
+	// A device standing against a live socket is plugged into it.
+	for (uint i = 0; i < _parts.size(); i++) {
+		const Part &part = _parts[i];
+
+		if (part.type != kPartOutlet || part.placement == kPlacementBin || !_powered[i])
+			continue;
+
+		Common::Rect reach = partBox(part);
+
+		reach.grow(8);
+
+		for (uint k = 0; k < _parts.size(); k++) {
+			if (_parts[k].type != kPartFan || _parts[k].placement == kPlacementBin)
+				continue;
+
+			if (reach.intersects(partBox(_parts[k])))
+				_powered[k] = true;
+		}
+	}
+
+	// A fan with power turns, which its appearance shows.
+	for (uint i = 0; i < _parts.size(); i++) {
+		Part &part = _parts[i];
+
+		if (part.type != kPartFan || part.placement == kPlacementBin)
+			continue;
+
+		const uint16 wanted = _powered[i] ? (uint16)(1 + (_spin / 4) % 4) : 0;
+
+		if (wanted != part.appearance)
+			part.appearance = wanted;
+	}
+}
+
 void Simulation::updateBulbs() {
 	// A bulb is not wired to anything: it has a pull chain, and a bucket is
 	// hung on the chain so that dropping something in tugs it on.
@@ -1222,6 +1317,27 @@ void Simulation::checkGoal() {
 			_won = true;
 			requestSound(kSoundWhew);
 			return;
+		}
+
+		return;
+	}
+
+	if (_goal.kind == kGoalFansOn) {
+		bool any = false;
+
+		for (uint i = 0; i < _parts.size(); i++) {
+			if (_parts[i].type != kPartFan || _parts[i].placement == kPlacementBin)
+				continue;
+
+			any = true;
+
+			if (!isPowered(i))
+				return;
+		}
+
+		if (any) {
+			_won = true;
+			requestSound(kSoundWhew);
 		}
 
 		return;

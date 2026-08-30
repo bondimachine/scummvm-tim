@@ -143,6 +143,8 @@ private:
 	int slotAtBinPosition(int y) const;
 	int binSlotHeight(uint slot) const;
 	int placedPartAt(int x, int y) const;
+	int partAt(int x, int y) const;
+	void flipPart();
 	int partTakingBeltAt(int x, int y) const;
 	void placeHeldPart(int x, int y);
 	void dropHeldPart();

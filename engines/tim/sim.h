@@ -125,6 +125,11 @@ public:
 
 	const Common::Array<Body> &bodies() const { return _bodies; }
 
+	/** Whether the given part has power. */
+	bool isPowered(uint part) const {
+		return part < _powered.size() && _powered[part];
+	}
+
 	/** Where light is falling, for drawing. */
 	const Common::Array<Beam> &beams() const { return _beams; }
 
@@ -216,6 +221,9 @@ private:
 	/** Light any bulb whose pull chain has been tugged. */
 	void updateBulbs();
 
+	/** Work out what has power, and set the fans turning. */
+	void updatePower();
+
 	Renderer *_renderer;
 	const Level *_level;
 
@@ -238,6 +246,12 @@ private:
 	void requestSound(uint16 id);
 
 	Common::Array<Beam> _beams;
+
+	/** Which parts have power, one entry per part on the board. */
+	Common::Array<bool> _powered;
+
+	/** Counts up while the machine runs, for turning things that spin. */
+	uint32 _spin;
 	Common::Array<uint16> _pendingSounds;
 	Common::Array<Body> _bodies;
 	Common::Array<Rope> _ropes;

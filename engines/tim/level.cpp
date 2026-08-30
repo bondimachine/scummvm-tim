@@ -104,6 +104,9 @@ static const struct {
 	{"L72.LEV", kGoalBallInBucket, 28},  // the baseball
 	{"L81.LEV", kGoalBallInBucket, 43},  // the cannonball
 
+	// turn on all the fans
+	{"L11.LEV", kGoalFansOn, 0},
+
 	// light the candles
 	{"L16.LEV", kGoalCandlesLit, 0},
 	{"L56.LEV", kGoalCandlesLit, 0},
@@ -131,7 +134,7 @@ Part::Part() :
 		type(0), flags1(0), flags2(0), flags3(0), appearance(0),
 		width1(0), height1(0), width2(0), height2(0), x(0), y(0),
 		behavior(0), beltAnchorX(0), beltAnchorY(0), beltAnchorSize(0),
-		linkA(-1), linkB(-1), ropeAnchorX(0), ropeAnchorY(0),
+		linkA(-1), linkB(-1), ropeAnchorX(0), ropeAnchorY(0), plugA(-1), plugB(-1),
 		ropeNeighbourA(-1), ropeNeighbourB(-1),
 		connected1(-1), connected2(-1), placement(kPlacementFixed) {
 }
@@ -239,11 +242,11 @@ bool Level::readPart(Common::SeekableReadStream &stream, PartPlacement placement
 	}
 	part.connected1 = stream.readSint16LE();
 	part.connected2 = stream.readSint16LE();
-	stream.readSint16LE(); // first plugged outlet
-
-	// On a pulley the last field of the record, and the first of the extra
-	// ones it carries, name what the rope over it runs on to.
-	part.ropeNeighbourA = stream.readSint16LE();
+	// The last two fields of the record name what the part is plugged into,
+	// except on a pulley, where the second is the rope's next stop instead.
+	part.plugA = stream.readSint16LE();
+	part.plugB = stream.readSint16LE();
+	part.ropeNeighbourA = part.plugB;
 
 	const uint extra = partExtraSize(part.type, demo);
 
@@ -256,7 +259,10 @@ bool Level::readPart(Common::SeekableReadStream &stream, PartPlacement placement
 		}
 	}
 
-	if (!part.isPulley()) {
+	if (part.isPulley()) {
+		part.plugA = -1;
+		part.plugB = -1;
+	} else {
 		part.ropeNeighbourA = -1;
 		part.ropeNeighbourB = -1;
 	}
