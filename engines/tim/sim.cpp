@@ -89,6 +89,9 @@ static const int kBlastReach = 48;
 
 /** How far a punch or a puff of air carries, and how hard it lands. */
 static const int kShoveReach = 12;
+
+/** How far past its nozzle a puff of air from a bellows still carries. */
+static const int kPuffReach = 96;
 static const float kShoveSpeed = 6.0f;
 
 static const uint16 kSoundGlass = 10;
@@ -1356,6 +1359,16 @@ void Simulation::shove(uint index) {
 	const bool upwards = (part.type == kPartJackInTheBox);
 
 	Common::Rect reach = partBox(part);
+
+	// A punch or a jack only reaches as far as it can stretch, but a puff of
+	// air carries well past the nozzle, so that is a corridor out in front
+	// rather than a box drawn round the part.
+	if (part.type == kPartBellows) {
+		if (part.flipHoriz())
+			reach.left -= kPuffReach;
+		else
+			reach.right += kPuffReach;
+	}
 
 	reach.grow(kShoveReach);
 
