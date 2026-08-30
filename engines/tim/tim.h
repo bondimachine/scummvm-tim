@@ -94,6 +94,14 @@ enum PartTool {
 	kToolSizeRight
 };
 
+/** What the player is dragging, if anything. */
+enum DragMode {
+	kDragNothing = 0,
+	kDragMove,      ///< carrying a part to a new place
+	kDragSizeLeft,  ///< stretching a part by its near end
+	kDragSizeRight  ///< stretching a part by its far end
+};
+
 /** The controls the player can press, and what the pointer is over. */
 enum Button {
 	kButtonNone = 0,
@@ -169,6 +177,13 @@ private:
 	PartTool toolAt(int index, int x, int y) const;
 	void applyTool(int index, PartTool tool);
 	void drawPartTools();
+
+	// Carrying and stretching what has been placed
+	void beginDrag(int index, PartTool tool);
+	void updateDrag();
+	void setLength(Part &part, int wanted, bool fromLeft);
+	uint pointerFrame() const;
+	void refreshPointer();
 	int partTakingBeltAt(int x, int y) const;
 	void placeHeldPart(int x, int y);
 	void dropHeldPart();
@@ -236,6 +251,15 @@ private:
 
 	/** While stringing a belt, the part its first end is hooked to. */
 	int _beltFrom;
+
+	/** What is being carried or stretched, and where it was taken hold of. */
+	DragMode _drag;
+	int _dragPart;
+	int _dragOffsetX;
+	int _dragOffsetY;
+
+	/** The pointer picture on show, so it is only replaced when it changes. */
+	uint _pointer;
 
 	GameMode _mode;
 	Common::Point _mouse;

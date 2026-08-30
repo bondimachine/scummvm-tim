@@ -33,6 +33,9 @@
 #include "common/file.h"
 #include "image/bmp.h"
 
+#include "common/file.h"
+#include "image/bmp.h"
+
 #include "engines/util.h"
 
 #include "graphics/cursorman.h"
@@ -70,10 +73,13 @@ static const uint kFrameStopPressed = 19;
  * the game uses over its menus, the little tools that hover over a part.
  */
 static const uint kFramePointer = 0;
+static const uint kFrameHand = 2;        ///< carrying a part about
+static const uint kFrameStretchWide = 6; ///< stretching one sideways
+static const uint kFrameStretchTall = 7; ///< stretching one up and down
 static const uint kFrameTrash = 27;
 static const uint kFrameStretch = 28;
-static const uint kFrameTurnOver = 30;
-static const uint kFrameTurnAbout = 31;
+static const uint kFrameTurnAbout = 30;
+static const uint kFrameTurnOver = 31;
 
 /** How much room a tool takes when the artwork is missing. */
 static const int kToolSize = 11;
@@ -129,19 +135,15 @@ static const byte kArrowCursor[] = {
 	0,0,0,0,0,1,1,1,1,0,0
 };
 
-static const byte kCursorPalette[] = {
-	0x00, 0x00, 0x00,
-	0x00, 0x00, 0x00,
-	0xff, 0xff, 0xff
-};
-
 TimEngine::TimEngine(OSystem *syst, const TimGameDescription *gameDesc) :
 		Engine(syst), _gameDescription(gameDesc), _archive(nullptr), _renderer(nullptr),
 		_level(nullptr), _icons(nullptr), _scorePanels(nullptr), _scoreDigits(nullptr),
 		_controlPanel(nullptr), _pointerArt(nullptr),
 		_transparentColor(0), _backgroundColor(0), _levelIndex(0),
 		_playingMusic(0), _placedFirst(0), _heldSlot(-1), _binScroll(0), _beltFrom(-1),
-		_mode(kModeBuild), _heldButton(kButtonNone), _quit(false) {
+		_mode(kModeBuild), _heldButton(kButtonNone), _quit(false),
+		_drag(kDragNothing), _dragPart(-1), _dragOffsetX(0), _dragOffsetY(0),
+		_pointer(kFramePointer) {
 }
 
 TimEngine::~TimEngine() {
@@ -625,6 +627,10 @@ void TimEngine::flipPart() {
 }
 
 int TimEngine::hoveredPart() const {
+	// Whatever is being carried or stretched stays the one in hand.
+	if (_drag != kDragNothing)
+		return _dragPart;
+
 	// Only what the player put down can be fiddled with.
 	if (_mode != kModeBuild || _heldSlot >= 0)
 		return -1;
@@ -823,6 +829,177 @@ void TimEngine::applyTool(int index, PartTool tool) {
 	}
 }
 
+void TimEngine::beginDrag(int index, PartTool tool) {
+	if (index < 0 || index >= (int)_parts.size())
+		return;
+
+	_dragPart = index;
+
+	const Part &part = _parts[index];
+
+	if (tool == kToolSizeLeft || tool == kToolSizeRight) {
+		_drag = (tool == kToolSizeLeft) ? kDragSizeLeft : kDragSizeRight;
+		return;
+	}
+
+	_drag = kDragMove;
+	_dragOffsetX = _mouse.x - (part.x + _level->originX());
+	_dragOffsetY = _mouse.y - (part.y + _level->originY());
+}
+
+void TimEngine::setLength(Part &part, int wanted, bool fromLeft) {
+	const bool upright = part.isWall() && part.width1 <= kWallTileSize;
+
+	if (wanted < kWallTileSize)
+		wanted = kWallTileSize;
+
+	if (part.isWall()) {
+		// A wall is built from tiles, so it comes in whole ones.
+		int tiles = (wanted + kWallTileSize / 2) / kWallTileSize;
+
+		tiles = CLIP(tiles, 2, 30);
+
+		const int now = tiles * kWallTileSize;
+		const int was = upright ? part.height1 : part.width1;
+
+		if (upright) {
+			part.height1 = (uint16)now;
+
+			if (fromLeft)
+				part.y = (int16)(part.y - (now - was));
+		} else {
+			part.width1 = (uint16)now;
+
+			if (fromLeft)
+				part.x = (int16)(part.x - (now - was));
+		}
+
+		return;
+	}
+
+	// Otherwise the artwork holds the lengths it comes in, so take whichever
+	// is nearest what is being asked for.
+	const Bitmap *bitmap = _renderer->bitmapForPart(part.type);
+
+	if (!bitmap || !bitmap->frameCount())
+		return;
+
+	const Graphics::Surface *was = bitmap->frame(part.appearance);
+	int best = -1, bestGap = 0;
+
+	for (uint i = 0; i < bitmap->frameCount(); i++) {
+		const Graphics::Surface *frame = bitmap->frame(i);
+
+		if (!frame || !frame->w)
+			continue;
+
+		const int gap = ABS(frame->w - wanted);
+
+		if (best < 0 || gap < bestGap) {
+			best = (int)i;
+			bestGap = gap;
+		}
+	}
+
+	if (best < 0 || best == (int)part.appearance)
+		return;
+
+	const Graphics::Surface *now = bitmap->frame(best);
+
+	part.appearance = (uint16)best;
+
+	if (now) {
+		if (fromLeft && was)
+			part.x = (int16)(part.x - (now->w - was->w));
+
+		part.width1 = (uint16)now->w;
+		part.height1 = (uint16)now->h;
+	}
+}
+
+void TimEngine::updateDrag() {
+	if (_drag == kDragNothing || _dragPart < 0 || _dragPart >= (int)_parts.size())
+		return;
+
+	Part &part = _parts[_dragPart];
+
+	if (_drag == kDragMove) {
+		int x = _mouse.x - _dragOffsetX - _level->originX();
+		int y = _mouse.y - _dragOffsetY - _level->originY();
+
+		x -= x % kPlacementGrid;
+		y -= y % kPlacementGrid;
+
+		part.x = (int16)x;
+		part.y = (int16)y;
+		return;
+	}
+
+	// Stretching follows the pointer, with the far end staying put.
+	const bool upright = part.isWall() && part.width1 <= kWallTileSize;
+	const int near = upright ? (part.y + _level->originY()) : (part.x + _level->originX());
+	const int far = near + (upright ? part.height1 : part.width1);
+	const int at = upright ? _mouse.y : _mouse.x;
+
+	if (_drag == kDragSizeLeft)
+		setLength(part, far - at, true);
+	else
+		setLength(part, at - near, false);
+}
+
+uint TimEngine::pointerFrame() const {
+	if (_mode != kModeBuild)
+		return kFramePointer;
+
+	if (_drag == kDragMove)
+		return kFrameHand;
+
+	if (_drag != kDragNothing) {
+		const Part &part = _parts[_dragPart];
+
+		return (part.isWall() && part.width1 <= kWallTileSize)
+			   ? kFrameStretchTall : kFrameStretchWide;
+	}
+
+	if (_heldSlot >= 0)
+		return kFramePointer;
+
+	const int index = hoveredPart();
+
+	if (index < 0)
+		return kFramePointer;
+
+	const PartTool tool = toolAt(index, _mouse.x, _mouse.y);
+
+	if (tool == kToolSizeLeft || tool == kToolSizeRight) {
+		const Part &part = _parts[index];
+
+		return (part.isWall() && part.width1 <= kWallTileSize)
+			   ? kFrameStretchTall : kFrameStretchWide;
+	}
+
+	// Over the part itself, so it can be picked up and carried.
+	if (tool == kToolNone && placedPartAt(_mouse.x, _mouse.y) == index)
+		return kFrameHand;
+
+	return kFramePointer;
+}
+
+void TimEngine::refreshPointer() {
+	const uint wanted = pointerFrame();
+
+	if (wanted == _pointer || !_pointerArt)
+		return;
+
+	const Graphics::Surface *art = _pointerArt->frame(wanted);
+
+	if (!art)
+		return;
+
+	CursorMan.replaceCursor(*art, 0, 0, _transparentColor);
+	_pointer = wanted;
+}
+
 void TimEngine::drawPartTools() {
 	const int index = hoveredPart();
 
@@ -877,6 +1054,13 @@ void TimEngine::drawPartTools() {
 }
 
 void TimEngine::dropHeldPart() {
+	// Whatever is in hand is let go of first.
+	if (_drag != kDragNothing) {
+		_drag = kDragNothing;
+		_dragPart = -1;
+		return;
+	}
+
 	// Stringing a belt takes two clicks, so a belt half hooked up is put down
 	// before the belt itself is.
 	if (_beltFrom >= 0)
@@ -1008,6 +1192,9 @@ void TimEngine::returnPartToBin(int index) {
 }
 
 void TimEngine::startMachine() {
+	_drag = kDragNothing;
+	_dragPart = -1;
+
 	_simulation.build(*_renderer, *_level, _parts, kPlayfieldWidth, kPlayfieldHeight,
 					  goalForLevel(_levelNames[_levelIndex]));
 	_mode = kModeRun;
@@ -1448,6 +1635,8 @@ void TimEngine::handleEvent(const Common::Event &event) {
 
 	case Common::EVENT_MOUSEMOVE:
 		_mouse = event.mouse;
+		updateDrag();
+		refreshPointer();
 		break;
 
 	case Common::EVENT_LBUTTONDOWN:
@@ -1459,13 +1648,36 @@ void TimEngine::handleEvent(const Common::Event &event) {
 		if (_heldButton != kButtonNone || _mode != kModeBuild)
 			break;
 
-		// A tool hovering over a placed part takes the click.
+		// Putting down whatever is being carried or stretched.
+		if (_drag != kDragNothing) {
+			_drag = kDragNothing;
+			_dragPart = -1;
+			refreshPointer();
+			break;
+		}
+
+		// A tool hovering over a placed part takes the click. The two that
+		// stretch it start following the pointer rather than acting at once.
 		{
 			const int hovered = hoveredPart();
 			const PartTool tool = toolAt(hovered, _mouse.x, _mouse.y);
 
+			if (tool == kToolSizeLeft || tool == kToolSizeRight) {
+				beginDrag(hovered, tool);
+				refreshPointer();
+				break;
+			}
+
 			if (tool != kToolNone) {
 				applyTool(hovered, tool);
+				break;
+			}
+
+			// Otherwise take hold of the part and carry it.
+			if (hovered >= 0 && _heldSlot < 0
+				&& placedPartAt(_mouse.x, _mouse.y) == hovered) {
+				beginDrag(hovered, kToolNone);
+				refreshPointer();
 				break;
 			}
 		}
@@ -1634,6 +1846,7 @@ Common::Error TimEngine::run() {
 		CursorMan.replaceCursor(kArrowCursor, 11, 16, 0, 0, 0);
 
 	CursorMan.showMouse(true);
+	_pointer = kFramePointer;
 
 	showLevel(0);
 
@@ -1658,6 +1871,7 @@ Common::Error TimEngine::run() {
 				_mode = kModeSolved;
 		}
 
+		refreshPointer();
 		redraw();
 
 		g_system->updateScreen();
