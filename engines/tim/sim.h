@@ -144,6 +144,9 @@ public:
 		return part < _firedAt.size() && _firedAt[part] != 0;
 	}
 
+	/** Whether the given body has come to rest walled in on both sides. */
+	bool isBoxedIn(const Body &body) const;
+
 	/** Which way the given part is being turned, if at all. */
 	int8 driveOf(uint part) const {
 		return part < _drive.size() ? _drive[part] : 0;
@@ -261,7 +264,6 @@ private:
 	void updateBalloons();
 
 	/** Whether a body has come to rest boxed in on both sides and below. */
-	bool isBoxedIn(const Body &body) const;
 
 	/** Whether focused light is falling anywhere on the given box. */
 	bool lightFallsOn(const Common::Rect &box) const;

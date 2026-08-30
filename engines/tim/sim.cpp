@@ -67,7 +67,8 @@ static const uint16 kSoundExplode = 8;
 static const uint16 kSoundRocket = 15;
 
 /** How close the walls of a container have to be to count as holding a ball. */
-static const int kContainerReach = 20;
+static const int kContainerReach = 48;
+static const int kFloorReach = 20;
 
 static const uint16 kSoundPop = 14;
 
@@ -1364,8 +1365,9 @@ void Simulation::updateBalloons() {
 }
 
 bool Simulation::isBoxedIn(const Body &body) const {
-	// Something that has come to rest with walls close by on both sides and
-	// underneath has landed in a container rather than merely on the floor.
+	// Something that has come to rest with something underneath it and walls
+	// rising on either side has landed in a container rather than merely on
+	// the floor.
 	if (body.vx * body.vx + body.vy * body.vy > 0.25f)
 		return false;
 
@@ -1374,15 +1376,33 @@ bool Simulation::isBoxedIn(const Body &body) const {
 	const int cx = (int)body.x;
 	const int cy = (int)body.y;
 
-	bool below = false, left = false, right = false;
+	bool below = false;
 
-	for (int step = 1; step <= kContainerReach; step++) {
+	for (int step = 1; step <= kFloorReach; step++)
 		below |= solidAt(cx, cy + spanY + step);
-		left |= solidAt(cx - spanX - step, cy);
-		right |= solidAt(cx + spanX + step, cy);
+
+	if (!below)
+		return false;
+
+	// A container is wider than what sits in it, so the walls are looked for
+	// some way out. What tells a wall from the floor it is standing on is
+	// that the wall is there at more than one height, so both the height it
+	// has settled at and a way further up have to run into something.
+	const int heights[2] = {cy, cy - spanY};
+
+	for (int side = -1; side <= 1; side += 2) {
+		for (uint h = 0; h < ARRAYSIZE(heights); h++) {
+			bool found = false;
+
+			for (int step = 1; step <= kContainerReach && !found; step++)
+				found = solidAt(cx + side * (spanX + step), heights[h]);
+
+			if (!found)
+				return false;
+		}
 	}
 
-	return below && left && right;
+	return true;
 }
 
 void Simulation::updateTriggers() {
