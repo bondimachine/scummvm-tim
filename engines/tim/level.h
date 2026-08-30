@@ -109,6 +109,17 @@ enum PartAppearanceFlags {
  * lamp, which are the ones it makes sense to turn upside down, and the hook
  * is the only one any puzzle actually does it to.
  */
+/**
+ * Where the second blade sits on a pair of open scissors.
+ *
+ * The artwork has no placement of its own, so this is measured from the top
+ * left of the pair to put the blade on the rivet the way the game does.
+ */
+enum ScissorsBlade {
+	kScissorsBladeX = 12,
+	kScissorsBladeY = 8
+};
+
 enum PartFlipFlags {
 	kMayFlipHoriz = 0x0400,
 	kMayFlipVert = 0x0200
@@ -152,6 +163,7 @@ Goal goalForLevel(const Common::String &name);
 /** Scissors rest open and stay shut once they have snipped. */
 enum ScissorsState {
 	kScissorsOpen = 0,
+	kScissorsSecondBlade = 1, ///< drawn on top of the open pair, not a state
 	kScissorsShut = 2
 };
 

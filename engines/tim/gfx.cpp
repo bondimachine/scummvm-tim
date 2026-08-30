@@ -191,6 +191,32 @@ void Renderer::drawPart(Graphics::Surface &dest, const Part &part) {
 	}
 
 	blit(dest, *sprite, part.x + _originX, part.y + _originY, part.flipHoriz(), part.flipVert());
+
+	// Open scissors are two pieces of artwork: the pair of handles with one
+	// blade on them, and the second blade on its own. Drawn by itself the
+	// first is a pair of scissors with a leg missing.
+	if (part.type == kPartScissors && part.appearance == kScissorsOpen) {
+		const Bitmap *bitmap = bitmapForPart(part.type);
+		const Graphics::Surface *blade = bitmap ? bitmap->frame(kScissorsSecondBlade) : nullptr;
+
+		if (blade) {
+			// Where the second blade sits on the pair, measured from the top
+			// left of the artwork so that turning the scissors over carries
+			// it along.
+			int ox = kScissorsBladeX;
+
+			if (part.flipHoriz())
+				ox = sprite->w - kScissorsBladeX - blade->w;
+
+			int oy = kScissorsBladeY;
+
+			if (part.flipVert())
+				oy = sprite->h - kScissorsBladeY - blade->h;
+
+			blit(dest, *blade, part.x + _originX + ox, part.y + _originY + oy,
+				 part.flipHoriz(), part.flipVert());
+		}
+	}
 }
 
 void Renderer::partSpan(const Part &part, int &w, int &h) {

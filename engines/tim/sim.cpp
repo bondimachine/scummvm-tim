@@ -67,6 +67,9 @@ static const uint16 kSoundExplode = 8;
 static const uint16 kSoundRocket = 15;
 
 /** How close the walls of a container have to be to count as holding a ball. */
+/** How much of the length of a pair of scissors is handle. */
+static const int kScissorsHandleShare = 60;
+
 static const int kContainerReach = 48;
 static const int kFloorReach = 20;
 
@@ -862,13 +865,22 @@ void Simulation::updateScissors() {
 								  part.x + _level->originX() + part.width1,
 								  part.y + _level->originY() + part.height1);
 
-		// Something resting on the blades touches them exactly, which does
-		// not count as an overlap, so give the trigger a pixel either way.
-		Common::Rect trigger = blades;
+		// Something resting on them touches them exactly, which does not
+		// count as an overlap, so give the reach a pixel either way.
+		Common::Rect touching = blades;
 
-		trigger.grow(2);
+		touching.grow(2);
 
-		// Anything knocking into the scissors sets them off.
+		// Only a knock on the handles works them; something landing on the
+		// blades is what they are meant to cut. The handles are the near end
+		// of the artwork, which turning the pair about puts at the other
+		// side. Which end has been hit goes by the middle of whatever hit
+		// them, as a ball is wider than the pair is and would otherwise
+		// reach the handles whatever it came down on.
+		const int handleWidth = part.width1 * kScissorsHandleShare / 100;
+		const int handleFrom = part.flipHoriz() ? blades.right - handleWidth : blades.left;
+		const int handleTo = part.flipHoriz() ? blades.right : blades.left + handleWidth;
+
 		bool knocked = false;
 
 		for (uint b = 0; b < _bodies.size() && !knocked; b++) {
@@ -877,12 +889,15 @@ void Simulation::updateScissors() {
 			if (!body.active)
 				continue;
 
+			if ((int)body.x < handleFrom || (int)body.x >= handleTo)
+				continue;
+
 			const int spanX = (body.kind == kBodyBall) ? body.radius : body.halfW;
 			const int spanY = (body.kind == kBodyBall) ? body.radius : body.halfH;
 			const Common::Rect reach((int)body.x - spanX, (int)body.y - spanY,
 									 (int)body.x + spanX, (int)body.y + spanY);
 
-			knocked = trigger.intersects(reach);
+			knocked = touching.intersects(reach);
 		}
 
 		if (!knocked)
