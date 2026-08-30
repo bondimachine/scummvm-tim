@@ -40,6 +40,7 @@ private:
 	bool cmdListArchive(int argc, const char **argv);
 	bool cmdBitmap(int argc, const char **argv);
 	bool cmdSounds(int argc, const char **argv);
+	bool cmdPlaySound(int argc, const char **argv);
 
 	TimEngine *_engine;
 };

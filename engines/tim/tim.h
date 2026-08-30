@@ -34,6 +34,8 @@
 #include "tim/detection.h"
 #include "tim/level.h"
 #include "tim/sim.h"
+#include "audio/mixer.h"
+
 #include "tim/sound.h"
 
 namespace Tim {
@@ -97,6 +99,7 @@ public:
 
 	TimArchive *archive() const { return _archive; }
 	SoundBank &sounds() { return _sounds; }
+	SoundPlayer &sound() { return _sound; }
 	const Graphics::Palette &palette() const { return _palette; }
 
 	/** The puzzle currently on screen, or nullptr before one is loaded. */
@@ -112,6 +115,15 @@ private:
 	bool loadArchive();
 	bool loadGamePalette();
 	void findLevels();
+
+	/** Start whichever track the puzzle on screen asks for. */
+	void playLevelMusic();
+
+public:
+	/** Play one sound from the bank, whether it is notes or a recording. */
+	void playSound(uint16 id);
+
+private:
 
 	/** Split a freshly loaded puzzle into the board and the parts bin. */
 	void layOutLevel();
@@ -164,6 +176,11 @@ private:
 	Level *_level;
 	Simulation _simulation;
 	SoundBank _sounds;
+	SoundPlayer _sound;
+
+	/** The track that is playing, so changing puzzle does not restart it. */
+	uint16 _playingMusic;
+	Audio::SoundHandle _sampleHandle;
 
 	Graphics::Surface _screen;
 	Graphics::Surface _playfield;

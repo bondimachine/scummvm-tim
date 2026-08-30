@@ -44,6 +44,14 @@ static const float kRestitution = 0.45f;
 /** How much a ball is slowed along a surface it scrapes against. */
 static const float kSurfaceFriction = 0.88f;
 
+/** How hard a knock has to be before it is worth hearing. */
+static const float kAudibleImpact = 2.5f;
+
+/** Numbers of the sounds the machine plays, from the bank's own table. */
+static const uint16 kSoundBounce[3] = {3, 4, 5};
+static const uint16 kSoundTeeter = 18;
+static const uint16 kSoundWhew = 19;
+
 /** How hard a balloon pulls upwards, against the gravity of the puzzle. */
 static const float kBalloonLift = 0.55f;
 
@@ -402,6 +410,7 @@ void Simulation::updateTeeters() {
 		if (wanted != part.appearance) {
 			part.appearance = wanted;
 			_masksDirty = true;
+			requestSound(kSoundTeeter);
 		}
 	}
 }
@@ -555,6 +564,16 @@ void Simulation::syncParts() {
 	}
 }
 
+void Simulation::requestSound(uint16 id) {
+	// One of each is plenty; a ball settling knocks many times a tick.
+	for (uint i = 0; i < _pendingSounds.size(); i++) {
+		if (_pendingSounds[i] == id)
+			return;
+	}
+
+	_pendingSounds.push_back(id);
+}
+
 void Simulation::resolveContact(Body &body) {
 	if (!overlaps(body, (int)body.x, (int)body.y))
 		return;
@@ -611,6 +630,9 @@ void Simulation::resolveContact(Body &body) {
 	if (approach >= 0.0f)
 		return;
 
+	if (body.kind == kBodyBall && -approach > kAudibleImpact)
+		requestSound(kSoundBounce[body.part % ARRAYSIZE(kSoundBounce)]);
+
 	const float tangentX = body.vx - approach * nx;
 	const float tangentY = body.vy - approach * ny;
 
@@ -657,8 +679,10 @@ void Simulation::checkHoops(Body &body, float previousY) {
 
 		debugC(1, kDebugLevel, "Simulation: part type %d dropped through a hoop", body.type);
 
-		if (body.type == kPartBasketball)
+		if (body.type == kPartBasketball) {
 			_won = true;
+			requestSound(kSoundWhew);
+		}
 	}
 }
 

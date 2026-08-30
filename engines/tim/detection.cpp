@@ -57,7 +57,7 @@ static const TimGameDescription gameDescriptions[] = {
 			Common::EN_ANY,
 			Common::kPlatformDOS,
 			ADGF_UNSTABLE,
-			GUIO1(GUIO_NOMIDI)
+			GUIO0()
 		},
 		GID_TIM
 	},
@@ -74,7 +74,7 @@ static TimGameDescription g_fallbackDesc = {
 		Common::UNK_LANG,
 		Common::kPlatformDOS,
 		ADGF_UNSTABLE,
-		GUIO1(GUIO_NOMIDI)
+		GUIO0()
 	},
 	GID_TIM
 };

@@ -37,6 +37,9 @@
 #include "graphics/fontman.h"
 #include "graphics/paletteman.h"
 
+#include "audio/audiostream.h"
+#include "audio/decoders/raw.h"
+
 #include "tim/console.h"
 #include "tim/gfx.h"
 #include "tim/image.h"
@@ -118,7 +121,7 @@ TimEngine::TimEngine(OSystem *syst, const TimGameDescription *gameDesc) :
 		_level(nullptr), _icons(nullptr), _scorePanels(nullptr), _scoreDigits(nullptr),
 		_controlPanel(nullptr),
 		_transparentColor(0), _backgroundColor(0), _levelIndex(0),
-		_placedFirst(0), _heldSlot(-1), _binScroll(0), _beltFrom(-1),
+		_playingMusic(0), _placedFirst(0), _heldSlot(-1), _binScroll(0), _beltFrom(-1),
 		_mode(kModeBuild), _heldButton(kButtonNone), _quit(false) {
 }
 
@@ -262,6 +265,66 @@ void TimEngine::findLevels() {
 	debugC(1, kDebugLevel, "Found %d puzzles in the archive", (int)_levelNames.size());
 }
 
+void TimEngine::playSound(uint16 id) {
+	uint32 size = 0;
+	byte *data = _sounds.loadSound(id, size);
+
+	if (!data) {
+		warning("TimEngine: the bank holds no sound %d", id);
+		return;
+	}
+
+	uint16 rate = 0;
+	const byte *samples = nullptr;
+	uint32 length = 0;
+
+	if (getSampledSound(data, size, rate, samples, length)) {
+		// A recording goes straight to the mixer. The stream is given its
+		// own copy so the sound can be let go of here.
+		byte *copy = (byte *)malloc(length);
+
+		if (copy) {
+			memcpy(copy, samples, length);
+
+			Audio::SeekableAudioStream *stream =
+				Audio::makeRawStream(copy, length, rate, Audio::FLAG_UNSIGNED);
+
+			_mixer->stopHandle(_sampleHandle);
+			_mixer->playStream(Audio::Mixer::kSFXSoundType, &_sampleHandle, stream);
+		}
+	} else if (SoundBank::isMusic(id)) {
+		_sound.playMusic(data, size);
+	} else {
+		_sound.playEffect(data, size);
+	}
+
+	free(data);
+}
+
+void TimEngine::playLevelMusic() {
+	const uint16 track = _level ? _level->music() : 0;
+
+	if (!track || track == _playingMusic)
+		return;
+
+	uint32 size = 0;
+	byte *data = _sounds.loadSound(track, size);
+
+	if (!data) {
+		warning("TimEngine: the bank holds no track %d", track);
+		return;
+	}
+
+	_sound.playMusic(data, size);
+	_playingMusic = track;
+
+	debugC(1, kDebugResource, "Playing track %d, \"%s\"", track,
+		   _sounds.nameFor(track).c_str());
+
+	// The player keeps its own copy of what it needs.
+	free(data);
+}
+
 void TimEngine::layOutLevel() {
 	_parts.clear();
 	_bin.clear();
@@ -339,6 +402,7 @@ bool TimEngine::showLevel(uint index) {
 	_renderer->setOrigin(_level->originX(), _level->originY());
 
 	layOutLevel();
+	playLevelMusic();
 
 	debugC(1, kDebugLevel, "Loaded %s: \"%s\", %d part(s) on the board, %d bin slot(s)",
 		   _levelNames[_levelIndex].c_str(), _level->title().c_str(),
@@ -1177,8 +1241,10 @@ Common::Error TimEngine::run() {
 
 	g_system->getPaletteManager()->setPalette(_palette);
 
-	// The sound bank is not needed to play, so a missing one is not fatal.
+	// Neither the sound bank nor a MIDI device is needed to play, so
+	// missing either one is not fatal.
 	_sounds.open(*_archive, "TIM.SX");
+	_sound.open();
 
 	findLevels();
 
@@ -1206,6 +1272,14 @@ Common::Error TimEngine::run() {
 
 		if (_mode == kModeRun) {
 			_simulation.tick();
+
+			// Only a couple a frame, so a noisy machine does not drown itself.
+			const Common::Array<uint16> &wanted = _simulation.pendingSounds();
+
+			for (uint i = 0; i < wanted.size() && i < 2; i++)
+				playSound(wanted[i]);
+
+			_simulation.clearPendingSounds();
 
 			if (_simulation.won())
 				_mode = kModeSolved;

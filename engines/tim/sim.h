@@ -114,6 +114,10 @@ public:
 
 	bool won() const { return _won; }
 
+	/** Sounds the machine has asked for since the last time they were taken. */
+	const Common::Array<uint16> &pendingSounds() const { return _pendingSounds; }
+	void clearPendingSounds() { _pendingSounds.clear(); }
+
 	/**
 	 * Work out which parts are being turned, and which way.
 	 *
@@ -177,6 +181,10 @@ private:
 	int _width;
 	int _height;
 
+	/** Ask for a sound, unless the same one is already waiting. */
+	void requestSound(uint16 id);
+
+	Common::Array<uint16> _pendingSounds;
 	Common::Array<Body> _bodies;
 	Common::Array<Rope> _ropes;
 	Common::Array<Common::Rect> _hoops;

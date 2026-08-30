@@ -19,6 +19,14 @@
  *
  */
 
+#include "audio/adlib_ms.h"
+#include "audio/mididrv.h"
+#include "audio/mididrv_ms.h"
+#include "audio/mt32gm.h"
+#include "audio/midiparser.h"
+
+#include "common/algorithm.h"
+#include "common/array.h"
 #include "common/debug.h"
 #include "common/endian.h"
 #include "common/memstream.h"
@@ -175,6 +183,417 @@ byte *SoundBank::loadSound(uint16 id, uint32 &size) {
 	size = unpackedSize;
 
 	return unpacked;
+}
+
+// --- turning a sound into a standard MIDI file ----------------------------
+
+/** The sound's own header, before the list of sound cards. */
+static const uint kSoundHeaderSize = 2;
+
+/** Each channel begins with this much setup before its first event. */
+static const uint kChannelHeaderSize = 4;
+
+/** A delta of this length means a long wait and no event. */
+static const byte kLongRest = 0xf8;
+static const uint kLongRestTicks = 240;
+
+/** The sound stops, or goes back to the beginning, here. */
+static const byte kEndOfChannel = 0xfc;
+
+/** The game's music runs at sixty ticks a second. */
+static const uint kTicksPerSecond = 60;
+
+/** General MIDI, which every one of the game's sounds carries. */
+static const byte kDriverGeneralMidi = 7;
+static const byte kDriverAdLib = 0;
+
+namespace {
+
+/** One event, with the time it falls at counted from the start. */
+struct TimedEvent {
+	uint32 tick;
+	uint32 order; ///< keeps events at the same tick in the order they were read
+	byte data[3];
+	byte length;
+};
+
+bool earlierThan(const TimedEvent &a, const TimedEvent &b) {
+	return (a.tick != b.tick) ? (a.tick < b.tick) : (a.order < b.order);
+}
+
+/** Append a value in the variable length form a MIDI file uses. */
+void writeVariableLength(Common::Array<byte> &out, uint32 value) {
+	byte buffer[4];
+	int count = 0;
+
+	buffer[count++] = value & 0x7f;
+	value >>= 7;
+
+	while (value) {
+		buffer[count++] = (value & 0x7f) | 0x80;
+		value >>= 7;
+	}
+
+	while (count)
+		out.push_back(buffer[--count]);
+}
+
+void writeUint32BE(Common::Array<byte> &out, uint32 value) {
+	out.push_back((value >> 24) & 0xff);
+	out.push_back((value >> 16) & 0xff);
+	out.push_back((value >> 8) & 0xff);
+	out.push_back(value & 0xff);
+}
+
+} // End of anonymous namespace
+
+byte *convertSoundToSmf(const byte *data, uint32 size, uint32 &smfSize) {
+	smfSize = 0;
+
+	if (!data || size < kSoundHeaderSize + 2)
+		return nullptr;
+
+	// Walk the list of sound cards and take the General MIDI one, falling
+	// back on the AdLib one. In this game they point at the same channels.
+	Common::Array<uint32> chosen;
+	uint pos = kSoundHeaderSize;
+	byte chosenDriver = 0xff;
+
+	while (pos < size && data[pos] != 0xff) {
+		const byte driver = data[pos++];
+
+		Common::Array<uint32> parts;
+
+		while (pos + 6 <= size && data[pos] != 0xff) {
+			const uint16 offset = READ_LE_UINT16(data + pos + 2);
+			const uint16 length = READ_LE_UINT16(data + pos + 4);
+
+			parts.push_back(((uint32)offset << 16) | length);
+			pos += 6;
+		}
+
+		pos++; // the 0xff that ends this card's channels
+
+		const bool better = (chosenDriver != kDriverGeneralMidi) &&
+							(driver == kDriverGeneralMidi || driver == kDriverAdLib);
+
+		if (better && !parts.empty()) {
+			chosen = parts;
+			chosenDriver = driver;
+		}
+	}
+
+	if (chosen.empty())
+		return nullptr;
+
+	// Read every channel, keeping the time each event falls at.
+	Common::Array<TimedEvent> events;
+	uint32 order = 0;
+
+	for (uint i = 0; i < chosen.size(); i++) {
+		const uint32 offset = chosen[i] >> 16;
+		const uint32 length = chosen[i] & 0xffff;
+
+		if (offset + length > size || length <= kChannelHeaderSize)
+			continue;
+
+		uint at = offset + kChannelHeaderSize;
+		const uint end = offset + length;
+
+		uint32 tick = 0;
+		byte status = 0;
+
+		while (at < end) {
+			const byte delta = data[at++];
+
+			if (delta == kLongRest) {
+				tick += kLongRestTicks;
+				continue;
+			}
+
+			tick += delta;
+
+			if (at >= end)
+				break;
+
+			if (data[at] & 0x80) {
+				status = data[at++];
+
+				if (status == kEndOfChannel)
+					break;
+			}
+
+			if (!(status & 0x80))
+				break;
+
+			const byte command = status & 0xf0;
+			const uint needed = (command == 0xc0 || command == 0xd0) ? 1 : 2;
+
+			if (at + needed > end)
+				break;
+
+			TimedEvent event;
+
+			event.tick = tick;
+			event.order = order++;
+			event.data[0] = status;
+			event.data[1] = data[at];
+			event.data[2] = (needed > 1) ? data[at + 1] : 0;
+			event.length = (byte)(needed + 1);
+
+			events.push_back(event);
+			at += needed;
+		}
+	}
+
+	if (events.empty())
+		return nullptr;
+
+	Common::sort(events.begin(), events.end(), earlierThan);
+
+	// Write it out as a single track file. One tick of the game is one tick
+	// of the file, so the tempo is set to make sixty of them a second.
+	Common::Array<byte> track;
+	const uint32 microsecondsPerBeat = 1000000;
+
+	writeVariableLength(track, 0);
+	track.push_back(0xff);
+	track.push_back(0x51);
+	track.push_back(0x03);
+	track.push_back((microsecondsPerBeat >> 16) & 0xff);
+	track.push_back((microsecondsPerBeat >> 8) & 0xff);
+	track.push_back(microsecondsPerBeat & 0xff);
+
+	uint32 previous = 0;
+
+	for (uint i = 0; i < events.size(); i++) {
+		writeVariableLength(track, events[i].tick - previous);
+		previous = events[i].tick;
+
+		for (uint k = 0; k < events[i].length; k++)
+			track.push_back(events[i].data[k]);
+	}
+
+	writeVariableLength(track, 0);
+	track.push_back(0xff);
+	track.push_back(0x2f);
+	track.push_back(0x00);
+
+	Common::Array<byte> file;
+
+	file.push_back('M'); file.push_back('T'); file.push_back('h'); file.push_back('d');
+	writeUint32BE(file, 6);
+	file.push_back(0); file.push_back(0);              // one track, played as one
+	file.push_back(0); file.push_back(1);
+	file.push_back(0); file.push_back(kTicksPerSecond); // ticks per beat
+	file.push_back('M'); file.push_back('T'); file.push_back('r'); file.push_back('k');
+	writeUint32BE(file, track.size());
+
+	for (uint i = 0; i < track.size(); i++)
+		file.push_back(track[i]);
+
+	byte *out = (byte *)malloc(file.size());
+
+	if (!out)
+		return nullptr;
+
+	for (uint i = 0; i < file.size(); i++)
+		out[i] = file[i];
+
+	smfSize = file.size();
+
+	debugC(1, kDebugResource, "convertSoundToSmf: card %d, %d channel(s), %d event(s), %d bytes",
+		   chosenDriver, (int)chosen.size(), (int)events.size(), (int)smfSize);
+
+	return out;
+}
+
+bool getSampledSound(const byte *data, uint32 size, uint16 &rate,
+					 const byte *&samples, uint32 &length) {
+	rate = 0;
+	samples = nullptr;
+	length = 0;
+
+	if (!data || size < kSoundHeaderSize + 2)
+		return false;
+
+	// Find the first channel of the first card listed.
+	uint pos = kSoundHeaderSize;
+
+	if (data[pos] == 0xff)
+		return false;
+
+	pos++;
+
+	if (pos + 6 > size || data[pos] == 0xff)
+		return false;
+
+	const uint32 offset = READ_LE_UINT16(data + pos + 2);
+	const uint32 partSize = READ_LE_UINT16(data + pos + 4);
+
+	if (offset + partSize > size || partSize < kChannelHeaderSize + 8)
+		return false;
+
+	// A recording announces itself right after the channel's two byte start.
+	const byte *part = data + offset + 2;
+
+	if (READ_LE_UINT16(part) != 0x00fe)
+		return false;
+
+	rate = READ_LE_UINT16(part + 2);
+	length = READ_LE_UINT16(part + 4);
+
+	const uint16 first = READ_LE_UINT16(part + 6);
+
+	samples = part + 10 + first;
+
+	if (!rate || !length || (uint32)(samples + length - data) > size)
+		return false;
+
+	return true;
+}
+
+// --- playing it -----------------------------------------------------------
+
+SoundPlayer::SoundPlayer() :
+		_driver(nullptr), _musicParser(nullptr), _effectParser(nullptr),
+		_musicSmf(nullptr), _effectSmf(nullptr) {
+}
+
+SoundPlayer::~SoundPlayer() {
+	if (_driver)
+		_driver->setTimerCallback(nullptr, nullptr);
+
+	if (_musicParser) {
+		_musicParser->unloadMusic();
+		_musicParser->setMidiDriver(nullptr);
+		delete _musicParser;
+	}
+
+	if (_effectParser) {
+		_effectParser->unloadMusic();
+		_effectParser->setMidiDriver(nullptr);
+		delete _effectParser;
+	}
+
+	if (_driver) {
+		_driver->close();
+		delete _driver;
+	}
+
+	free(_musicSmf);
+	free(_effectSmf);
+}
+
+bool SoundPlayer::open() {
+	const MidiDriver::DeviceHandle device =
+		MidiDriver::detectDevice(MDT_MIDI | MDT_ADLIB | MDT_PREFER_GM);
+
+	// Only a driver that takes more than one source can play an effect
+	// without stopping the music.
+	switch (MidiDriver::getMusicType(device)) {
+	case MT_ADLIB:
+		_driver = new MidiDriver_ADLIB_Multisource(OPL::Config::kOpl2);
+		break;
+
+	case MT_GM:
+	case MT_MT32:
+		_driver = new MidiDriver_MT32GM(MidiDriver::getMusicType(device));
+		break;
+
+	default:
+		_driver = new MidiDriver_NULL_Multisource();
+		break;
+	}
+
+	if (!_driver || _driver->open() != 0) {
+		warning("SoundPlayer: no MIDI device could be opened");
+		delete _driver;
+		_driver = nullptr;
+		return false;
+	}
+
+	_driver->setSourceType(kSourceMusic, MidiDriver_Multisource::SOURCE_TYPE_MUSIC);
+	_driver->setSourceType(kSourceEffect, MidiDriver_Multisource::SOURCE_TYPE_SFX);
+
+	_musicParser = MidiParser::createParser_SMF(kSourceMusic);
+	_musicParser->setMidiDriver(_driver);
+	_musicParser->setTimerRate(_driver->getBaseTempo());
+
+	_effectParser = MidiParser::createParser_SMF(kSourceEffect);
+	_effectParser->setMidiDriver(_driver);
+	_effectParser->setTimerRate(_driver->getBaseTempo());
+
+	_driver->setTimerCallback(this, &onTimer);
+
+	debugC(1, kDebugResource, "SoundPlayer: opened %s",
+		   MidiDriver::getDeviceString(device, MidiDriver::kDriverName).c_str());
+
+	return true;
+}
+
+void SoundPlayer::onTimer(void *self) {
+	((SoundPlayer *)self)->tick();
+}
+
+void SoundPlayer::tick() {
+	if (_musicParser)
+		_musicParser->onTimer();
+
+	if (_effectParser)
+		_effectParser->onTimer();
+}
+
+void SoundPlayer::start(MidiParser *parser, byte *&slot, const byte *data, uint32 size, bool loop) {
+	if (!parser)
+		return;
+
+	parser->unloadMusic();
+	free(slot);
+	slot = nullptr;
+
+	uint32 smfSize = 0;
+	byte *smf = convertSoundToSmf(data, size, smfSize);
+
+	if (!smf)
+		return;
+
+	// The parser reads from this as it plays, so it has to outlive the call.
+	slot = smf;
+
+	if (!parser->loadMusic(slot, smfSize)) {
+		warning("SoundPlayer: the converted sound would not load");
+		free(slot);
+		slot = nullptr;
+		return;
+	}
+
+	parser->property(MidiParser::mpAutoLoop, loop ? 1 : 0);
+	parser->setTrack(0);
+}
+
+void SoundPlayer::playMusic(const byte *data, uint32 size) {
+	start(_musicParser, _musicSmf, data, size, true);
+}
+
+void SoundPlayer::playEffect(const byte *data, uint32 size) {
+	start(_effectParser, _effectSmf, data, size, false);
+}
+
+void SoundPlayer::stopMusic() {
+	if (_musicParser)
+		_musicParser->unloadMusic();
+
+	free(_musicSmf);
+	_musicSmf = nullptr;
+}
+
+bool SoundPlayer::isMusicPlaying() const {
+	return _musicParser && _musicParser->isPlaying();
+}
+
+bool SoundPlayer::isEffectPlaying() const {
+	return _effectParser && _effectParser->isPlaying();
 }
 
 } // End of namespace Tim

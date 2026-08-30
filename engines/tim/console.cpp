@@ -41,6 +41,7 @@ Console::Console(TimEngine *engine) : GUI::Debugger(), _engine(engine) {
 	registerCmd("archive", WRAP_METHOD(Console, cmdListArchive));
 	registerCmd("bitmap", WRAP_METHOD(Console, cmdBitmap));
 	registerCmd("sounds", WRAP_METHOD(Console, cmdSounds));
+	registerCmd("playsound", WRAP_METHOD(Console, cmdPlaySound));
 }
 
 Console::~Console() {
@@ -159,6 +160,30 @@ bool Console::cmdSounds(int argc, const char **argv) {
 		debugPrintf("this puzzle asks for track %d\n", _engine->level()->music());
 
 	return true;
+}
+
+bool Console::cmdPlaySound(int argc, const char **argv) {
+	if (argc != 2) {
+		debugPrintf("Play a sound from the bank. Usage: playsound <number>\n");
+		return true;
+	}
+
+	const uint16 id = (uint16)atoi(argv[1]);
+	uint32 size = 0;
+	byte *data = _engine->sounds().loadSound(id, size);
+
+	if (!data) {
+		debugPrintf("No sound numbered %d\n", id);
+		return true;
+	}
+
+	free(data);
+
+	_engine->playSound(id);
+
+	debugPrintf("Playing %d, \"%s\"\n", id, _engine->sounds().nameFor(id).c_str());
+
+	return false;
 }
 
 bool Console::cmdBitmap(int argc, const char **argv) {

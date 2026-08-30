@@ -28,9 +28,16 @@
 #include "common/scummsys.h"
 #include "common/str.h"
 
+namespace Audio {
+class Mixer;
+}
+
 namespace Common {
 class SeekableReadStream;
 }
+
+class MidiDriver_Multisource;
+class MidiParser;
 
 namespace Tim {
 
@@ -87,6 +94,75 @@ private:
 	Common::Array<uint16> _ids;
 	byte *_file;
 	uint32 _fileSize;
+};
+
+/**
+ * Turn one of the game's sounds into a standard MIDI file.
+ *
+ * A sound holds the same music once per sound card, as a list of channels
+ * each carrying its own stream of MIDI events with one byte delta times.
+ * Merging those streams onto a single track gives something ScummVM's own
+ * MIDI parser can play, which saves teaching it this arrangement.
+ *
+ * The caller owns the block that comes back and should free() it.
+ */
+byte *convertSoundToSmf(const byte *data, uint32 size, uint32 &smfSize);
+
+/**
+ * Whether a sound is a recording rather than notes, and where it is.
+ *
+ * Most of the game's sounds are played on the sound card, but a couple are
+ * recordings held straight after the same track table, marked by a word of
+ * 0x00fe and followed by the rate and length.
+ */
+bool getSampledSound(const byte *data, uint32 size, uint16 &rate,
+					 const byte *&samples, uint32 &length);
+
+/**
+ * Plays the game's music and its effects.
+ *
+ * Both go to one device, because ScummVM allows only a single OPL chip to be
+ * running. The device is asked for two sources instead, so that a ball
+ * bouncing does not cut the music off.
+ */
+class SoundPlayer {
+public:
+	SoundPlayer();
+	~SoundPlayer();
+
+	/** Open a MIDI device. Returns false if none could be had. */
+	bool open();
+
+	/** Start a tune, which plays until something else replaces it. */
+	void playMusic(const byte *data, uint32 size);
+
+	/** Start an effect over whatever the music is doing. */
+	void playEffect(const byte *data, uint32 size);
+
+	void stopMusic();
+
+	bool isMusicPlaying() const;
+	bool isEffectPlaying() const;
+
+private:
+	enum Source {
+		kSourceMusic = 0,
+		kSourceEffect = 1
+	};
+
+	static void onTimer(void *self);
+	void tick();
+
+	/** Load a sound into one of the two parsers. */
+	void start(MidiParser *parser, byte *&slot, const byte *data, uint32 size, bool loop);
+
+	MidiDriver_Multisource *_driver;
+	MidiParser *_musicParser;
+	MidiParser *_effectParser;
+
+	/** The converted files, which the parsers read from as they play. */
+	byte *_musicSmf;
+	byte *_effectSmf;
 };
 
 } // End of namespace Tim
