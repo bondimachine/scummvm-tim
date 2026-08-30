@@ -539,12 +539,15 @@ bool Simulation::ropeCrosses(const Rope &rope, const Common::Rect &box) const {
 
 void Simulation::updateLight() {
 	// What follows is a first guess at how light behaves, and it does not
-	// yet reproduce the way the puzzles are meant to be solved. A laser
-	// shines straight ahead until something stops it, glass lets it through
-	// and a candle in its way catches. In the game the glass appears to bend
-	// the light instead, and the lamps start switched off with nothing found
-	// so far that turns them on, so the puzzles that need light cannot be
-	// finished yet.
+	// yet reproduce the way the puzzles are meant to be solved. A flashlight
+	// shines straight ahead until something stops it, glass lets it through,
+	// and a candle standing in it catches.
+	//
+	// Following the parts You Must Light The Candle keeps in its bin, the
+	// beam runs into a rocket fifty pixels along and the candle is another
+	// four hundred beyond that, so either the glass bends the light or
+	// something has to move first. Bulbs start switched off as well, with
+	// nothing found so far that turns one on.
 	_beams.clear();
 
 	for (uint i = 0; i < _parts.size(); i++) {
@@ -553,10 +556,10 @@ void Simulation::updateLight() {
 		if (source.placement == kPlacementBin)
 			continue;
 
-		// A laser always shines. A lamp only does once it has been switched
-		// on, which its appearance says.
-		const bool shining = (source.type == kPartLaser)
-						  || (source.type == kPartLamp && (source.appearance & 1));
+		// A flashlight always shines. A bulb only does once it has been
+		// switched on, which its appearance says.
+		const bool shining = (source.type == kPartFlashlight)
+						  || (source.type == kPartBulb && (source.appearance & 1));
 
 		if (!shining)
 			continue;
