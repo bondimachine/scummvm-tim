@@ -1411,20 +1411,14 @@ void Simulation::updateBalloons() {
 				sharp = true;
 				edge = scissorsBlades(part);
 
-				Common::Rect bite = edge;
+				// Touching them anywhere at all is enough, as a balloon
+				// blown on to the tips meets them with its edge and no
+				// more. What saves it is being at the finger holes, where
+				// it works the pair and comes away whole; one there laps a
+				// few pixels on to the blades beside it, which is not a cut.
+				const Common::Rect holes = scissorsHandles(part);
 
-				bite.clip(skin);
-
-				// Either the middle of it is over the blades, or enough of it
-				// is that it cannot be said to be anywhere else. A balloon
-				// at the finger holes laps a few pixels on to the blades
-				// beside them, and shuffles about as it presses against the
-				// pair, which neither of these mistakes for a cut.
-				const bool middleOn = (int)balloon.x >= edge.left
-									  && (int)balloon.x < edge.right;
-				const bool mostlyOn = !bite.isEmpty() && bite.width() * 2 >= skin.width();
-
-				if (!middleOn && !mostlyOn)
+				if ((int)balloon.x >= holes.left && (int)balloon.x < holes.right)
 					continue;
 			}
 
