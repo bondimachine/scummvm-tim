@@ -57,6 +57,7 @@ static const float kAudibleImpact = 2.5f;
 static const uint16 kSoundBounce[3] = {3, 4, 5};
 static const uint16 kSoundTeeter = 18;
 static const uint16 kSoundShears = 16;
+static const uint16 kSoundSwitch = 17;
 static const uint16 kSoundWhew = 19;
 
 /** How hard a balloon pulls upwards, against the gravity of the puzzle. */
@@ -1073,6 +1074,7 @@ void Simulation::tick() {
 	// A teeter-totter that has just tipped changes what the balls can hit.
 	updateTeeters();
 	updateScissors();
+	updateBulbs();
 
 	// Light falls on parts that stay put, so it is only worth working out
 	// again once something has changed rather than every tick.
@@ -1138,14 +1140,14 @@ void Simulation::tick() {
 }
 
 void Simulation::checkBuckets(Body &body, float previousY) {
-	if (_won || _goal.kind != kGoalBallInBucket || body.type != _goal.subject)
+	if (body.kind != kBodyBall)
 		return;
 
 	// Bodies do not yet knock into one another, so a ball would drop clean
 	// through a bucket. Catching it crossing the rim on the way down is
 	// enough to say it went in.
 	for (uint i = 0; i < _bodies.size(); i++) {
-		const Body &bucket = _bodies[i];
+		Body &bucket = _bodies[i];
 
 		if (bucket.type != kPartBucket || !bucket.active)
 			continue;
@@ -1158,11 +1160,51 @@ void Simulation::checkBuckets(Body &body, float previousY) {
 		if (previousY > rim || body.y <= rim)
 			continue;
 
-		debugC(1, kDebugLevel, "Simulation: part type %d dropped into a bucket", body.type);
+		if (!bucket.loaded) {
+			bucket.loaded = true;
+			debugC(1, kDebugLevel, "Simulation: part type %d dropped into a bucket", body.type);
+		}
 
-		_won = true;
-		requestSound(kSoundWhew);
+		if (!_won && _goal.kind == kGoalBallInBucket && body.type == _goal.subject) {
+			_won = true;
+			requestSound(kSoundWhew);
+		}
+
 		return;
+	}
+}
+
+void Simulation::updateBulbs() {
+	// A bulb is not wired to anything: it has a pull chain, and a bucket is
+	// hung on the chain so that dropping something in tugs it on.
+	for (uint i = 0; i < _ropes.size(); i++) {
+		const Rope &rope = _ropes[i];
+
+		if (rope.path.size() < 2)
+			continue;
+
+		const uint ends[2] = {rope.path[0], rope.path[rope.path.size() - 1]};
+
+		for (uint e = 0; e < 2; e++) {
+			const uint bulb = ends[e];
+			const uint other = ends[1 - e];
+
+			if (bulb >= _parts.size() || _parts[bulb].type != kPartBulb)
+				continue;
+
+			if (_parts[bulb].appearance & 1)
+				continue;
+
+			const int body = bodyForPart(other);
+
+			if (body < 0 || !_bodies[body].loaded)
+				continue;
+
+			_parts[bulb].appearance |= 1;
+			_lightDirty = true;
+			requestSound(kSoundSwitch);
+			debugC(1, kDebugLevel, "Simulation: bulb %d pulled on", bulb);
+		}
 	}
 }
 

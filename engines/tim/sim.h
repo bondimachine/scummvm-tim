@@ -54,10 +54,11 @@ struct Body {
 	int halfH;
 	bool active;  ///< cleared once it leaves the playfield
 	bool fellOut; ///< and it went out by the bottom rather than the side
+	bool loaded;  ///< a bucket that has had something dropped into it
 
 	Body() : part(0), kind(kBodyBall), type(0), appearance(0), x(0), y(0),
 			 vx(0), vy(0), startY(0), radius(0), halfW(0), halfH(0),
-			 active(true), fellOut(false) {}
+			 active(true), fellOut(false), loaded(false) {}
 };
 
 /**
@@ -209,8 +210,11 @@ private:
 	/** See whether what the puzzle asks for has happened. */
 	void checkGoal();
 
-	/** Score a ball that has just dropped into a bucket. */
+	/** Note a ball that has just dropped into a bucket, and score it if asked. */
 	void checkBuckets(Body &body, float previousY);
+
+	/** Light any bulb whose pull chain has been tugged. */
+	void updateBulbs();
 
 	Renderer *_renderer;
 	const Level *_level;
