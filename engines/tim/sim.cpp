@@ -1549,15 +1549,25 @@ void Simulation::checkGoal() {
 		return;
 
 	if (_goal.kind == kGoalBallOffBottom) {
+		// Every one of them has to go, not just the first: one puzzle wants
+		// all of its mice off the bottom.
+		bool any = false;
+
 		for (uint i = 0; i < _bodies.size(); i++) {
 			const Body &body = _bodies[i];
 
-			if (body.type != _goal.subject || body.active || !body.fellOut)
+			if (body.type != _goal.subject)
 				continue;
 
+			any = true;
+
+			if (body.active || !body.fellOut)
+				return;
+		}
+
+		if (any) {
 			_won = true;
 			requestSound(kSoundWhew);
-			return;
 		}
 
 		return;
@@ -1579,6 +1589,36 @@ void Simulation::checkGoal() {
 		if (any) {
 			_won = true;
 			requestSound(kSoundWhew);
+		}
+
+		return;
+	}
+
+	if (_goal.kind == kGoalCreatureCaged) {
+		// The cage comes down over the animal, so the animal ends up inside
+		// the space the cage takes up.
+		for (uint i = 0; i < _bodies.size(); i++) {
+			const Body &cage = _bodies[i];
+
+			if (cage.type != kPartBirdcage || !cage.active)
+				continue;
+
+			const Common::Rect inside((int)cage.x - cage.halfW, (int)cage.y - cage.halfH,
+									  (int)cage.x + cage.halfW, (int)cage.y + cage.halfH);
+
+			for (uint k = 0; k < _bodies.size(); k++) {
+				const Body &animal = _bodies[k];
+
+				if (animal.type != _goal.subject || !animal.active)
+					continue;
+
+				if (!inside.contains((int)animal.x, (int)animal.y))
+					continue;
+
+				_won = true;
+				requestSound(kSoundWhew);
+				return;
+			}
 		}
 
 		return;

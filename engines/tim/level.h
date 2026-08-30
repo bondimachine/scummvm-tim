@@ -114,7 +114,8 @@ enum GoalKind {
 	kGoalCandlesLit,       ///< every candle on the board is burning
 	kGoalFansOn,           ///< every fan on the board is turning
 	kGoalAllFired,         ///< every one of the named part has gone off
-	kGoalGearsTurning      ///< every gear on the board is being driven
+	kGoalGearsTurning,     ///< every gear on the board is being driven
+	kGoalCreatureCaged     ///< the named animal is underneath the cage
 };
 
 /** What a puzzle asks for, and which part it asks it of. */

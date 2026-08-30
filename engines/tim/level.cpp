@@ -146,9 +146,15 @@ static const struct {
 	// make the mice leave by the bottom
 	{"L74.LEV", kGoalBallOffBottom, kPartMouse},
 
-    // turn every gear
+	// turn every gear
 	{"L13.LEV", kGoalGearsTurning, 0},
 	{"L22.LEV", kGoalGearsTurning, 0},
+
+	// drop the cage on the animal
+	{"L39.LEV", kGoalCreatureCaged, kPartCat},
+	{"L52.LEV", kGoalCreatureCaged, kPartMouse},
+	{"L61.LEV", kGoalCreatureCaged, kPartMouse},
+	{"L68.LEV", kGoalCreatureCaged, kPartMouse},
 
 	// light the candles
 	{"L16.LEV", kGoalCandlesLit, 0},
@@ -169,7 +175,8 @@ bool isMovableType(uint16 type) {
 	// Animals wander about rather than sit still, but for now they simply
 	// answer to gravity like anything else that is not fixed down.
 	return isBallType(type) || type == kPartBucket || type == kPartBalloon
-		|| type == kPartRocket || type == kPartCat || type == kPartMouse;
+		|| type == kPartRocket || type == kPartCat || type == kPartMouse
+		|| type == kPartBirdcage;
 }
 
 bool isTriggerType(uint16 type) {
