@@ -47,6 +47,9 @@ static const float kTrampolineRestitution = 1.05f;
 /** How much a ball is slowed along a surface it scrapes against. */
 static const float kSurfaceFriction = 0.88f;
 
+/** How far a beam of light has opened out by the time it lands. */
+static const int kLightSpread = 7;
+
 /** How hard a knock has to be before it is worth hearing. */
 static const float kAudibleImpact = 2.5f;
 
@@ -72,7 +75,7 @@ static const int kMaxPushOut = 6;
 static const int kHoopSpan = 64;
 
 Simulation::Simulation() :
-		_renderer(nullptr), _level(nullptr), _masksDirty(false),
+		_renderer(nullptr), _level(nullptr), _masksDirty(false), _lightDirty(true),
 		_solid(nullptr), _belt(nullptr), _bouncy(nullptr), _width(0), _height(0),
 		_gravity(kBaseGravity), _drag(1.0f), _won(false) {
 }
@@ -406,6 +409,7 @@ void Simulation::rebuildMasks() {
 	scratch.free();
 
 	_masksDirty = false;
+	_lightDirty = true;
 }
 
 void Simulation::updateTeeters() {
@@ -537,17 +541,65 @@ bool Simulation::ropeCrosses(const Rope &rope, const Common::Rect &box) const {
 	return false;
 }
 
+/**
+ * Where the lens of a magnifying glass sits.
+ *
+ * The glass is drawn as an oval on a stem, so the light goes through the
+ * round part at the top rather than through the middle of the sprite.
+ */
+static void lensOf(const Common::Rect &box, float &x, float &y) {
+	x = box.left + box.width() / 2.0f;
+	y = box.top + box.width() / 2.0f;
+}
+
+/** The box a part occupies on screen. */
+Common::Rect Simulation::partBox(const Part &part) const {
+	return Common::Rect(part.x + _level->originX(), part.y + _level->originY(),
+						part.x + _level->originX() + part.width1,
+						part.y + _level->originY() + part.height1);
+}
+
+bool Simulation::lightReaches(float fromX, float fromY, const Common::Rect &target) const {
+	// Step towards the middle of the target and see whether the scenery gets
+	// in the way. Glass and candles never do.
+	const float toX = target.left + target.width() / 2.0f;
+	const float toY = target.top + target.height() / 2.0f;
+	const float dx = toX - fromX;
+	const float dy = toY - fromY;
+	const int steps = (int)MAX(ABS(dx), ABS(dy));
+
+	for (int i = 1; i < steps; i++) {
+		const int x = (int)(fromX + dx * i / steps);
+		const int y = (int)(fromY + dy * i / steps);
+
+		if (target.contains(x, y))
+			return true;
+
+		if (!solidAt(x, y))
+			continue;
+
+		bool excused = false;
+
+		for (uint k = 0; k < _parts.size() && !excused; k++) {
+			const Part &part = _parts[k];
+
+			if (part.placement == kPlacementBin)
+				continue;
+
+			if (part.type != kPartMagnifier && part.type != kPartCandle)
+				continue;
+
+			excused = partBox(part).contains(x, y);
+		}
+
+		if (!excused)
+			return false;
+	}
+
+	return true;
+}
+
 void Simulation::updateLight() {
-	// What follows is a first guess at how light behaves, and it does not
-	// yet reproduce the way the puzzles are meant to be solved. A flashlight
-	// shines straight ahead until something stops it, glass lets it through,
-	// and a candle standing in it catches.
-	//
-	// Following the parts You Must Light The Candle keeps in its bin, the
-	// beam runs into a rocket fifty pixels along and the candle is another
-	// four hundred beyond that, so either the glass bends the light or
-	// something has to move first. Bulbs start switched off as well, with
-	// nothing found so far that turns one on.
 	_beams.clear();
 
 	for (uint i = 0; i < _parts.size(); i++) {
@@ -564,48 +616,170 @@ void Simulation::updateLight() {
 		if (!shining)
 			continue;
 
-		const int step = source.flipHoriz() ? -1 : 1;
-		int x = source.x + _level->originX() + (step > 0 ? source.width1 : 0);
-		const int y = source.y + _level->originY() + source.height1 / 2;
-		const int from = x;
+		float x = (float)(source.x + _level->originX()
+						  + (source.flipHoriz() ? 0 : source.width1));
+		float y = (float)(source.y + _level->originY() + source.height1 / 2);
+		float dirX = source.flipHoriz() ? -1.0f : 1.0f;
+		float dirY = 0.0f;
 
-		// Follow the light along until something stops it.
-		while (x > -8 && x < _width + 8) {
-			bool blocked = solidAt(x, y);
+		Common::Array<uint> used;
 
-			for (uint k = 0; k < _parts.size(); k++) {
-				const Part &part = _parts[k];
+		// Follow the light, letting each glass it meets aim it onwards.
+		for (int leg = 0; leg < 8; leg++) {
+			const float fromX = x, fromY = y;
+			int hitGlass = -1;
 
-				if (part.placement == kPlacementBin)
-					continue;
+			// A lit bulb is drawn with a halo around it that is wider than
+			// the part itself, so the whole sprite has to be excused.
+			Common::Rect ownBox = partBox(source);
 
-				if (part.type != kPartMagnifier && part.type != kPartCandle)
-					continue;
+			if (_renderer) {
+				const Graphics::Surface *sprite = _renderer->spriteForPart(source);
 
-				const Common::Rect box(part.x + _level->originX(), part.y + _level->originY(),
-									   part.x + _level->originX() + part.width1,
-									   part.y + _level->originY() + part.height1);
-
-				if (!box.contains(x, y))
-					continue;
-
-				// Light goes through a glass, and sets a candle burning.
-				blocked = false;
-
-				if (part.type == kPartCandle && _parts[k].appearance == 0) {
-					_parts[k].appearance = 1;
-					requestSound(kSoundShears);
-					debugC(1, kDebugLevel, "Simulation: candle %d lit", k);
+				if (sprite) {
+					ownBox.right = MAX<int16>(ownBox.right,
+											  source.x + _level->originX() + sprite->w);
+					ownBox.bottom = MAX<int16>(ownBox.bottom,
+											   source.y + _level->originY() + sprite->h);
 				}
 			}
 
-			if (blocked)
+			ownBox.grow(1);
+
+			while (x > -8.0f && x < _width + 8.0f && y > -8.0f && y < _height + 8.0f) {
+				// Light is not stopped by the lamp it comes out of.
+				bool blocked = solidAt((int)x, (int)y) && !ownBox.contains((int)x, (int)y);
+
+				for (uint k = 0; k < _parts.size(); k++) {
+					const Part &part = _parts[k];
+
+					if (part.placement == kPlacementBin)
+						continue;
+
+					if (part.type != kPartMagnifier && part.type != kPartCandle)
+						continue;
+
+					if (!partBox(part).contains((int)x, (int)y))
+						continue;
+
+					blocked = false;
+
+					if (part.type == kPartCandle) {
+						if (_parts[k].appearance == 0) {
+							_parts[k].appearance = 1;
+							_lightDirty = true;
+							requestSound(kSoundShears);
+							debugC(1, kDebugLevel, "Simulation: candle %d lit", k);
+						}
+
+						// The light ends on what it has set burning.
+						blocked = true;
+					}
+
+					if (part.type == kPartMagnifier) {
+						bool already = false;
+
+						for (uint u = 0; u < used.size(); u++)
+							already |= (used[u] == k);
+
+						if (!already)
+							hitGlass = (int)k;
+					}
+				}
+
+				if (blocked || hitGlass >= 0)
+					break;
+
+				x += dirX;
+				y += dirY;
+			}
+
+			_beams.push_back(Beam((int)fromX, (int)fromY, (int)x, (int)y, kLightSpread));
+
+			if (hitGlass < 0)
 				break;
 
-			x += step;
-		}
+			used.push_back((uint)hitGlass);
 
-		_beams.push_back(Beam(from, y, x, y));
+			// The glass aims the light at whatever it could light: an unlit
+			// candle for choice, otherwise the next glass along.
+			const Common::Rect glass = partBox(_parts[hitGlass]);
+			float gx, gy;
+
+			lensOf(glass, gx, gy);
+
+			int aim = -1;
+			float best = 0.0f;
+
+			for (int wantCandle = 1; wantCandle >= 0 && aim < 0; wantCandle--) {
+				for (uint k = 0; k < _parts.size(); k++) {
+					const Part &part = _parts[k];
+
+					if (part.placement == kPlacementBin || (int)k == hitGlass)
+						continue;
+
+					if (wantCandle) {
+						if (part.type != kPartCandle || part.appearance != 0)
+							continue;
+					} else {
+						if (part.type != kPartMagnifier)
+							continue;
+
+						bool already = false;
+						for (uint u = 0; u < used.size(); u++)
+							already |= (used[u] == k);
+						if (already)
+							continue;
+					}
+
+					const Common::Rect box = partBox(part);
+					float aimX = box.left + box.width() / 2.0f;
+					float aimY = box.top + box.height() / 2.0f;
+
+					if (part.type == kPartMagnifier)
+						lensOf(box, aimX, aimY);
+
+					const float tx = aimX - gx;
+					const float ty = aimY - gy;
+
+					// Only onwards, never back the way the light came.
+					if (tx * dirX + ty * dirY <= 0.0f)
+						continue;
+
+					if (!lightReaches(gx, gy, box))
+						continue;
+
+					const float distance = tx * tx + ty * ty;
+
+					if (aim < 0 || distance < best) {
+						aim = (int)k;
+						best = distance;
+					}
+				}
+			}
+
+			if (aim < 0)
+				break;
+
+			const Common::Rect box = partBox(_parts[aim]);
+			float aimX = box.left + box.width() / 2.0f;
+			float aimY = box.top + box.height() / 2.0f;
+
+			if (_parts[aim].type == kPartMagnifier)
+				lensOf(box, aimX, aimY);
+
+			const float tx = aimX - gx;
+			const float ty = aimY - gy;
+			const float span = sqrt(tx * tx + ty * ty);
+
+			if (span < 1.0f)
+				break;
+
+			x = gx;
+			y = gy;
+			dirX = tx / span;
+			dirY = ty / span;
+		}
 	}
 }
 
@@ -899,7 +1073,13 @@ void Simulation::tick() {
 	// A teeter-totter that has just tipped changes what the balls can hit.
 	updateTeeters();
 	updateScissors();
-	updateLight();
+
+	// Light falls on parts that stay put, so it is only worth working out
+	// again once something has changed rather than every tick.
+	if (_lightDirty) {
+		updateLight();
+		_lightDirty = false;
+	}
 
 	if (_masksDirty)
 		rebuildMasks();

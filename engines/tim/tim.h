@@ -156,6 +156,7 @@ private:
 
 	void redraw();
 	void drawPlayfield();
+	void drawLight();
 	void drawPartsBin();
 	void drawScoreBar();
 	void drawNumber(uint value, int digits, int x, int y);

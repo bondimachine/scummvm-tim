@@ -60,12 +60,19 @@ struct Body {
 			 active(true), fellOut(false) {}
 };
 
-/** A run of light, from where it starts to where it stops. */
+/**
+ * A run of light, spreading out from where it starts to where it stops.
+ *
+ * The game draws light as a wedge rather than a line, narrow at the lamp or
+ * lens it comes from and wider where it lands, so the spread is how far it
+ * has opened out by the far end.
+ */
 struct Beam {
 	int x1, y1, x2, y2;
+	int spread;
 
-	Beam() : x1(0), y1(0), x2(0), y2(0) {}
-	Beam(int a, int b, int c, int d) : x1(a), y1(b), x2(c), y2(d) {}
+	Beam() : x1(0), y1(0), x2(0), y2(0), spread(0) {}
+	Beam(int a, int b, int c, int d, int s) : x1(a), y1(b), x2(c), y2(d), spread(s) {}
 };
 
 /** A rope tying two parts together, which can pull but never push. */
@@ -151,8 +158,14 @@ private:
 	/** Tip each teeter-totter towards whichever side is carrying more. */
 	void updateTeeters();
 
-	/** Trace the light from every lamp and laser, and burn what it lands on. */
+	/** Trace the light from every bulb and flashlight, lighting what it finds. */
 	void updateLight();
+
+	/** The box a part occupies on screen. */
+	Common::Rect partBox(const Part &part) const;
+
+	/** Whether light could get from a point to a target unobstructed. */
+	bool lightReaches(float fromX, float fromY, const Common::Rect &target) const;
 
 	/** Snip any rope lying in a pair of scissors that has been set off. */
 	void updateScissors();
@@ -207,6 +220,9 @@ private:
 
 	/** Set when a part has moved and the masks no longer match the board. */
 	bool _masksDirty;
+
+	/** Set when something that casts or catches light has changed. */
+	bool _lightDirty;
 
 	byte *_solid;
 	int8 *_belt;

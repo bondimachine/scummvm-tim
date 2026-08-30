@@ -1031,6 +1031,33 @@ void TimEngine::drawHeldPart() {
 					_bin[_heldSlot].part.flipHoriz(), _bin[_heldSlot].part.flipVert());
 }
 
+void TimEngine::drawLight() {
+	// Light is drawn the way the game draws it, as a wedge opening out from
+	// the lamp or lens it leaves towards whatever it falls on.
+	const byte color = _palette.findBestColor(243, 243, 0);
+	const Common::Array<Beam> &beams = _simulation.beams();
+
+	for (uint i = 0; i < beams.size(); i++) {
+		const Beam &beam = beams[i];
+		const float dx = (float)(beam.x2 - beam.x1);
+		const float dy = (float)(beam.y2 - beam.y1);
+		const float length = sqrt(dx * dx + dy * dy);
+
+		if (length < 1.0f)
+			continue;
+
+		// The far end is a line across the beam, and filling from the near
+		// point out to every pixel of it paints the wedge.
+		const float px = -dy / length;
+		const float py = dx / length;
+
+		for (int step = -beam.spread; step <= beam.spread; step++) {
+			_playfield.drawLine(beam.x1, beam.y1,
+								(int)(beam.x2 + px * step), (int)(beam.y2 + py * step), color);
+		}
+	}
+}
+
 void TimEngine::drawPlayfield() {
 	_playfield.fillRect(Common::Rect(kPlayfieldWidth, kPlayfieldHeight), _backgroundColor);
 
@@ -1052,12 +1079,7 @@ void TimEngine::drawPlayfield() {
 	_renderer->drawParts(_playfield, running, kDrawScenery);
 	_renderer->drawLinks(_playfield, running, beltColor);
 
-	// Light shows as a bright line from whatever is casting it.
-	const byte beamColor = _palette.findBestColor(255, 255, 85);
-	const Common::Array<Beam> &beams = _simulation.beams();
-
-	for (uint i = 0; i < beams.size(); i++)
-		_playfield.drawLine(beams[i].x1, beams[i].y1, beams[i].x2, beams[i].y2, beamColor);
+	drawLight();
 
 	const Common::Array<Body> &bodies = _simulation.bodies();
 
