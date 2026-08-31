@@ -258,12 +258,40 @@ bool isTriggerType(uint16 type) {
 	}
 }
 
+uint16 animationPhases(uint16 type) {
+	switch (type) {
+	case kPartConveyor:  // one for each tooth of the belt going by
+		return 7;
+	case kPartMouseCage: // Mort's two strides
+	case kPartMouse:
+		return 2;
+	case kPartGear:
+	case kPartWindmill:
+		return 4;
+	default:
+		return 1;
+	}
+}
+
+uint16 oneShotFrames(uint16 type) {
+	switch (type) {
+	case kPartBoxingGlove:
+		// The arm reaching out. The ten pictures are the glove at rest and
+		// then three apiece for the ways it can be mounted, so the run
+		// starts from whichever of them the puzzle set it to.
+		return 3;
+	default:
+		return 1;
+	}
+}
+
 bool isLinkType(uint16 type) {
 	return type == kPartBelt || type == kPartRope || type == kPartSteelCable;
 }
 
 Part::Part() :
 		type(0), flags1(0), flags2(0), flags3(0), appearance(0),
+		animation(0),
 		width1(0), height1(0), width2(0), height2(0), x(0), y(0),
 		unknownA(0), unknownB(0),
 		behavior(0), beltAnchorX(0), beltAnchorY(0), beltAnchorSize(0),
@@ -335,6 +363,7 @@ bool Level::readPart(Common::SeekableReadStream &stream, PartPlacement placement
 	part.flags2 = stream.readUint16LE();
 	part.flags3 = stream.readUint16LE();
 	part.appearance = stream.readUint16LE();
+	part.animation = 0;
 	part.unknownA = stream.readUint16LE();
 	// A part may be given a width or a height that reads as negative, which
 	// means it reaches back from where it stands rather than forward. The

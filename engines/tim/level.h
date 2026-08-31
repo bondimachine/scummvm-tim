@@ -194,6 +194,24 @@ bool isMovableType(uint16 type);
 /** Belts, ropes and cables, which join two parts instead of standing alone. */
 bool isLinkType(uint16 type);
 
+/**
+ * How many pictures a part cycles through while it is running, or one for a
+ * part that does not move on the spot.
+ *
+ * The pictures follow the one the part is resting on, so a conveyor of a
+ * given length has seven of them and Mort has two, one for each stride.
+ */
+uint16 animationPhases(uint16 type);
+
+/**
+ * How many pictures a part runs through once when it goes off, or one for a
+ * part that does not put on a show.
+ *
+ * A boxing glove throws its whole punch this way, the arm coming out and
+ * going back, the way a jack in the box springs up.
+ */
+uint16 oneShotFrames(uint16 type);
+
 /** One part placed on the board or waiting in the parts bin. */
 struct Part {
 	uint16 type;
@@ -201,6 +219,7 @@ struct Part {
 	uint16 flags2;
 	uint16 flags3;
 	uint16 appearance;
+	uint16 animation;  ///< how far into its cycle a part that moves has got
 	uint16 width1;
 	uint16 height1;
 	uint16 unknownA;

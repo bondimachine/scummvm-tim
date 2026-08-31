@@ -94,6 +94,9 @@ static const int kTeeterBearing = 12;
  * than a heavy one off the same see-saw, so the push is shared out by size.
  * The reckoning is made against a cannonball, which is the middling one.
  */
+/** How many ticks a part that moves on the spot holds each of its pictures. */
+static const int kAnimationEvery = 4;
+
 static const float kTeeterThrow = 3.8f;
 static const float kTeeterThrowSpan = 11.0f;
 static const float kTeeterThrowLeast = 1.5f;
@@ -156,7 +159,7 @@ static const int kHoopSpan = 64;
 Simulation::Simulation() :
 		_renderer(nullptr), _level(nullptr), _masksDirty(false), _lightDirty(true),
 		_spin(0), _stillFor(0), _solid(nullptr), _belt(nullptr), _bouncy(nullptr), _width(0), _height(0),
-		_gravity(kBaseGravity), _drag(1.0f), _won(false) {
+		_gravity(kBaseGravity), _drag(1.0f), _won(false), _animTick(0) {
 }
 
 Simulation::~Simulation() {
@@ -525,6 +528,49 @@ static uint16 teeterSide(const Part &part, uint16 side) {
 		return side;
 
 	return (side == kTeeterLeftDown) ? kTeeterRightDown : kTeeterLeftDown;
+}
+
+void Simulation::updateAnimations() {
+	// A part that is being turned steps through its pictures as it goes, so
+	// Mort takes his strides, a gear comes round and the teeth of a conveyor
+	// travel along it.
+	if (++_animTick < kAnimationEvery)
+		return;
+
+	_animTick = 0;
+
+	for (uint i = 0; i < _parts.size(); i++) {
+		Part &part = _parts[i];
+
+		if (part.placement == kPlacementBin)
+			continue;
+
+		// One that puts on a show when it goes off runs through its pictures
+		// once and stays on the last of them.
+		const uint16 once = oneShotFrames(part.type);
+
+		if (once > 1) {
+			if (hasFired(i) && part.animation + 1 < once)
+				part.animation++;
+
+			continue;
+		}
+
+		if (animationPhases(part.type) < 2)
+			continue;
+
+		const int8 turning = (i < _drive.size()) ? _drive[i] : 0;
+
+		if (!turning)
+			continue;
+
+		// Which way round it goes with it, so a belt driven backwards runs
+		// backwards.
+		const uint16 phases = animationPhases(part.type);
+		const bool back = (turning < 0) != part.flipHoriz();
+
+		part.animation = (part.animation + (back ? phases - 1 : 1)) % phases;
+	}
 }
 
 void Simulation::updateTeeters() {
@@ -1303,6 +1349,7 @@ void Simulation::tick() {
 	// out once here and read by everything that needs it.
 	computeDrive(_parts, _drive);
 
+	updateAnimations();
 	updateTeeters();
 	updateScissors();
 	updateBulbs();

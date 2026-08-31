@@ -192,6 +192,7 @@ private:
 	void rebuildMasks();
 
 	/** Tip each teeter-totter towards whichever side is carrying more. */
+	void updateAnimations();
 	void updateTeeters();
 
 	/** Trace the light from every bulb and flashlight, lighting what it finds. */
@@ -278,6 +279,7 @@ private:
 	Common::Array<Part> _parts;
 
 	/** Set when a part has moved and the masks no longer match the board. */
+	int _animTick;
 	bool _masksDirty;
 
 	/** Set when something that casts or catches light has changed. */

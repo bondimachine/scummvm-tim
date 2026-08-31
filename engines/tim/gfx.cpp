@@ -83,7 +83,21 @@ const Bitmap *Renderer::bitmapForPart(uint16 type) {
 const Graphics::Surface *Renderer::spriteForPart(const Part &part) {
 	const Bitmap *bitmap = bitmapForPart(part.type);
 
-	return bitmap ? bitmap->frame(part.appearance) : nullptr;
+	if (!bitmap)
+		return nullptr;
+
+	// A part that moves has its pictures drawn after the one it rests on,
+	// whether it goes round and round or runs through them once.
+	const uint16 phases = animationPhases(part.type);
+	uint step = part.animation;
+
+	if (phases > 1)
+		step %= phases;
+
+	const uint frame = MIN<uint>(part.appearance + step,
+								 bitmap->frameCount() ? bitmap->frameCount() - 1 : 0);
+
+	return bitmap->frame(frame);
 }
 
 void Renderer::blit(Graphics::Surface &dest, const Graphics::Surface &src, int x, int y,
@@ -190,7 +204,15 @@ void Renderer::drawPart(Graphics::Surface &dest, const Part &part) {
 			return;
 	}
 
-	blit(dest, *sprite, part.x + _originX, part.y + _originY, part.flipHoriz(), part.flipVert());
+	int drawX = part.x + _originX;
+
+	// A part in the middle of reaching out is drawn wider than it rests. The
+	// end it reaches from stays where it is, so the extra hangs off the way
+	// it is pointing: a fist goes out to the left of its button.
+	if (oneShotFrames(part.type) > 1 && sprite->w > part.width1 && !part.flipHoriz())
+		drawX -= sprite->w - part.width1;
+
+	blit(dest, *sprite, drawX, part.y + _originY, part.flipHoriz(), part.flipVert());
 
 	// Open scissors are two pieces of artwork: the pair of handles with one
 	// blade on them, and the second blade on its own. Drawn by itself the
