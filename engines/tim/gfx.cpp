@@ -409,6 +409,27 @@ void Renderer::drawParts(Graphics::Surface &dest, const Common::Array<Part> &par
 			break;
 		}
 
+		// One in the middle of reaching out grows past the place it rests in,
+		// so it is left for a second pass and drawn over everything else. A
+		// fist that has punched through a wall belongs in front of it.
+		if (oneShotFrames(part.type) > 1 && part.animation)
+			continue;
+
+		drawPart(dest, part);
+	}
+
+	for (uint i = 0; i < parts.size(); i++) {
+		const Part &part = parts[i];
+
+		if (part.isLink() || part.placement == kPlacementBin)
+			continue;
+
+		if (oneShotFrames(part.type) < 2 || !part.animation)
+			continue;
+
+		if (filter == kDrawConveyors || filter == kDrawMovable)
+			continue;
+
 		drawPart(dest, part);
 	}
 }
