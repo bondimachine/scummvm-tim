@@ -123,6 +123,9 @@ static const int kBlastReach = 48;
 /** How far a punch or a puff of air carries, and how hard it lands. */
 static const int kShoveReach = 12;
 
+/** How long something lying on Mort's cage takes to set him running. */
+static const uint32 kMortWinding = 40;
+
 /** How wide the button on the back of a boxing glove is. */
 static const int kGloveButton = 12;
 
@@ -1716,12 +1719,18 @@ void Simulation::updateTriggers() {
 				continue;
 			}
 
-			// Something has to arrive against a trigger to work it. A
-			// weight already standing on one when the machine starts is not
-			// enough, or a puzzle built with a ball resting on Mort's cage
-			// would set him running before the player had done anything.
-			if (body.vx * body.vx + body.vy * body.vy < kTriggerSpeed * kTriggerSpeed)
-				continue;
+			if (body.vx * body.vx + body.vy * body.vy < kTriggerSpeed * kTriggerSpeed) {
+				// Something has to arrive against a trigger to work it, or a
+				// puzzle whose parts are stacked would go off before it
+				// started. Mort is the exception: anything that moves, on
+				// touching his cage, sets him running a moment later,
+				// whatever it weighs and whether it arrived or was lying
+				// there all along. The third puzzle rests a cannonball on
+				// him. A wall the cage stands against is no body at all and
+				// so does not count.
+				if (part.type != kPartMouseCage || _spin < kMortWinding)
+					continue;
+			}
 
 			set = knock.intersects(reach);
 		}
