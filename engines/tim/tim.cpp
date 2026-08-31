@@ -151,6 +151,7 @@ TimEngine::~TimEngine() {
 	_screen.free();
 	_playfield.free();
 	_occupied.free();
+	_loose.free();
 	_probe.free();
 
 	delete _icons;
@@ -573,8 +574,11 @@ int TimEngine::placedPartAt(int x, int y) const {
 	return -1;
 }
 
-/** How far over the edge of the board a part may be set down. */
-static const int kPlacementOverhang = 16;
+/** How much of a see-saw may lie over the scenery, so it can stand on it. */
+static const int kTeeterPlacementSlack = 80;
+
+/** How much of a ball a part may brush past without being in its way. */
+static const int kPlacementGraze = 8;
 
 /** How near the pointer has to come to an end before it answers. */
 static const int kLinkEndReach = 8;
@@ -1248,6 +1252,8 @@ void TimEngine::rebuildOccupied(int ignore) {
 	if (_occupied.w != kPlayfieldWidth || _occupied.h != kPlayfieldHeight) {
 		_occupied.create(kPlayfieldWidth, kPlayfieldHeight,
 						 Graphics::PixelFormat::createFormatCLUT8());
+		_loose.create(kPlayfieldWidth, kPlayfieldHeight,
+					  Graphics::PixelFormat::createFormatCLUT8());
 		_probe.create(kPlayfieldWidth, kPlayfieldHeight,
 					  Graphics::PixelFormat::createFormatCLUT8());
 	}
@@ -1255,18 +1261,18 @@ void TimEngine::rebuildOccupied(int ignore) {
 	const Common::Rect all(kPlayfieldWidth, kPlayfieldHeight);
 
 	_occupied.fillRect(all, _transparentColor);
+	_loose.fillRect(all, _transparentColor);
 	_probe.fillRect(all, _transparentColor);
 
-	// The scenery already on the board, bar the one in hand. Belts and ropes
-	// are strung between parts rather than laid down, and balls, balloons and
-	// the like do not stay where they are put once the machine runs, so
-	// neither stands in the way of anything being set down.
+	// The scenery is kept apart from the balls and the like, since a part
+	// may be stood hard against a wall but not run through the middle of a
+	// ball. Belts and ropes are strung between parts rather than laid down,
+	// so they are in nobody's way.
 	for (uint i = 0; i < _parts.size(); i++) {
-		if ((int)i == ignore || _parts[i].placement == kPlacementBin
-			|| _parts[i].isLink() || _parts[i].isMovable())
+		if ((int)i == ignore || _parts[i].placement == kPlacementBin || _parts[i].isLink())
 			continue;
 
-		_renderer->drawPart(_occupied, _parts[i]);
+		_renderer->drawPart(_parts[i].isMovable() ? _loose : _occupied, _parts[i]);
 	}
 }
 
@@ -1283,19 +1289,28 @@ void TimEngine::heldPartPosition(const Part &part, int &x, int &y) const {
 }
 
 bool TimEngine::placementFits(const Part &part, int x, int y) {
-	// Only that it sits on the board. The puzzles' own answers stand pieces
-	// deep inside the walls and over one another, a conveyor lying eight
-	// hundred pixels into a wall among them, so anything measured by how
-	// much of a part laps over what is already there turns away placements
-	// the game itself makes.
-	return placementOverlap(part, x, y) >= 0;
+	int loose = 0;
+	const int shared = placementOverlap(part, x, y, &loose);
+
+	if (shared < 0)
+		return false;
+
+	// A see-saw is stood on the floor with the ends of its plank reaching
+	// into it, so it is given a little room against the scenery. Nothing is
+	// given room to run through a ball.
+	const int allowed = (part.type == kPartTeeter) ? kTeeterPlacementSlack : 0;
+
+	return shared <= allowed && loose <= kPlacementGraze;
 }
 
 /**
  * How many pixels of a part would lie over what is already on the board,
  * or -1 if it would not sit on the board at all.
  */
-int TimEngine::placementOverlap(const Part &part, int x, int y) {
+int TimEngine::placementOverlap(const Part &part, int x, int y, int *loose) {
+	if (loose)
+		*loose = 0;
+
 	if (_occupied.w != kPlayfieldWidth)
 		return 0;
 
@@ -1304,12 +1319,9 @@ int TimEngine::placementOverlap(const Part &part, int x, int y) {
 	const int left = x + _level->originX();
 	const int top = y + _level->originY();
 
-	// It has to sit on the board, though the puzzles let a piece hang a
-	// little way over the edge: the sixtieth stands a fishbowl eight pixels
-	// past the right hand side.
+	// It has to sit on the board to begin with.
 	if (left < 0 || top < 0
-		|| left + width > kPlayfieldWidth + kPlacementOverhang
-		|| top + height > kPlayfieldHeight + kPlacementOverhang)
+		|| left + width > kPlayfieldWidth || top + height > kPlayfieldHeight)
 		return -1;
 
 	Part probe = part;
@@ -1325,20 +1337,30 @@ int TimEngine::placementOverlap(const Part &part, int x, int y) {
 	_probe.fillRect(box, _transparentColor);
 	_renderer->drawPart(_probe, probe);
 
-	// Parts may lean over one another, so it is the artwork that has to miss,
-	// not the boxes round it. A ball can sit in the crook of a ramp. A few
-	// pixels of overlap are let by as well, since the puzzles stand things
-	// hard up against the walls and each other.
+	// Parts may lean over one another, so it is the artwork that has to
+	// miss, not the boxes round it. A ball can sit in the crook of a ramp.
 	int shared = 0;
+	int onLoose = 0;
 
 	for (int py = box.top; py < box.bottom; py++) {
 		const byte *mine = (const byte *)_probe.getBasePtr(box.left, py);
-		const byte *theirs = (const byte *)_occupied.getBasePtr(box.left, py);
+		const byte *scenery = (const byte *)_occupied.getBasePtr(box.left, py);
+		const byte *balls = (const byte *)_loose.getBasePtr(box.left, py);
 
-		for (int px = 0; px < box.width(); px++)
-			if (mine[px] != _transparentColor && theirs[px] != _transparentColor)
+		for (int px = 0; px < box.width(); px++) {
+			if (mine[px] == _transparentColor)
+				continue;
+
+			if (scenery[px] != _transparentColor)
 				shared++;
+
+			if (balls[px] != _transparentColor)
+				onLoose++;
+		}
 	}
+
+	if (loose)
+		*loose = onLoose;
 
 	return shared;
 }

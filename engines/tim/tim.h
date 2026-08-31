@@ -191,7 +191,7 @@ private:
 	// Whether what is being carried will fit where the pointer is
 	void rebuildOccupied(int ignore);
 	bool placementFits(const Part &part, int x, int y);
-	int placementOverlap(const Part &part, int x, int y);
+	int placementOverlap(const Part &part, int x, int y, int *loose = nullptr);
 	void heldPartPosition(const Part &part, int &x, int &y) const;
 	void drawPlacementHint();
 
@@ -281,7 +281,8 @@ private:
 
 	/** While stringing a belt, the part its first end is hooked to. */
 	int _beltFrom;
-	Graphics::Surface _occupied; ///< where the parts already on the board are
+	Graphics::Surface _occupied; ///< where the scenery on the board is
+	Graphics::Surface _loose;    ///< where the balls and the like are
 	Graphics::Surface _probe;    ///< scratch for the one being put down
 	int _dragFromX;  ///< where a part being carried was picked up from
 	int _dragFromY;
