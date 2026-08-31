@@ -120,6 +120,12 @@ static const int kBlastReach = 48;
 /** How far a punch or a puff of air carries, and how hard it lands. */
 static const int kShoveReach = 12;
 
+/** How wide the button on the back of a boxing glove is. */
+static const int kGloveButton = 12;
+
+/** How far a fist is thrown out on the end of its arm. */
+static const int kPunchReach = 48;
+
 /** How far past its nozzle a puff of air from a bellows still carries. */
 static const int kPuffReach = 96;
 static const float kShoveSpeed = 6.0f;
@@ -1452,23 +1458,46 @@ bool Simulation::lightFallsOn(const Common::Rect &box) const {
 	return false;
 }
 
+Common::Rect Simulation::gloveButton(const Part &part) const {
+	Common::Rect box = partBox(part);
+
+	// The fist points left on a glove that has not been turned about, so the
+	// button that works it is the other end, on the right.
+	if (part.flipHoriz())
+		box.right = box.left + kGloveButton;
+	else
+		box.left = box.right - kGloveButton;
+
+	return box;
+}
+
 void Simulation::shove(uint index) {
 	const Part &part = _parts[index];
 	// A punch, a puff of air or a jack springing up all push whatever is
-	// close in front of them. A jack goes up; the others go the way they face.
-	const float away = part.flipHoriz() ? -1.0f : 1.0f;
+	// close in front of them. A jack goes up; the others go the way they
+	// face, except that a fist is drawn pointing the other way from the
+	// rest, so it throws its punch away from its button.
+	float away = part.flipHoriz() ? -1.0f : 1.0f;
+
+	if (part.type == kPartBoxingGlove)
+		away = -away;
+
 	const bool upwards = (part.type == kPartJackInTheBox);
 
 	Common::Rect reach = partBox(part);
 
-	// A punch or a jack only reaches as far as it can stretch, but a puff of
-	// air carries well past the nozzle, so that is a corridor out in front
-	// rather than a box drawn round the part.
-	if (part.type == kPartBellows) {
-		if (part.flipHoriz())
-			reach.left -= kPuffReach;
+	// A jack only reaches as far as it can stretch, but a puff of air
+	// carries well past the nozzle and a fist is thrown out on the end of
+	// its arm, so those two reach out in front rather than being a box drawn
+	// round the part.
+	const int forward = (part.type == kPartBellows) ? kPuffReach
+					  : (part.type == kPartBoxingGlove) ? kPunchReach : 0;
+
+	if (forward) {
+		if (away < 0.0f)
+			reach.left -= forward;
 		else
-			reach.right += kPuffReach;
+			reach.right += forward;
 	}
 
 	reach.grow(kShoveReach);
@@ -1611,6 +1640,17 @@ void Simulation::updateTriggers() {
 
 		bool set = false;
 
+		// A boxing glove is worked by the button on the back of it rather
+		// than by being run into anywhere, and leaning on a button is enough
+		// to press it.
+		const bool byButton = (part.type == kPartBoxingGlove);
+		Common::Rect button;
+
+		if (byButton) {
+			button = gloveButton(part);
+			button.grow(2);
+		}
+
 		// Something running into it. Resting against one is not enough, or
 		// a puzzle whose parts are stacked would go off before it started.
 		for (uint b = 0; b < _bodies.size() && !set; b++) {
@@ -1621,6 +1661,13 @@ void Simulation::updateTriggers() {
 
 			const int spanX = (body.kind == kBodyBall) ? body.radius : body.halfW;
 			const int spanY = (body.kind == kBodyBall) ? body.radius : body.halfH;
+			const Common::Rect reach((int)body.x - spanX, (int)body.y - spanY,
+									 (int)body.x + spanX, (int)body.y + spanY);
+
+			if (byButton) {
+				set = button.intersects(reach);
+				continue;
+			}
 
 			// Something has to arrive against a trigger to work it. A
 			// weight already standing on one when the machine starts is not
@@ -1629,9 +1676,7 @@ void Simulation::updateTriggers() {
 			if (body.vx * body.vx + body.vy * body.vy < kTriggerSpeed * kTriggerSpeed)
 				continue;
 
-			set = knock.intersects(Common::Rect((int)body.x - spanX, (int)body.y - spanY,
-												(int)body.x + spanX, (int)body.y + spanY));
-
+			set = knock.intersects(reach);
 		}
 
 		// A flame or a beam of light on the fuse.

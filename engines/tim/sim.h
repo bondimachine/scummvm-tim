@@ -205,6 +205,7 @@ private:
 
 	/** Snip any rope lying in a pair of scissors that has been set off. */
 	void updateScissors();
+	Common::Rect gloveButton(const Part &part) const;
 	Common::Rect scissorsHandles(const Part &part) const;
 	Common::Rect scissorsBlades(const Part &part) const;
 
