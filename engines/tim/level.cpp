@@ -276,10 +276,10 @@ uint16 animationPhases(uint16 type) {
 uint16 oneShotFrames(uint16 type) {
 	switch (type) {
 	case kPartBoxingGlove:
-		// The arm reaching out. The ten pictures are the glove at rest and
-		// then three apiece for the ways it can be mounted, so the run
-		// starts from whichever of them the puzzle set it to.
-		return 3;
+		// The whole punch: the arm reaching out and then sagging as it loses
+		// its power, the later pictures standing taller as the fist drops
+		// below where the glove is mounted.
+		return 10;
 	default:
 		return 1;
 	}
