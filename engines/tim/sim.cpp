@@ -1082,15 +1082,20 @@ void Simulation::updateScissors() {
 			if (!body.active)
 				continue;
 
-			if ((int)body.x < handles.left || (int)body.x >= handles.right)
-				continue;
-
 			const int spanX = (body.kind == kBodyBall) ? body.radius : body.halfW;
 			const int spanY = (body.kind == kBodyBall) ? body.radius : body.halfH;
 			const Common::Rect reach((int)body.x - spanX, (int)body.y - spanY,
 									 (int)body.x + spanX, (int)body.y + spanY);
 
-			knocked = touching.intersects(reach);
+			// The boxes have to meet before it is worth asking which end of
+			// the pair was hit.
+			if (!touching.intersects(reach))
+				continue;
+
+			if ((int)body.x < handles.left || (int)body.x >= handles.right)
+				continue;
+
+			knocked = true;
 		}
 
 		if (!knocked)
@@ -1620,8 +1625,23 @@ void Simulation::updateBalloons() {
 
 			edge.grow(kSharpTouch);
 
+			// The boxes have to meet before it is worth looking closer.
 			if (!edge.intersects(skin))
 				continue;
+
+			// A cog is round, so the corners of the box drawn round it are
+			// empty air. Going by that box alone burst a balloon that had not
+			// come near the teeth, and on the third puzzle it went before the
+			// machine had carried it anywhere near them.
+			if (part.type == kPartGear) {
+				const int acrossX = (edge.left + edge.right) / 2 - (int)balloon.x;
+				const int acrossY = (edge.top + edge.bottom) / 2 - (int)balloon.y;
+				const int teeth = MIN(edge.width(), edge.height()) / 2;
+				const int span = teeth + MIN(balloon.halfW, balloon.halfH);
+
+				if (acrossX * acrossX + acrossY * acrossY > span * span)
+					continue;
+			}
 
 			balloon.popped = true;
 			balloon.active = false;
