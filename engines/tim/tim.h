@@ -191,6 +191,7 @@ private:
 	// Whether what is being carried will fit where the pointer is
 	void rebuildOccupied(int ignore);
 	bool placementFits(const Part &part, int x, int y);
+	int placementOverlap(const Part &part, int x, int y);
 	void heldPartPosition(const Part &part, int &x, int &y) const;
 	void drawPlacementHint();
 

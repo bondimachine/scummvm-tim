@@ -573,14 +573,8 @@ int TimEngine::placedPartAt(int x, int y) const {
 	return -1;
 }
 
-/**
- * How much of a part may lie over what is already on the board.
- *
- * The puzzles stand things hard up against the walls and against one
- * another, so a placement is only turned away once it is properly buried
- * rather than at the first pixel they share.
- */
-static const int kPlacementSlack = 24;
+/** How far over the edge of the board a part may be set down. */
+static const int kPlacementOverhang = 16;
 
 /** How near the pointer has to come to an end before it answers. */
 static const int kLinkEndReach = 8;
@@ -1263,11 +1257,13 @@ void TimEngine::rebuildOccupied(int ignore) {
 	_occupied.fillRect(all, _transparentColor);
 	_probe.fillRect(all, _transparentColor);
 
-	// Everything already on the board, bar the one in hand. Belts and ropes
-	// are strung between parts rather than laid down, so they are not in the
-	// way of anything.
+	// The scenery already on the board, bar the one in hand. Belts and ropes
+	// are strung between parts rather than laid down, and balls, balloons and
+	// the like do not stay where they are put once the machine runs, so
+	// neither stands in the way of anything being set down.
 	for (uint i = 0; i < _parts.size(); i++) {
-		if ((int)i == ignore || _parts[i].placement == kPlacementBin || _parts[i].isLink())
+		if ((int)i == ignore || _parts[i].placement == kPlacementBin
+			|| _parts[i].isLink() || _parts[i].isMovable())
 			continue;
 
 		_renderer->drawPart(_occupied, _parts[i]);
@@ -1287,18 +1283,34 @@ void TimEngine::heldPartPosition(const Part &part, int &x, int &y) const {
 }
 
 bool TimEngine::placementFits(const Part &part, int x, int y) {
+	// Only that it sits on the board. The puzzles' own answers stand pieces
+	// deep inside the walls and over one another, a conveyor lying eight
+	// hundred pixels into a wall among them, so anything measured by how
+	// much of a part laps over what is already there turns away placements
+	// the game itself makes.
+	return placementOverlap(part, x, y) >= 0;
+}
+
+/**
+ * How many pixels of a part would lie over what is already on the board,
+ * or -1 if it would not sit on the board at all.
+ */
+int TimEngine::placementOverlap(const Part &part, int x, int y) {
 	if (_occupied.w != kPlayfieldWidth)
-		return true;
+		return 0;
 
 	const int width = MAX<int>(part.width1, 8);
 	const int height = MAX<int>(part.height1, 8);
 	const int left = x + _level->originX();
 	const int top = y + _level->originY();
 
-	// It has to sit on the board to begin with.
+	// It has to sit on the board, though the puzzles let a piece hang a
+	// little way over the edge: the sixtieth stands a fishbowl eight pixels
+	// past the right hand side.
 	if (left < 0 || top < 0
-		|| left + width > kPlayfieldWidth || top + height > kPlayfieldHeight)
-		return false;
+		|| left + width > kPlayfieldWidth + kPlacementOverhang
+		|| top + height > kPlayfieldHeight + kPlacementOverhang)
+		return -1;
 
 	Part probe = part;
 
@@ -1324,13 +1336,11 @@ bool TimEngine::placementFits(const Part &part, int x, int y) {
 		const byte *theirs = (const byte *)_occupied.getBasePtr(box.left, py);
 
 		for (int px = 0; px < box.width(); px++)
-			if (mine[px] != _transparentColor && theirs[px] != _transparentColor) {
-				if (++shared > kPlacementSlack)
-					return false;
-			}
+			if (mine[px] != _transparentColor && theirs[px] != _transparentColor)
+				shared++;
 	}
 
-	return true;
+	return shared;
 }
 
 void TimEngine::placeHeldPart(int x, int y) {
