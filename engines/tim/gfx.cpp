@@ -86,15 +86,20 @@ const Graphics::Surface *Renderer::spriteForPart(const Part &part) {
 	if (!bitmap)
 		return nullptr;
 
-	// A part that moves has its pictures drawn after the one it rests on,
-	// whether it goes round and round or runs through them once.
 	const uint16 phases = animationPhases(part.type);
-	uint step = part.animation;
 
-	if (phases > 1)
-		step %= phases;
+	// A part that goes round and round has its pictures in a set, and the one
+	// it is resting on may be any of them: Mort stands on the second of his
+	// two. So the cycle is counted from the start of the set it belongs to,
+	// or it would run off the end of the artwork after one step.
+	if (phases > 1) {
+		const uint base = part.appearance - (part.appearance % phases);
 
-	const uint frame = MIN<uint>(part.appearance + step,
+		return bitmap->frame(base + (part.animation % phases));
+	}
+
+	// One that runs through its pictures once goes on from where it rests.
+	const uint frame = MIN<uint>(part.appearance + part.animation,
 								 bitmap->frameCount() ? bitmap->frameCount() - 1 : 0);
 
 	return bitmap->frame(frame);

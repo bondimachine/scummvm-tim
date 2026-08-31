@@ -574,6 +574,9 @@ int TimEngine::placedPartAt(int x, int y) const {
 	return -1;
 }
 
+/** How far below the pointer the belt in hand is carried. */
+static const int kHeldLinkOffset = 6;
+
 /** How much of a see-saw may lie over the scenery, so it can stand on it. */
 static const int kTeeterPlacementSlack = 80;
 
@@ -1912,9 +1915,17 @@ void TimEngine::drawHeldPart() {
 		return;
 
 	// A belt is strung between two parts rather than dropped somewhere, so
-	// there is nothing to preview under the pointer.
-	if (_bin[_heldSlot].part.isLink())
+	// what follows the pointer is the little picture off the drawer, to say
+	// that a belt is what is in hand.
+	if (_bin[_heldSlot].part.isLink()) {
+		const Graphics::Surface *icon = _bin[_heldSlot].image;
+
+		if (icon)
+			_renderer->blit(_screen, *icon, _mouse.x + kHeldLinkOffset,
+							_mouse.y + kHeldLinkOffset);
+
 		return;
+	}
 
 	// Show the part itself rather than the little picture off the bin, and
 	// draw it the way it will be drawn once it is down, so that one made of
