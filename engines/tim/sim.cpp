@@ -94,10 +94,13 @@ static const int kTeeterBearing = 12;
  * than a heavy one off the same see-saw, so the push is shared out by size.
  * The reckoning is made against a cannonball, which is the middling one.
  */
-static const float kTeeterThrow = 4.3f;
+static const float kTeeterThrow = 3.8f;
 static const float kTeeterThrowSpan = 11.0f;
 static const float kTeeterThrowLeast = 1.5f;
 static const float kTeeterThrowMost = 8.0f;
+
+/** How much of the throw carries the load sideways rather than upwards. */
+static const float kTeeterThrowAside = 0.45f;
 
 
 
@@ -610,7 +613,7 @@ void Simulation::updateTeeters() {
 
 				body.y = (float)(top - spanY - 1);
 				body.vy = -thrown;
-				body.vx += (leftRose ? -1.0f : 1.0f) * thrown * 0.2f;
+				body.vx += (leftRose ? -1.0f : 1.0f) * thrown * kTeeterThrowAside;
 
 				debugC(1, kDebugLevel, "Simulation: see-saw %d threw body %d", i, b);
 			}
