@@ -85,6 +85,9 @@ static const int kSharpTouch = 2;
 /** How far below a see-saw something can be and still be bearing on it. */
 static const int kTeeterBearing = 12;
 
+/** How hard the rising end of a see-saw throws what was riding on it. */
+static const float kTeeterThrow = 4.5f;
+
 
 
 
@@ -538,11 +541,51 @@ void Simulation::updateTeeters() {
 							: (onRight > onLeft) ? kTeeterRightDown
 							: kTeeterLevel;
 
-		if (wanted != part.appearance) {
-			part.appearance = wanted;
-			_masksDirty = true;
-			requestSound(kSoundTeeter);
+		if (wanted == part.appearance)
+			continue;
+
+
+		// The end that has just come up throws whatever was riding on it,
+		// which is what a see-saw is for: drop something heavy on one end
+		// and the other end sends its load flying.
+		const bool leftRose = (part.appearance == kTeeterLeftDown);
+		const bool rightRose = (part.appearance == kTeeterRightDown);
+
+		if (leftRose || rightRose) {
+			for (uint b = 0; b < _bodies.size(); b++) {
+				Body &body = _bodies[b];
+
+				if (!body.active || body.part == i)
+					continue;
+
+				// Only what is riding the end that is coming up.
+				if (leftRose ? (body.x >= middle) : (body.x < middle))
+					continue;
+
+				if (body.x < left || body.x > left + part.width1)
+					continue;
+
+				const int spanY = (body.kind == kBodyBall) ? body.radius : body.halfH;
+
+				if (body.y + spanY < top - 4
+					|| body.y - spanY > top + part.height1 + kTeeterBearing)
+					continue;
+
+				// Thrown up and away from the middle, the way the plank
+				// swings it. It is lifted clear of the plank first, or the
+				// board that has just swung up under it would catch it again
+				// and the throw would come to nothing.
+				body.y = (float)(top - spanY - 1);
+				body.vy = -kTeeterThrow;
+				body.vx += (leftRose ? -1.0f : 1.0f) * kTeeterThrow * 0.25f;
+
+				debugC(1, kDebugLevel, "Simulation: see-saw %d threw body %d", i, b);
+			}
 		}
+
+		part.appearance = wanted;
+		_masksDirty = true;
+		requestSound(kSoundTeeter);
 	}
 }
 
