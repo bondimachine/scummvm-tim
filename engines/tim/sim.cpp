@@ -100,7 +100,7 @@ static const float kTeeterThrowLeast = 1.5f;
 static const float kTeeterThrowMost = 8.0f;
 
 /** How much of the throw carries the load sideways rather than upwards. */
-static const float kTeeterThrowAside = 0.45f;
+static const float kTeeterThrowAside = 0.3f;
 
 
 
