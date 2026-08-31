@@ -336,12 +336,34 @@ bool Level::readPart(Common::SeekableReadStream &stream, PartPlacement placement
 	part.flags3 = stream.readUint16LE();
 	part.appearance = stream.readUint16LE();
 	part.unknownA = stream.readUint16LE();
-	part.width1 = stream.readUint16LE();
-	part.height1 = stream.readUint16LE();
-	part.width2 = stream.readUint16LE();
-	part.height2 = stream.readUint16LE();
+	// A part may be given a width or a height that reads as negative, which
+	// means it reaches back from where it stands rather than forward. The
+	// wall running up the right of the seventy-eighth puzzle is one.
+	const int16 width1 = (int16)stream.readUint16LE();
+	const int16 height1 = (int16)stream.readUint16LE();
+	const int16 width2 = (int16)stream.readUint16LE();
+	const int16 height2 = (int16)stream.readUint16LE();
+
 	part.x = stream.readSint16LE();
 	part.y = stream.readSint16LE();
+
+	if (width1 < 0) {
+		part.x += width1;
+		part.width1 = -width1;
+		part.width2 = (width2 < 0) ? -width2 : width2;
+	} else {
+		part.width1 = width1;
+		part.width2 = (width2 < 0) ? -width2 : width2;
+	}
+
+	if (height1 < 0) {
+		part.y += height1;
+		part.height1 = -height1;
+		part.height2 = (height2 < 0) ? -height2 : height2;
+	} else {
+		part.height1 = height1;
+		part.height2 = (height2 < 0) ? -height2 : height2;
+	}
 	part.behavior = stream.readUint16LE();
 	part.unknownB = stream.readUint16LE();
 	part.beltAnchorX = stream.readByte();
