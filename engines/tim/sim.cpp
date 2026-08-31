@@ -94,10 +94,10 @@ static const int kTeeterBearing = 12;
  * than a heavy one off the same see-saw, so the push is shared out by size.
  * The reckoning is made against a cannonball, which is the middling one.
  */
-static const float kTeeterThrow = 3.0f;
+static const float kTeeterThrow = 3.8f;
 static const float kTeeterThrowSpan = 11.0f;
 static const float kTeeterThrowLeast = 1.5f;
-static const float kTeeterThrowMost = 6.0f;
+static const float kTeeterThrowMost = 8.0f;
 
 
 
