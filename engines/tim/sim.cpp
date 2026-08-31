@@ -492,6 +492,21 @@ void Simulation::rebuildMasks() {
 	_lightDirty = true;
 }
 
+/**
+ * Which end of a see-saw is down, told apart from which of its pictures is
+ * showing.
+ *
+ * Turning the plank about mirrors its artwork, so the picture that leans one
+ * way unturned leans the other way turned. The two readings swap by the same
+ * rule either way round, so one function does for both.
+ */
+static uint16 teeterSide(const Part &part, uint16 side) {
+	if (!part.flipHoriz() || side == kTeeterLevel)
+		return side;
+
+	return (side == kTeeterLeftDown) ? kTeeterRightDown : kTeeterLeftDown;
+}
+
 void Simulation::updateTeeters() {
 	if (!_level)
 		return;
@@ -537,19 +552,20 @@ void Simulation::updateTeeters() {
 		if (!onLeft && !onRight)
 			continue;
 
-		const uint16 wanted = (onLeft > onRight) ? kTeeterLeftDown
-							: (onRight > onLeft) ? kTeeterRightDown
-							: kTeeterLevel;
+		const uint16 wantedSide = (onLeft > onRight) ? kTeeterLeftDown
+								: (onRight > onLeft) ? kTeeterRightDown
+								: kTeeterLevel;
+		const uint16 wanted = teeterSide(part, wantedSide);
 
 		if (wanted == part.appearance)
 			continue;
 
-
 		// The end that has just come up throws whatever was riding on it,
 		// which is what a see-saw is for: drop something heavy on one end
 		// and the other end sends its load flying.
-		const bool leftRose = (part.appearance == kTeeterLeftDown);
-		const bool rightRose = (part.appearance == kTeeterRightDown);
+		const uint16 wasSide = teeterSide(part, part.appearance);
+		const bool leftRose = (wasSide == kTeeterLeftDown);
+		const bool rightRose = (wasSide == kTeeterRightDown);
 
 		if (leftRose || rightRose) {
 			for (uint b = 0; b < _bodies.size(); b++) {
