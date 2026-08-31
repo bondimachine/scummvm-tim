@@ -573,6 +573,15 @@ int TimEngine::placedPartAt(int x, int y) const {
 	return -1;
 }
 
+/**
+ * How much of a part may lie over what is already on the board.
+ *
+ * The puzzles stand things hard up against the walls and against one
+ * another, so a placement is only turned away once it is properly buried
+ * rather than at the first pixel they share.
+ */
+static const int kPlacementSlack = 24;
+
 /** How near the pointer has to come to an end before it answers. */
 static const int kLinkEndReach = 8;
 
@@ -1305,14 +1314,20 @@ bool TimEngine::placementFits(const Part &part, int x, int y) {
 	_renderer->drawPart(_probe, probe);
 
 	// Parts may lean over one another, so it is the artwork that has to miss,
-	// not the boxes round it. A ball can sit in the crook of a ramp.
+	// not the boxes round it. A ball can sit in the crook of a ramp. A few
+	// pixels of overlap are let by as well, since the puzzles stand things
+	// hard up against the walls and each other.
+	int shared = 0;
+
 	for (int py = box.top; py < box.bottom; py++) {
 		const byte *mine = (const byte *)_probe.getBasePtr(box.left, py);
 		const byte *theirs = (const byte *)_occupied.getBasePtr(box.left, py);
 
 		for (int px = 0; px < box.width(); px++)
-			if (mine[px] != _transparentColor && theirs[px] != _transparentColor)
-				return false;
+			if (mine[px] != _transparentColor && theirs[px] != _transparentColor) {
+				if (++shared > kPlacementSlack)
+					return false;
+			}
 	}
 
 	return true;
