@@ -85,8 +85,19 @@ static const int kSharpTouch = 2;
 /** How far below a see-saw something can be and still be bearing on it. */
 static const int kTeeterBearing = 12;
 
-/** How hard the rising end of a see-saw throws what was riding on it. */
-static const float kTeeterThrow = 4.5f;
+/**
+ * How hard the rising end of a see-saw throws what was riding on it.
+ *
+ * The push is the same however heavy the weight that came down on the other
+ * end and however far it fell, which is how the game does it. What changes
+ * the flight is what is being thrown: a light thing goes higher and further
+ * than a heavy one off the same see-saw, so the push is shared out by size.
+ * The reckoning is made against a cannonball, which is the middling one.
+ */
+static const float kTeeterThrow = 3.0f;
+static const float kTeeterThrowSpan = 11.0f;
+static const float kTeeterThrowLeast = 1.5f;
+static const float kTeeterThrowMost = 6.0f;
 
 
 
@@ -591,9 +602,15 @@ void Simulation::updateTeeters() {
 				// swings it. It is lifted clear of the plank first, or the
 				// board that has just swung up under it would catch it again
 				// and the throw would come to nothing.
+				const int span = (body.kind == kBodyBall)
+								 ? body.radius : MAX(body.halfW, body.halfH);
+				const float thrown = CLIP(kTeeterThrow * kTeeterThrowSpan
+										  / (float)MAX(span, 1),
+										  kTeeterThrowLeast, kTeeterThrowMost);
+
 				body.y = (float)(top - spanY - 1);
-				body.vy = -kTeeterThrow;
-				body.vx += (leftRose ? -1.0f : 1.0f) * kTeeterThrow * 0.25f;
+				body.vy = -thrown;
+				body.vx += (leftRose ? -1.0f : 1.0f) * thrown * 0.2f;
 
 				debugC(1, kDebugLevel, "Simulation: see-saw %d threw body %d", i, b);
 			}
