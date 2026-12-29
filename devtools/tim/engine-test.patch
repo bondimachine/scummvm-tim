@@ -1,0 +1,72 @@
+diff --git a/engines/tim/tim.cpp b/engines/tim/tim.cpp
+index 1c39fba3..e65b20ac 100644
+--- a/engines/tim/tim.cpp
++++ b/engines/tim/tim.cpp
+@@ -19,6 +19,7 @@
+  *
+  */
+ 
++#define FORBIDDEN_SYMBOL_ALLOW_ALL
+ #include "common/algorithm.h"
+ #include "common/debug.h"
+ #include "common/events.h"
+@@ -29,6 +30,7 @@
+ 
+ #include "common/file.h"
+ #include "image/bmp.h"
++#include "image/png.h"
+ 
+ #include "common/file.h"
+ #include "image/bmp.h"
+@@ -2361,6 +2363,51 @@ Common::Error TimEngine::run() {
+ 
+ 	showLevel(0);
+ 
++	// Test build only: run one puzzle flat out, saving pictures and positions.
++	if (getenv("TT_LEVEL")) {
++		const int number = atoi(getenv("TT_LEVEL"));
++		const int ticks = getenv("TT_TICKS") ? atoi(getenv("TT_TICKS")) : 1000;
++		const int every = getenv("TT_EVERY") ? atoi(getenv("TT_EVERY")) : 25;
++
++		for (uint i = 0; i < _levelNames.size(); i++)
++			if (_levelNames[i].equalsIgnoreCase(Common::String::format("L%d.LEV", number)))
++				showLevel(i);
++
++		auto snap = [&](const Common::String &name) {
++			Common::DumpFile file;
++
++			if (file.open(Common::Path(Common::String::format("%s/%s.png", getenv("TT_OUT"), name.c_str()))))
++				Image::writePNG(file, _screen, _palette);
++		};
++
++		redraw();
++		snap("before");
++		startMachine();
++
++		const Common::Array<Body> &bodies = _simulation.bodies();
++		int wonAt = -1;
++
++		for (int t = 0; t < ticks; t++) {
++			_simulation.tick();
++
++			if (wonAt < 0 && _simulation.won())
++				wonAt = t;
++
++			if (t % every == 0) {
++				redraw();
++				snap(Common::String::format("f%04d", t));
++			}
++
++			for (uint b = 0; b < bodies.size(); b++)
++				fprintf(stderr, "BODY %d %d type %d %.1f %.1f %.2f %.2f %s\n", t, bodies[b].part,
++						bodies[b].type, bodies[b].x, bodies[b].y, bodies[b].vx, bodies[b].vy,
++						bodies[b].active ? "" : "gone");
++		}
++
++		fprintf(stderr, "WON %d\n", wonAt);
++		return Common::kNoError;
++	}
++
+ 	while (!shouldQuit() && !_quit) {
+ 		Common::Event event;
+ 
