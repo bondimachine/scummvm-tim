@@ -148,7 +148,7 @@ static const uint16 kSoundWhew = 19;
 static const float kBalloonLift = 0.55f;
 
 /** How fast a conveyor belt carries a ball, in pixels per tick. */
-static const float kBeltSpeed = 1.6f;
+static const float kBeltSpeed = 3.8f;
 
 /** Speed cap, kept below the ball radius so nothing tunnels through a wall. */
 static const float kMaxSpeed = 12.0f;
