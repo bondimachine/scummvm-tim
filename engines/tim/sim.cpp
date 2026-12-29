@@ -150,6 +150,9 @@ static const float kBalloonLift = 0.55f;
 /** How fast a conveyor belt carries a ball, in pixels per tick. */
 static const float kBeltSpeed = 3.8f;
 
+/** How far above the playfield anything at all may go and still come back. */
+static const float kHighest = 16000.0f;
+
 /** Speed cap, kept below the ball radius so nothing tunnels through a wall. */
 static const float kMaxSpeed = 12.0f;
 
@@ -1429,6 +1432,15 @@ void Simulation::tick() {
 			body.active = false;
 			body.fellOut = body.y > _height;
 		}
+
+		// What is thrown out over the top comes back down, so it is left to.
+		// A loose balloon or a rocket only goes on climbing, and is gone once
+		// it is a whole playfield up. The far limit is for anything else that
+		// never turns round, before its place stops fitting on the board.
+		const bool climbs = (body.kind == kBodyFloating || body.kind == kBodyRocket);
+
+		if ((climbs && body.vy < 0.0f && body.y < -_height) || body.y < -kHighest)
+			body.active = false;
 	}
 
 	applyRopes();
