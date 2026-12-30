@@ -1306,7 +1306,9 @@ void Simulation::swingTeeters() {
 			mover.fromY = mover.y - lift;
 			findContact(b, (int)t);
 			mover.fromY = mover.y;
-			settlePlace(mover, false, true);
+
+			// It sets off from the edge of the pixel it is headed for.
+			mover.fineY = (mover.vy < 0) ? mover.y * kFraction : (mover.y + 1) * kFraction - 1;
 		}
 	}
 }
