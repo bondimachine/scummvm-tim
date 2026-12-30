@@ -98,10 +98,21 @@ enum PartType {
 	kPartPipeWall = 46,
 	kPartWoodWall = 48,
 	kPartLooseEnd = 49,   ///< of a rope that has been cut
+	kPartVacuum = 51,     ///< this and the next three only in The Even More Incredible Machine
+	kPartCheese = 52,
+	kPartNail = 53,
+	kPartMel = 54,
 	kPartTitleWord = 55,  ///< only in the title and the credits, as the next two
 	kPartTitlePlate = 56,
 	kPartCredit = 57,
+	kPartMelHouse = 58,   ///< and so are these, up to the last
+	kPartSuperBall = 59,
 	kPartDirtWall = 60,
+	kPartAlligator = 61,
+	kPartTeapot = 62,
+	kPartEightBall = 63,
+	kPartBumper = 64,
+	kPartTitleBall = 65,
 	kPartSteelCable = 76,
 	kPartProgrammableBall = 87
 };

@@ -36,6 +36,13 @@ struct Material {
 
 const Material &materialOf(uint16 type);
 
+/**
+ * How wide the solid part of a loose thing is, for telling which side of an
+ * edge it stands on. Only The Even More Incredible Machine makes a difference
+ * between that and the width of its picture.
+ */
+int bodyWidth(uint16 type, int width);
+
 /** The most corners any outline has. */
 enum { kMaxCorners = 12 };
 

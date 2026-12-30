@@ -168,7 +168,7 @@ bool TimEngine::loadScene(const char *name) {
 
 	_sceneLevel->setOrigin(_scene == kSceneTitle ? 8 : 16, 0);
 	_renderer->setOrigin(_sceneLevel->originX(), _sceneLevel->originY());
-	_simulation.build(*_renderer, *_sceneLevel, _sceneLevel->parts(), 0, false);
+	_simulation.build(*_renderer, *_sceneLevel, _sceneLevel->parts(), 0, false, _evenMore);
 
 	return true;
 }

@@ -400,6 +400,7 @@ private:
 	const TimGameDescription *_gameDescription;
 
 	TimArchive *_archive;
+	bool _evenMore;                 ///< whether it is The Even More Incredible Machine
 	Renderer *_renderer;
 	Level *_level;
 	Simulation _simulation;

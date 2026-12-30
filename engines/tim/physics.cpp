@@ -45,6 +45,7 @@ static const int kDraggingLoss = 0x20;
 /** Two things slower than this are pushed apart instead of leaning on each other. */
 static const int kSluggish = 0x100;
 static const int kPushApart = 0x200;
+static const int kPushHarder = 0x400; ///< in The Even More Incredible Machine
 
 /** A bowling ball is heard to land when it is going faster than this. */
 static const int kLoudLanding = 0x1000;
@@ -248,7 +249,7 @@ void Simulation::setGravity(const Level &level) {
 	}
 
 	_top[kPartBullet] = _top[kPartCannonball] = 0x3000;
-	_pull[kPartBullet] = 0;
+	_pull[kPartBullet] = _pull[kPartEightBall] = 0;
 }
 
 void Simulation::limitSpeed(Piece *piece) const {
@@ -277,7 +278,9 @@ void Simulation::move(Piece *piece) {
 	if (piece->gone)
 		return;
 
-	work(piece);
+	// A teapot has had its go already.
+	if (piece->type != kPartTeapot)
+		work(piece);
 
 	piece->fineX += piece->vx;
 	piece->fineY += piece->vy;
@@ -328,13 +331,16 @@ struct Simulation::Meeting {
 	int move;        ///< which way it is going
 	bool had;        ///< whether it was already up against something
 	int hadAngle;    ///< and which way that faced
+	bool wholePart;  ///< whether its middle is that of its body, not its picture
 
 	bool goesOn(int angle) const { return had && carriesOn(angle, hadAngle); }
+	int middle() const { return piece->x + (wholePart ? bodyWidth(piece->type, piece->fullWidth) : piece->width) / 2; }
 	int dx() const { return piece->x - piece->lastX; }
 	int dy() const { return piece->y - piece->lastY; }
 
 	void note(int angle, int side) {
-		piece->metFixed = piece->firm || other->firm || !other->loose;
+		// An eight ball is always sent rolling, whatever hits it.
+		piece->metFixed = other->type != kPartEightBall && (piece->firm || other->firm || !other->loose);
 		piece->metLoose = !piece->metFixed;
 		piece->hit = other;
 		piece->hitAngle = wrap(angle);
@@ -416,7 +422,7 @@ bool Simulation::meetSides(Meeting &meeting) {
 			place(piece);
 			meeting.note(from.angle, i);
 
-			const int middle = piece->middleX() - (other->x + from.x);
+			const int middle = meeting.middle() - (other->x + from.x);
 
 			if (between(side.x1, side.x2, middle))
 				piece->heldLeft = piece->heldRight = true;
@@ -475,7 +481,7 @@ bool Simulation::meetCorners(Meeting &meeting) {
 			if (!meeting.dx() && !meeting.dy())
 				continue;
 
-			const int middle = piece->middleX() - left;
+			const int middle = meeting.middle() - left;
 			Line path;
 
 			path.x1 = other->x + corner.x - left;
@@ -523,6 +529,19 @@ bool Simulation::meetCorners(Meeting &meeting) {
 	return met;
 }
 
+bool Simulation::passesThrough(uint16 type, uint16 other) const {
+	if (type == kPartCat && other == kPartMouse)
+		return true;
+
+	if (!_evenMore)
+		return false;
+
+	const uint16 low = MIN(type, other), high = MAX(type, other);
+
+	return (low == kPartCat && high == kPartMouse) || (low == kPartMouse && high == kPartCheese)
+		|| (low == kPartMel && (high == kPartMel || high == kPartMelHouse));
+}
+
 bool Simulation::findContact(Piece *piece) {
 	if (!piece->solid)
 		return false;
@@ -534,6 +553,7 @@ bool Simulation::findContact(Piece *piece) {
 	meeting.piece = piece;
 	meeting.had = had != nullptr;
 	meeting.hadAngle = piece->hitAngle;
+	meeting.wholePart = _evenMore;
 	meeting.move = angleOf(piece->lastX - piece->x, piece->y - piece->lastY);
 	piece->heldLeft = piece->heldRight = false;
 
@@ -550,7 +570,7 @@ bool Simulation::findContact(Piece *piece) {
 		}
 
 		if (!rides && other != piece && (again || other != had) && other->solid && !other->gone
-			&& (again || piece->type != kPartCat || other->type != kPartMouse)) {
+			&& (again || !passesThrough(piece->type, other->type))) {
 			meeting.other = other;
 
 			for (int way = 0; way < 2; way++) {
@@ -626,11 +646,16 @@ void Simulation::thud(const Piece *piece) {
 
 void Simulation::bounce(Piece *piece) {
 	const int slope = contactSlope(piece);
-	const int spring = MIN(materialOf(piece->type).bounce, materialOf(piece->hit->type).bounce);
+	int spring = MIN(materialOf(piece->type).bounce, materialOf(piece->hit->type).bounce);
+
+	// A super ball comes off anything that is not soft faster than it went in.
+	if (piece->type == kPartSuperBall && spring >= 0x80)
+		spring = materialOf(piece->type).bounce;
 
 	thud(piece);
 	rotate(piece->vx, piece->vy, slope);
-	piece->vy = towardsZero(-((piece->vy * spring) >> 8), kDeadBounce);
+	piece->vy = (piece->type == kPartEightBall) ? -piece->vy
+		: towardsZero(-((piece->vy * spring) >> 8), kDeadBounce);
 	rotate(piece->vx, piece->vy, -slope);
 
 	piece->fineX = fineEdge(piece->x, piece->vx >= 0);
@@ -665,8 +690,14 @@ void Simulation::knock(Piece *piece) {
 	other->vy >>= 1;
 
 	// Two things all but still would lean on each other for ever.
-	if (piece->resting || piece->riding || (ABS(piece->vx) < kSluggish && ABS(other->vx) < kSluggish)) {
-		const int apart = (piece->middleX() < other->middleX()) ? -kPushApart : kPushApart;
+	bool push = piece->resting || (ABS(piece->vx) < kSluggish && ABS(other->vx) < kSluggish);
+
+	if (_evenMore && ABS(piece->vx) > ABS(piece->vy))
+		push = false;
+
+	if (push || piece->riding) {
+		const int harder = _evenMore ? kPushHarder : kPushApart;
+		const int apart = (piece->middleX() < other->middleX()) ? -harder : harder;
 
 		piece->vx = (apart < 0) ? MIN(piece->vx, apart) : MAX(piece->vx, apart);
 
@@ -694,18 +725,23 @@ void Simulation::findRiders(Piece *bucket) {
 			continue;
 
 		const int middle = piece->lastX + piece->width / 2;
-		const int bottom = piece->lastY + piece->height;
+		const int bottom = piece->lastY + piece->height - ((_evenMore && piece->type == kPartRocket) ? 12 : 0);
+		const int deepest = bucket->lastY + bucket->height + (_evenMore ? 4 : 0);
 
 		if (middle <= left || middle >= right)
 			continue;
 
 		if ((piece->hit == bucket && piece->vy > 0)
-			|| (bottom > bucket->lastY + kBucketDepth && bottom < bucket->lastY + bucket->height)) {
+			|| (bottom > bucket->lastY + kBucketDepth && bottom < deepest)) {
 			piece->near = bucket->near;
 			bucket->near = piece;
 			piece->riding = true;
 			piece->vx = bucket->vx;
 			piece->vy = bucket->vy;
+
+			// The later game writes over how long it has been at things as well.
+			if (_evenMore)
+				piece->counter = bucket->y + kBucketDepth;
 		}
 	}
 }

@@ -23,6 +23,7 @@
 #define TIM_SIM_H
 
 #include "common/array.h"
+#include "common/rect.h"
 #include "common/scummsys.h"
 
 #include "tim/level.h"
@@ -72,6 +73,10 @@ struct Piece {
 	bool turned, upsideDown;
 
 	bool gone;       ///< used up, burst or eaten
+	bool home;       ///< Mel is, or something had what it was after
+	bool eaten;
+	bool sucked;     ///< into a vacuum cleaner
+	bool punched;    ///< by a boxing glove
 	bool done;       ///< has already had its go this step
 	bool held;       ///< a see-saw its ropes will not let tip
 	bool freed;      ///< and one they are already known to let
@@ -170,15 +175,16 @@ public:
 	 * @param parts     everything on the board, including parts the player placed
 	 * @param puzzle    which puzzle it is, for telling when it is solved
 	 * @param leftOver  whether there are pistols the player has not put out
+	 * @param evenMore  whether to go by the rules of The Even More Incredible Machine
 	 */
 	void build(Renderer &renderer, const Level &level, const Common::Array<Part> &parts, uint puzzle,
-			   bool leftOver);
+			   bool leftOver, bool evenMore);
 
 	/**
 	 * Whether the last of some parts has room among the others. What things
 	 * are built from takes up its box, and anything loose its outline.
 	 */
-	static bool lastFits(Renderer &renderer, const Level &level, const Common::Array<Part> &parts);
+	static bool lastFits(Renderer &renderer, const Level &level, const Common::Array<Part> &parts, bool evenMore);
 
 	/**
 	 * The board as the simulation currently has it, which is what should be
@@ -237,6 +243,12 @@ private:
 
 	// Building the machine, in sim.cpp.
 	Piece *newPiece(uint16 type);
+	/**
+	 * Whether something goes before another as heavy in the lists. That is
+	 * from the bottom right up in The Even More Incredible Machine; in the
+	 * first game it only hung on which was there first.
+	 */
+	bool goesAhead(const Piece *piece, const Piece *other) const;
 	void addFixed(Piece *piece);
 	void addLoose(Piece *piece);
 	void addPart(Piece *piece);
@@ -309,6 +321,21 @@ private:
 	void workMouse(Piece *piece);
 	void workCandle(Piece *piece);
 	void workMotor(Piece *piece);
+	void workVacuum(Piece *piece);
+	void workMel(Piece *piece);
+	void workMelHouse(Piece *piece);
+	void workAlligator(Piece *piece);
+	void workTeapot(Piece *piece);
+	void workBumper(Piece *piece);
+
+	/** Something has gone up the hose of a vacuum cleaner. */
+	void swallow(Piece *piece);
+	/** Mel has run into something, or it into him. */
+	void landMel(Piece *mel, const Piece *other, int angle);
+	/** @return whether what hit it should go on to bounce off it */
+	bool hitAlligator(Piece *mover, Piece *alligator);
+	/** Whether something goes right past something else instead of into it. */
+	bool passesThrough(uint16 type, uint16 other) const;
 
 	bool hitTeeter(Piece *mover, Piece *teeter);
 	bool hitGear(Piece *mover, Piece *gear);
@@ -385,6 +412,12 @@ private:
 	/** Whether what the puzzle asks for has happened, in goals.cpp. */
 	bool solved();
 	bool solvedSpecially(bool holds, bool listed);
+	/** Whether something has gone on holding for more than so many steps. */
+	bool lasts(bool holds, int steps);
+	/** Whether everything of a type has its corner inside of somewhere. */
+	bool allInside(uint16 type, const Common::Rect &room) const;
+	/** How much brick wall there is left, and how much there was. */
+	int wallLeft(int &whole) const;
 
 	Renderer *_renderer;
 	int _originX, _originY;
@@ -401,6 +434,7 @@ private:
 	int _top[kTypeCount];                 ///< and the fastest it can go
 
 	bool _betweenSteps;
+	bool _evenMore;                       ///< going by the rules of The Even More Incredible Machine
 	uint32 _steps;
 	int _goalCount;                       ///< for goals that have to last
 	Common::Array<bool> _hasRun;

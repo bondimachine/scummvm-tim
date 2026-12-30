@@ -48,7 +48,13 @@ enum {
 	kSoundRocket = 15,
 	kSoundShears = 16,
 	kSoundSwitch = 17,
-	kSoundTeeter = 18
+	kSoundTeeter = 18,
+	kSoundVacuum = 51,
+	kSoundMelFalls = 54,
+	kSoundHouse = 58,
+	kSoundAlligator = 61,
+	kSoundKettle = 62,
+	kSoundBumper = 64
 };
 
 /** How near a glass a light or a fuse has to be, and how near it focuses. */
@@ -72,6 +78,36 @@ static const int kMortRuns = 100;
 
 /** How long a windmill goes on turning after it was last blown on. */
 static const int kWindmillTurns = 20;
+
+/** Mel Schlemming: walking, then falling, landing, and staying down. */
+enum MelPicture {
+	kMelFalls = 6,
+	kMelLands = 9,
+	kMelGetsUp = 23,
+	kMelDown = 30
+};
+
+/** How fast he may fall before he takes notice, and before it hurts. */
+static const int kMelTrips = 0x600;
+static const int kMelHurt = 0x1c00;
+
+/** How far he goes with each of his steps. */
+static const int kMelSteps[] = {1, 2, 2, 1, 2, 2};
+
+/** An alligator: at rest, swinging its tail, and then chewing if it can. */
+enum AlligatorPicture {
+	kAlligatorBlinks = 6,
+	kAlligatorSwings = 7,
+	kAlligatorHits = 8,
+	kAlligatorChews = 10,
+	kAlligatorDone = 15
+};
+
+/** Steam out of a teapot: when it starts, and how long it can go on. */
+static const int kSteamStarts = 6;
+static const int kSteamOver = 12;
+static const int kTeapotBoils = 20;
+static const int kTeapotHot = 40;
 
 /** How hard a gear throws what lands on it along, and how hard outwards. */
 static const int kGearSpeed = 0x1000;
@@ -100,6 +136,13 @@ static const Throw kBlastThrows[] = {
 	{201, 0xc00}, {1801, 0xa00}, {0, 0x800}
 };
 
+/** And the harder it is for a vacuum cleaner to lift. */
+static const Throw kSuctionPulls[] = {
+	{2, 0xc00}, {6, 0xa00}, {10, 0x800}, {21, 0x600}, {121, 0x400}, {151, 0x200}, {201, 0x100}, {0, 0x80}
+};
+
+static const Throw kSteamPushes[] = {{151, 0x600}, {0, 0x400}};
+
 static const Throw kPunchThrows[] = {
 	{6, 0x1a00}, {10, 0x1800}, {21, 0x1600}, {121, 0x1400}, {151, 0x1200}, {201, 0x1000},
 	{1801, 0xe00}, {0, 0xc00}
@@ -116,7 +159,7 @@ static int throwFor(const Throw *table, uint16 type) {
 
 Piece::Piece() :
 		part(0), type(0), own(false), loose(false), drags(false), drives(false), burns(false),
-		firm(false), turned(false), upsideDown(false), gone(false), done(false), held(false), freed(false),
+		firm(false), turned(false), upsideDown(false), gone(false), home(false), eaten(false), sucked(false), punched(false), done(false), held(false), freed(false),
 		asked(false), next(nullptr), near(nullptr), nearX(0), nearY(0), picture(0), lastPicture(0),
 		earlierPicture(0), restPicture(0), run(0), counter(0), heat(0), x(0), y(0), lastX(0),
 		lastY(0), earlierX(0), earlierY(0), startX(0), startY(0), fineX(0), fineY(0), drawX(0),
@@ -148,7 +191,7 @@ RunningRope::RunningRope() : slack(0), noted(false) {
 
 Simulation::Simulation() :
 		_renderer(nullptr), _originX(0), _originY(0), _fixed(nullptr), _loose(nullptr),
-		_betweenSteps(false), _steps(0), _goalCount(0), _puzzle(0),
+		_betweenSteps(false), _evenMore(false), _steps(0), _goalCount(0), _puzzle(0),
 		_leftOver(false), _won(false) {
 	for (uint i = 0; i < kTypeCount; i++)
 		_pull[i] = _top[i] = 0;
@@ -198,19 +241,36 @@ Piece *Simulation::newPiece(uint16 type) {
 }
 
 void Simulation::addFixed(Piece *piece) {
-	piece->next = _fixed;
-	_fixed = piece;
-}
+	Piece **at = &_fixed;
 
-void Simulation::addLoose(Piece *piece) {
-	// The lightest things have their go first.
-	Piece **at = &_loose;
-
-	while (*at && materialOf((*at)->type).mass <= materialOf(piece->type).mass)
+	while (_evenMore && *at && materialOf((*at)->type).mass == materialOf(piece->type).mass && !goesAhead(piece, *at))
 		at = &(*at)->next;
 
 	piece->next = *at;
 	*at = piece;
+}
+
+void Simulation::addLoose(Piece *piece) {
+	// The lightest things have their go first.
+	const int mass = materialOf(piece->type).mass;
+	Piece **at = &_loose;
+
+	while (*at && materialOf((*at)->type).mass <= mass) {
+		if (_evenMore && materialOf((*at)->type).mass == mass && goesAhead(piece, *at))
+			break;
+
+		at = &(*at)->next;
+	}
+
+	piece->next = *at;
+	*at = piece;
+}
+
+bool Simulation::goesAhead(const Piece *piece, const Piece *other) const {
+	if (piece->type == kPartLooseEnd)
+		return true;
+
+	return other->startY < piece->startY || (other->startY == piece->startY && other->startX < piece->startX);
 }
 
 void Simulation::addPart(Piece *piece) {
@@ -235,7 +295,7 @@ void Simulation::addPart(Piece *piece) {
 }
 
 void Simulation::build(Renderer &renderer, const Level &level, const Common::Array<Part> &parts,
-					   uint puzzle, bool leftOver) {
+					   uint puzzle, bool leftOver, bool evenMore) {
 	Common::Array<Piece *> pieces;
 
 	clear();
@@ -245,6 +305,7 @@ void Simulation::build(Renderer &renderer, const Level &level, const Common::Arr
 	_parts = parts;
 	_puzzle = puzzle;
 	_leftOver = leftOver;
+	_evenMore = evenMore;
 	pieces.resize(parts.size());
 
 	renderer.setOrigin(_originX, _originY);
@@ -490,7 +551,8 @@ void Simulation::setDown(Piece *piece, int y) const {
 }
 
 static bool sizedBySpan(uint16 type) {
-	return type == kPartBrickWall || type == kPartPipeWall || type == kPartWoodWall;
+	return type == kPartBrickWall || type == kPartPipeWall || type == kPartWoodWall
+		|| type == kPartDirtWall;
 }
 
 void Simulation::place(Piece *piece) const {
@@ -663,7 +725,10 @@ void Simulation::lookInBox(Piece *from, int which, int left, int right, int top,
 		if (piece == from || piece->gone)
 			continue;
 
-		if (piece->x < from->x + right && piece->x + piece->width > from->x + left
+		// Only the pot itself counts of a teapot, and not its steam.
+		const int width = piece->type == kPartTeapot ? piece->fullWidth : piece->width;
+
+		if (piece->x < from->x + right && piece->x + width > from->x + left
 			&& piece->y < from->y + bottom && piece->y + piece->height > from->y + top) {
 			piece->near = from->near;
 			from->near = piece;
@@ -775,7 +840,7 @@ static bool outlinesCross(const Piece *a, const Piece *b) {
 
 bool Simulation::roomFor(const Piece *piece) {
 	for (const Piece *other = first(kWhichBoth); other; other = after(other, kWhichBoth)) {
-		if (other == piece || other->gone || (piece->type == kPartCat && other->type == kPartMouse))
+		if (other == piece || other->gone || passesThrough(piece->type, other->type))
 			continue;
 
 		if (other->x < piece->x + piece->width && other->x + other->width > piece->x
@@ -787,10 +852,11 @@ bool Simulation::roomFor(const Piece *piece) {
 	return true;
 }
 
-bool Simulation::lastFits(Renderer &renderer, const Level &level, const Common::Array<Part> &parts) {
+bool Simulation::lastFits(Renderer &renderer, const Level &level, const Common::Array<Part> &parts,
+						  bool evenMore) {
 	Simulation board;
 
-	board.build(renderer, level, parts, 0, false);
+	board.build(renderer, level, parts, 0, false, evenMore);
 
 	const Piece *held = nullptr;
 
@@ -804,7 +870,7 @@ bool Simulation::lastFits(Renderer &renderer, const Level &level, const Common::
 
 	for (const Piece *other = board.first(kWhichBoth); other; other = board.after(other, kWhichBoth)) {
 		if (other == held || other->gone
-			|| (held->type == kPartCat && other->type == kPartMouse)
+			|| board.passesThrough(held->type, other->type)
 			|| (held->type == kPartMouse && other->type == kPartCat))
 			continue;
 
@@ -857,6 +923,11 @@ void Simulation::step() {
 	}
 
 	for (Piece *piece = _loose; piece; piece = piece->next) {
+		if (piece->type == kPartTeapot)
+			work(piece);
+	}
+
+	for (Piece *piece = _loose; piece; piece = piece->next) {
 		if (!piece->gone)
 			fall(piece);
 
@@ -899,9 +970,12 @@ void Simulation::step() {
 		if (piece->gone || piece->knocked)
 			continue;
 
+		if ((piece->metFixed || piece->metLoose) && piece->type == kPartMel)
+			landMel(piece, piece->hit, piece->hitAngle);
+
 		if (piece->metFixed) {
 			if (answerHit(piece)) {
-				if (piece->resting)
+				if (piece->resting && piece->type != kPartMel)
 					rest(piece);
 				else
 					bounce(piece);
@@ -1080,6 +1154,24 @@ void Simulation::work(Piece *piece) {
 	case kPartMotor:
 		workMotor(piece);
 		break;
+	case kPartVacuum:
+		workVacuum(piece);
+		break;
+	case kPartMel:
+		workMel(piece);
+		break;
+	case kPartMelHouse:
+		workMelHouse(piece);
+		break;
+	case kPartAlligator:
+		workAlligator(piece);
+		break;
+	case kPartTeapot:
+		workTeapot(piece);
+		break;
+	case kPartBumper:
+		workBumper(piece);
+		break;
 	default:
 		return;
 	}
@@ -1118,8 +1210,12 @@ bool Simulation::answerHit(Piece *mover) {
 		return true;
 
 	case kPartConveyor:
-		if (other->run && (side == 0 || side == 2))
-			carry(mover->vx, ((other->run > 0) == (side == 0)) ? 0x1000 : -0x1000);
+		if (other->run) {
+			const bool top = side == 0 || (_evenMore && ABS<int>(mover->hitAngle) <= 0x800);
+
+			if (top || side == 2)
+				carry(mover->vx, ((other->run > 0) == top) ? 0x1000 : -0x1000);
+		}
 		return true;
 
 	case kPartMouseCage:
@@ -1200,6 +1296,33 @@ bool Simulation::answerHit(Piece *mover) {
 
 	case kPartTrampoline:
 		return hitTrampoline(mover, other);
+
+	case kPartVacuum:
+		if (!other->run || (side != 5 && mover->hitAngle != wrap(0x8000)))
+			return true;
+
+		swallow(mover);
+		return false;
+
+	case kPartNail:
+		// Sharp at its point and down both of its sides.
+		if (balloon && (mover->hitAngle == 0x5e00 || mover->hitAngle == wrap(0x8000)
+						|| mover->hitAngle == wrap(0x9c90)))
+			mover->run = 1;
+		return true;
+
+	case kPartMel:
+		landMel(other, mover, mover->hitAngle);
+		return true;
+
+	case kPartAlligator:
+		return hitAlligator(mover, other);
+
+	case kPartBumper:
+		other->home = true;
+		other->run = 1;
+		throwOff(mover, angleBetween(other, mover), 0x1c00);
+		return false;
 
 	default:
 		return true;
@@ -1284,8 +1407,23 @@ bool Simulation::hitOutlet(Piece *mover, Piece *outlet) {
 }
 
 bool Simulation::hitTrampoline(Piece *mover, Piece *trampoline) {
-	if (mover->hitSide || ABS(mover->middleX() - trampoline->middleX()) > 14)
+	const bool mel = mover->type == kPartMel;
+
+	if (mover->hitSide)
 		return true;
+
+	if (ABS(mover->x + (mel ? bodyWidth(mover->type, mover->fullWidth) : mover->width) / 2 - trampoline->middleX()) > 14) {
+		if (mel) {
+			mover->vy = 0;
+
+			if (mover->picture >= kMelFalls && mover->picture < kMelLands)
+				mover->picture = kMelLands;
+
+			place(mover);
+		}
+
+		return true;
+	}
 
 	trampoline->run = 1;
 
@@ -1385,7 +1523,7 @@ void Simulation::singe(Piece *from, int left, int right, int top, int bottom) {
 	lookInBox(from, kWhichLoose, left, right, top, bottom);
 
 	for (Piece *piece = from->near; piece; piece = piece->near) {
-		if (piece->type == kPartBalloon)
+		if (piece->type == kPartBalloon || piece->type == kPartTeapot)
 			piece->run = 1;
 		else if (piece->type == kPartCat)
 			scareCat(piece);
@@ -1600,8 +1738,16 @@ void Simulation::workMouseCage(Piece *piece) {
 		lookAround(piece, kWhichLoose, -0x10, 0x10, 0, 0);
 
 		for (const Piece *other = piece->near; other; other = other->near) {
-			if (other->type == kPartCat)
+			if (other->type != kPartCat)
+				continue;
+
+			// In the first game a cat keeps him running for good.
+			if (_evenMore)
+				startCage(piece);
+			else
 				piece->run = 1;
+
+			break;
 		}
 	}
 
@@ -1646,8 +1792,11 @@ void Simulation::workCat(Piece *piece) {
 			piece->counter = 0;
 			piece->x += stride;
 
+			place(piece);
+
 			if (!roomFor(piece)) {
 				piece->x -= 2 * stride;
+				place(piece);
 
 				if (!roomFor(piece)) {
 					piece->x += stride;
@@ -1669,7 +1818,7 @@ void Simulation::workCat(Piece *piece) {
 		if (walking && ++piece->picture == 10)
 			piece->picture = 0;
 
-		if (!piece->picture) {
+		if (!piece->picture || (_evenMore && piece->picture >= 8)) {
 			lookAround(piece, kWhichBoth, piece->turned ? 0 : -0xf0, piece->turned ? 0xf0 : 0, 0, 0);
 
 			for (Piece *seen = piece->near; seen; seen = seen->near) {
@@ -1680,7 +1829,8 @@ void Simulation::workCat(Piece *piece) {
 					const int dy = seen->y - piece->y;
 
 					if (dx > 0 && dx < 0x38 && dy > 0 && dy < 0x28) {
-						seen->gone = true;
+						seen->gone = seen->eaten = true;
+						piece->home = true;
 						requestSound(kSoundMouse);
 					} else {
 						range = walking ? 0xc0 : 0x80;
@@ -1689,11 +1839,12 @@ void Simulation::workCat(Piece *piece) {
 					range = (seen->picture >= 11) ? 0x124 : 0x60;
 				}
 
-				if (ABS(seen->nearX) >= range)
+				if (ABS(seen->nearX) >= range || piece->picture)
 					continue;
 
 				piece->counter = 0;
 				piece->x += stride;
+				place(piece);
 
 				if (!roomFor(piece)) {
 					piece->x -= stride;
@@ -2148,6 +2299,9 @@ void Simulation::workGlove(Piece *piece) {
 	lookInBox(piece, kWhichBoth, piece->turned ? 0x30 : far, piece->turned ? far : 0, 0, 0x1f);
 
 	for (Piece *other = piece->near; other; other = other->near) {
+		if (other->loose || other->type == kPartFishbowl || other->type == kPartMouseCage)
+			other->punched = true;
+
 		if (other->loose) {
 			const int speed = throwFor(kPunchThrows, other->type);
 
@@ -2161,7 +2315,9 @@ void Simulation::workGlove(Piece *piece) {
 }
 
 void Simulation::workRocket(Piece *piece) {
-	piece->hit = nullptr;
+	// One that is standing by can lie still in the later game.
+	if (!_evenMore)
+		piece->hit = nullptr;
 
 	if (!piece->run && piece->heat > kCatchesFire)
 		piece->run = 1;
@@ -2176,6 +2332,7 @@ void Simulation::workRocket(Piece *piece) {
 		requestSound(kSoundRocket);
 
 	if (piece->picture >= 7) {
+		piece->hit = nullptr;
 		piece->vy -= 0x400;
 		limitSpeed(piece);
 	}
@@ -2420,19 +2577,27 @@ void Simulation::workMouse(Piece *piece) {
 		piece->x += piece->turned ? stride : -stride;
 	} else if (piece->resting) {
 		int nearest = kNowhereNear;
+		int cheese = kNowhereNear;
 
-		lookAround(piece, kWhichLoose, -0x80, 0x80, -8, 8);
+		lookAround(piece, kWhichLoose, -0x100, 0x100, -8, 8);
 
-		for (const Piece *cat = piece->near; cat; cat = cat->near) {
-			if (cat->type != kPartCat || ABS(cat->nearX) >= ABS(nearest))
-				continue;
-
-			nearest = cat->nearX;
-			piece->picture = 1;
-			piece->counter = 5;
+		for (const Piece *other = piece->near; other; other = other->near) {
+			if (other->type == kPartCat) {
+				if (ABS(other->nearX) <= 0x80 && ABS(other->nearX) < ABS(nearest))
+					nearest = other->nearX;
+			} else if (other->type == kPartCheese && ABS(other->nearX) < ABS(cheese)
+					   && (piece->x < other->x || other->x + piece->width < piece->x)) {
+				cheese = other->nearX;
+			}
 		}
 
-		if (piece->counter) {
+		// Getting away from a cat goes before getting at the cheese.
+		if (nearest == kNowhereNear && cheese != kNowhereNear)
+			nearest = -cheese;
+
+		if (nearest != kNowhereNear) {
+			piece->picture = 1;
+			piece->counter = 5;
 			piece->turned = nearest <= 0;
 			piece->x += piece->turned ? 3 : -3;
 		}
@@ -2455,6 +2620,363 @@ void Simulation::workMotor(Piece *piece) {
 
 	if (--piece->picture < 0)
 		piece->picture = 2;
+}
+
+void Simulation::swallow(Piece *piece) {
+	if (piece->type == kPartBalloon) {
+		piece->run = 1;
+		return;
+	}
+
+	piece->gone = piece->sucked = true;
+
+	if (piece->type == kPartMouse)
+		requestSound(kSoundMouse);
+}
+
+void Simulation::workVacuum(Piece *piece) {
+	if (!piece->run) {
+		if (piece->picture) {
+			piece->picture = (piece->picture < 5) ? piece->picture - 1 : 4;
+			place(piece);
+		}
+
+		return;
+	}
+
+	if (piece->picture == piece->lastPicture)
+		requestSound(kSoundVacuum);
+
+	if (++piece->picture == 9)
+		piece->picture = 5;
+
+	lookAround(piece, kWhichLoose, 0, 0, 0, 0x40);
+
+	const int middle = piece->middleX();
+	int pull = 0;
+
+	for (Piece *other = piece->near; other; other = other->near) {
+		if (other->y > piece->y + 0x2c) {
+			other->resting = false;
+
+			if (other->y < piece->y + 0x2f)
+				swallow(other);
+
+			if (other->vy > -0x400) {
+				pull = (throwFor(kSuctionPulls, other->type) * (0x50 - ABS(other->nearY))) >> 6;
+				other->vy -= pull;
+				limitSpeed(other);
+				other->vy = MAX(other->vy, -0x400);
+			}
+
+			// Once it is off the ground it is drawn in under the hose as well.
+			if (other->y != other->earlierY) {
+				const int from = middle - other->middleX();
+
+				if (other->type == kPartMel && other->picture < kMelFalls) {
+					other->picture = kMelFalls;
+					place(other);
+				}
+
+				if (from > 4) {
+					if (other->vx < 0x200)
+						other->vx = MIN(other->vx + (pull >> 1), 0x200);
+				} else if (from < -4) {
+					if (other->vx > -0x200)
+						other->vx = MAX(other->vx - (pull >> 1), -0x200);
+				} else if (other->vx > 0) {
+					other->vx = MAX(other->vx - (pull >> 1), 0);
+				} else {
+					other->vx = MIN(other->vx + (pull >> 1), 0);
+				}
+			}
+		}
+
+		if (other->type == kPartCandle)
+			other->heat = other->run = other->picture = 0;
+	}
+
+	place(piece);
+}
+
+void Simulation::landMel(Piece *mel, const Piece *other, int angle) {
+	if (mel->picture >= kMelFalls && mel->picture < kMelLands) {
+		if (other->type != kPartTrampoline && angle >= -0x4000 && angle < 0x4000) {
+			mel->picture = kMelLands;
+			mel->heat = mel->vy > kMelHurt;
+
+			if (angle == 0) {
+				mel->vy = 0;
+
+				if (other->type != kPartConveyor || !other->run)
+					mel->vx = 0;
+			}
+		}
+	} else if (mel->picture != kMelDown && (mel->turned ? angle < -0x2000 : angle > 0x2000)) {
+		mel->turned = !mel->turned;
+	} else {
+		return;
+	}
+
+	place(mel);
+}
+
+void Simulation::workMel(Piece *piece) {
+	if (piece->picture < kMelFalls) {
+		if (piece->y != piece->earlierY && ABS(piece->vy) > kMelTrips) {
+			piece->picture = kMelFalls;
+			requestSound(kSoundMelFalls);
+		} else {
+			if (++piece->picture == kMelFalls)
+				piece->picture = 0;
+
+			// A belt that is running takes him along instead.
+			if (!piece->hit || !piece->hit->run || piece->hit->type != kPartConveyor) {
+				const int stride = kMelSteps[piece->picture];
+
+				setAcross(piece, piece->x + (piece->turned ? -stride : stride));
+				piece->vx = 0;
+			}
+		}
+	} else if (piece->picture < kMelLands) {
+		if (++piece->picture == kMelLands)
+			piece->picture = kMelFalls;
+	} else if (piece->picture == kMelDown) {
+		return;
+	} else if (++piece->picture == kMelGetsUp && !piece->heat) {
+		piece->picture = 0;
+	}
+
+	place(piece);
+
+	if (piece->picture == kMelDown)
+		buildOutline(piece);
+}
+
+void Simulation::workMelHouse(Piece *piece) {
+	lookInBox(piece, kWhichLoose, 0x24, 0x26, 0x28, 0x32);
+
+	for (Piece *other = piece->near; other; other = other->near) {
+		if (other->type == kPartMel && other->picture < kMelFalls) {
+			piece->run = 1;
+			other->gone = other->home = true;
+		}
+	}
+
+	if (!piece->run)
+		return;
+
+	if (piece->picture == 1)
+		requestSound(kSoundHouse);
+
+	if (++piece->picture == 9)
+		piece->picture = 6;
+
+	place(piece);
+}
+
+bool Simulation::hitAlligator(Piece *mover, Piece *alligator) {
+	const int side = mover->hitSide;
+	const int at = mover->middleX() - alligator->x;
+	bool eats = false, swings = false, lifts = false;
+
+	if (mover->type == kPartMouse || mover->type == kPartMel) {
+		if (alligator->turned) {
+			eats = side == 1 || (side == 0 && at > 0x40);
+			lifts = side == 0 && at < 0x10;
+		} else {
+			eats = side == 3 || (side == 0 && at < 0x10);
+			lifts = side == 0 && at > 0x40;
+		}
+	} else if (side == 0) {
+		if (alligator->turned) {
+			swings = at > 0x36;
+			lifts = at < 0x10;
+		} else {
+			swings = at < 0x1a;
+			lifts = at > 0x40;
+		}
+	}
+
+	if (eats) {
+		alligator->picture = kAlligatorSwings;
+		alligator->heat = 1;
+		alligator->home = true;
+		mover->gone = mover->eaten = true;
+
+		if (mover->type == kPartMouse)
+			requestSound(kSoundMouse);
+
+		return false;
+	}
+
+	if (swings) {
+		alligator->picture = kAlligatorSwings;
+		mover->vx += alligator->turned ? -0x600 : 0x600;
+		mover->vy = -0x1600;
+		limitSpeed(mover);
+		return false;
+	}
+
+	if (lifts) {
+		mover->vy = -MAX(ABS(mover->vy), 0x600);
+		return false;
+	}
+
+	if (side == 2 && alligator->picture < kAlligatorSwings && mover->vy < -0x400)
+		alligator->picture = kAlligatorSwings;
+
+	return true;
+}
+
+void Simulation::workAlligator(Piece *piece) {
+	piece->picture++;
+
+	if (piece->picture == kAlligatorBlinks) {
+		piece->picture = 0;
+	} else if (piece->picture == kAlligatorChews) {
+		if (piece->heat)
+			requestSound(kSoundAlligator);
+		else
+			piece->picture = 0;
+	} else if (piece->picture == kAlligatorDone) {
+		piece->picture = piece->heat = 0;
+	}
+
+	place(piece);
+
+	if (piece->picture != kAlligatorHits)
+		return;
+
+	const int left = piece->turned ? 0x40 : 0;
+
+	lookInBox(piece, kWhichFixed, left, left + 0x10, -0x11, 0);
+
+	for (Piece *other = piece->near; other; other = other->near) {
+		const int at = piece->x + left + 8 - other->x;
+
+		switch (other->type) {
+		case kPartTeeter:
+			if (other->picture == kTeeterLeftDown && at < 0x1a)
+				other->run = 1;
+			else if (other->picture == kTeeterRightDown && at > 0x36)
+				other->run = -1;
+			break;
+
+		case kPartMouseCage:
+			startCage(other);
+			break;
+
+		case kPartFishbowl:
+			breakBowl(other);
+			break;
+
+		case kPartBellows:
+			if (!other->picture && (other->turned ? at > 0x14 : at < 0x24))
+				other->run = 1;
+			break;
+
+		case kPartOutlet:
+			if (other->picture >= 4 && at > -2 && at < 0x14)
+				flipSwitch(other);
+			break;
+
+		case kPartScissors:
+			if (!other->picture && (other->turned ? at > 0x12 : at < 0x18))
+				other->run = 1;
+			break;
+
+		default:
+			break;
+		}
+	}
+}
+
+void Simulation::workTeapot(Piece *piece) {
+	if (piece->run) {
+		if (piece->heat < kTeapotBoils && !piece->picture)
+			piece->heat++;
+		else
+			piece->heat = kTeapotHot;
+
+		if (piece->heat == kTeapotHot) {
+			if (++piece->picture == kSteamOver)
+				piece->picture = kSteamStarts;
+
+			place(piece);
+		}
+
+		piece->run = 0;
+	} else if (piece->picture) {
+		if (piece->heat)
+			piece->heat--;
+
+		if (!piece->heat)
+			piece->picture = 0;
+		else if (++piece->picture == kSteamOver)
+			piece->picture = kSteamStarts;
+
+		place(piece);
+	}
+
+	if (piece->picture < kSteamStarts)
+		return;
+
+	if (piece->picture == piece->lastPicture)
+		requestSound(kSoundKettle);
+
+	// It is pushed back by its own steam.
+	if (piece->turned) {
+		if (piece->vx > -0x100)
+			piece->vx -= 0x20;
+
+		lookInBox(piece, kWhichBoth, 0x1e, 0x4b, -0x23, 0);
+	} else {
+		if (piece->vx < 0x100)
+			piece->vx += 0x20;
+
+		lookInBox(piece, kWhichBoth, -0x2d, 0, -0x23, 0);
+	}
+
+	for (Piece *other = piece->near; other; other = other->near) {
+		if (other->loose) {
+			const int push = throwFor(kSteamPushes, other->type);
+
+			if (piece->turned) {
+				if (other->vx < 0x600)
+					other->vx += push;
+			} else if (other->vx > -0x600) {
+				other->vx -= push;
+			}
+
+			if (other->vy > -0x600)
+				other->vy -= push;
+
+			limitSpeed(other);
+
+			if (other->type == kPartCandle)
+				other->heat = other->run = other->picture = 0;
+		} else if (other->type == kPartWindmill) {
+			other->run = 1;
+			other->heat = kWindmillTurns;
+		} else if (other->type == kPartMouseCage) {
+			startCage(other);
+		}
+	}
+}
+
+void Simulation::workBumper(Piece *piece) {
+	if (piece->run) {
+		requestSound(kSoundBumper);
+		piece->picture = 1;
+		piece->run = 0;
+	} else if (piece->picture) {
+		piece->picture = 0;
+	} else {
+		return;
+	}
+
+	place(piece);
 }
 
 } // End of namespace Tim

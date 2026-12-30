@@ -89,7 +89,7 @@ static const int kFurthestAcross = 565;
 static const int kFurthestDown = 357;
 
 TimEngine::TimEngine(OSystem *syst, const TimGameDescription *gameDesc) :
-		Engine(syst), _gameDescription(gameDesc), _archive(nullptr), _renderer(nullptr),
+		Engine(syst), _gameDescription(gameDesc), _archive(nullptr), _evenMore(false), _renderer(nullptr),
 		_level(nullptr), _playingMusic(0), _icons(nullptr), _scorePanels(nullptr), _scoreDigits(nullptr),
 		_controlPanel(nullptr), _pointerArt(nullptr), _boardArt(nullptr), _menuArt(nullptr),
 		_font(nullptr), _panels(nullptr), _transparentColor(0), _backgroundColor(0),
@@ -140,6 +140,9 @@ bool TimEngine::loadArchive() {
 	// Make the archive visible to Common::File so the debugger and any future
 	// sound code can reach its members by name.
 	SearchMan.add("tim-archive", _archive, 0, false);
+
+	// The Even More Incredible Machine is the one with this many puzzles.
+	_evenMore = _archive->hasFile("L160.LEV");
 
 	return true;
 }
@@ -259,7 +262,8 @@ void TimEngine::findLevels() {
 		const Common::String name = (*it)->getFileName();
 
 		// Puzzles use .LEV; saved machines use .TIM and, in TIM2, .GKC.
-		if (name.hasSuffixIgnoreCase(".LEV"))
+		// One of them has a second version that no release ever shows.
+		if (name.hasSuffixIgnoreCase(".LEV") && !name.equalsIgnoreCase("NL17.LEV"))
 			_levelNames.push_back(name);
 	}
 
@@ -1332,7 +1336,7 @@ bool TimEngine::placementFits(const Part &part, int x, int y) {
 	for (uint i = 0; i < parts.size(); i++)
 		parts[i].unjoin();
 
-	return Simulation::lastFits(*_renderer, *_level, parts);
+	return Simulation::lastFits(*_renderer, *_level, parts, _evenMore);
 }
 
 void TimEngine::placeHeldPart(int x, int y) {
@@ -1553,7 +1557,7 @@ void TimEngine::startMachine() {
 			leftOver = true;
 	}
 
-	_simulation.build(*_renderer, *_level, _parts, puzzle(), leftOver);
+	_simulation.build(*_renderer, *_level, _parts, puzzle(), leftOver, _evenMore);
 	_mode = kModeRun;
 	_heldSlot = -1;
 	_beltFrom = -1;

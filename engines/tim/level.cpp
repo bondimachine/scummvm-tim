@@ -83,6 +83,8 @@ bool isBallType(uint16 type) {
 	case 28: // baseball
 	case 43: // cannonball
 	case 44: // tennis ball
+	case kPartSuperBall:
+	case kPartEightBall:
 		return true;
 	default:
 		return false;
@@ -101,8 +103,12 @@ bool isMovableType(uint16 type) {
 	case kPartMouse:
 	case kPartCandle:
 	case kPartLooseEnd:
+	case kPartCheese:
+	case kPartMel:
+	case kPartTeapot:
 	case kPartTitleWord:
 	case kPartCredit:
+	case kPartTitleBall:
 		return true;
 	default:
 		return isBallType(type);

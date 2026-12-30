@@ -19,6 +19,7 @@
  *
  */
 
+#include "common/rect.h"
 #include "common/util.h"
 
 #include "tim/level.h"
@@ -43,7 +44,11 @@ enum Want {
 enum {
 	kOwn = 1,     ///< only what came with the puzzle
 	kGone = 2,    ///< it has been used up, burst or eaten
-	kRiding = 4   ///< it is in a bucket
+	kRiding = 4,  ///< it is in a bucket
+	kHome = 8,    ///< it is Mel and has got home, or something that got what it was after
+	kEaten = 16,
+	kSucked = 32,
+	kPunched = 64
 };
 
 static const int kAnything = 0x7fff;
@@ -159,11 +164,62 @@ static const Clause kClauses[] = {
 	{84, kEvery, kPartBucket, 0, ACROSS, FROM(5000), ANY_PICTURE},
 	{85, kSome, kPartBirdcage, 0, 438, 448, AT(264), ANY_PICTURE},
 	{86, kSome, kPartMouse, 0, 411, 460, AT(301), ANY_PICTURE},
-	{87, kEvery, kPartRocket, 0, ACROSS, UP_TO(-48), ANY_PICTURE}
+	{87, kEvery, kPartRocket, 0, ACROSS, UP_TO(-48), ANY_PICTURE},
+	{89, kEvery, kPartAlligator, kHome, ANYWHERE, ANY_PICTURE},
+	{90, kEvery, kPartBalloon, kOwn | kGone, ANYWHERE, ANY_PICTURE},
+	{91, kEvery, kPartTennisBall, kRiding, UP_TO(76), DOWN, ANY_PICTURE},
+	{92, kEvery, kPartBaseball, 0, ACROSS, FROM(368), ANY_PICTURE},
+	{93, kEvery, kPartCat, kPunched, ANYWHERE, ANY_PICTURE},
+	{94, kEvery, kPartMouse, kEaten, ANYWHERE, ANY_PICTURE},
+	{96, kSome, kPartCannonball, 0, ACROSS, FROM(369), ANY_PICTURE},
+	{98, kEvery, kPartBalloon, kOwn | kGone, ANYWHERE, ANY_PICTURE},
+	{99, kSome, kPartCannonball, 0, ANYWHERE, ANY_PICTURE},
+	{99, kEvery, kPartCannonball, 0, ACROSS, UP_TO(-8), ANY_PICTURE},
+	{100, kEvery, kPartFishbowl, 0, ANYWHERE, FROM(11)},
+	{104, kSome, kPartCannonball, 0, ANYWHERE, ANY_PICTURE},
+	{104, kEvery, kPartCannonball, kRiding, ANYWHERE, ANY_PICTURE},
+	{108, kEvery, kPartFishbowl, 0, ANYWHERE, FROM(11)},
+	{109, kEvery, kPartWindmill, 0, ANYWHERE, AT(3)},
+	{110, kEvery, kPartMouse, 0, ACROSS, FROM(368), ANY_PICTURE},
+	{111, kEvery, kPartRocket, 0, ACROSS, UP_TO(-48), ANY_PICTURE},
+	{111, kEvery, kPartFishbowl, kPunched, ANYWHERE, ANY_PICTURE},
+	{114, kEvery, kPartTennisBall, kSucked, ANYWHERE, ANY_PICTURE},
+	{116, kSome, kPartBasketball, 0, 422, 462, AT(88), ANY_PICTURE},
+	{118, kEvery, kPartBasketball, kRiding, ANYWHERE, ANY_PICTURE},
+	{121, kEvery, kPartRocket, 0, ACROSS, UP_TO(-48), ANY_PICTURE},
+	{122, kSome, kPartBowlingBall, 0, ACROSS, FROM(369), ANY_PICTURE},
+	{124, kEvery, kPartRocket, 0, ACROSS, UP_TO(-48), ANY_PICTURE},
+	{125, kSome, kPartMouse, 0, 404, 420, FROM(314), ANY_PICTURE},
+	{126, kEvery, kPartCannon, 0, ANYWHERE, AT(11)},
+	{127, kEvery, kPartMouse, kSucked, ANYWHERE, ANY_PICTURE},
+	{128, kEvery, kPartRocket, 0, ACROSS, UP_TO(-48), ANY_PICTURE},
+	{129, kEvery, kPartBalloon, 0, ACROSS, UP_TO(0), AT(0)},
+	{130, kEvery, kPartCannon, 0, ANYWHERE, AT(11)},
+	{131, kEvery, kPartRocket, 0, ACROSS, UP_TO(-48), ANY_PICTURE},
+	{132, kEvery, kPartRocket, 0, ACROSS, UP_TO(-48), ANY_PICTURE},
+	{133, kSome, kPartBasketball, 0, 470, 492, 212, 226, ANY_PICTURE},
+	{134, kSome, kPartBowlingBall, 0, 454, 506, AT(296), ANY_PICTURE},
+	{135, kEvery, kPartBaseball, kRiding, ANYWHERE, ANY_PICTURE},
+	{139, kEvery, kPartFishbowl, 0, ANYWHERE, FROM(11)},
+	{141, kEvery, kPartAlligator, kHome, ANYWHERE, ANY_PICTURE},
+	{143, kEvery, kPartRocket, 0, ACROSS, UP_TO(-48), ANY_PICTURE},
+	{148, kEvery, kPartRocket, 0, ACROSS, UP_TO(-48), ANY_PICTURE},
+	{150, kEvery, kPartTeapot, 0, ANYWHERE, FROM(6)},
+	{151, kSome, kPartBasketball, 0, 86, 186, 306, 316, ANY_PICTURE},
+	{152, kSome, kPartBalloon, 0, 440, 492, 242, 288, ANY_PICTURE},
+	{155, kEvery, kPartMouse, 0, 10, 140, 246, 320, ANY_PICTURE},
+	{156, kEvery, kPartMelHouse, 0, ANYWHERE, FROM(6)},
+	{157, kEvery, kPartRocket, 0, ACROSS, UP_TO(-48), ANY_PICTURE},
+	{158, kEvery, kPartRocket, 0, ACROSS, UP_TO(-48), ANY_PICTURE},
+	{159, kEvery, kPartRocket, 0, ACROSS, UP_TO(-48), ANY_PICTURE}
 };
 
 static bool fits(const Clause &clause, const Piece &piece) {
 	if (((clause.flags & kGone) && !piece.gone) || ((clause.flags & kRiding) && !piece.riding))
+		return false;
+
+	if (((clause.flags & kHome) && !piece.home) || ((clause.flags & kEaten) && !piece.eaten)
+		|| ((clause.flags & kSucked) && !piece.sucked) || ((clause.flags & kPunched) && !piece.punched))
 		return false;
 
 	return piece.x >= clause.left && piece.x <= clause.right && piece.y >= clause.top
@@ -179,6 +235,44 @@ static const uint32 kLongEnough = 307;
 /** How many steps gears, monkeys and mice have to keep going for. */
 static const int kKeepsGoing = 12;
 static const int kMiceKeepGoing = 4;
+
+/** And how long some of the later puzzles want things to go on. */
+static const int kMelIsHome = 8;
+static const int kStaysInside = 90;
+static const int kBouncesOff = 4;
+static const uint32 kMiceRunAbout = 120;
+
+bool Simulation::lasts(bool holds, int steps) {
+	_goalCount = holds ? _goalCount + 1 : 0;
+	return _goalCount > steps;
+}
+
+bool Simulation::allInside(uint16 type, const Common::Rect &room) const {
+	for (const Piece *piece = _loose; piece; piece = piece->next) {
+		if (piece->type == type && !room.contains(piece->x, piece->y))
+			return false;
+	}
+
+	return true;
+}
+
+int Simulation::wallLeft(int &whole) const {
+	int left = 0;
+
+	whole = 0;
+
+	for (const Piece *piece = _fixed; piece; piece = piece->next) {
+		if (piece->type != kPartBrickWall)
+			continue;
+
+		whole += MAX(piece->fullWidth, piece->fullHeight);
+
+		if (!piece->gone && piece->width && piece->height)
+			left += MAX(piece->width, piece->height);
+	}
+
+	return left;
+}
 
 bool Simulation::solved() {
 	bool holds = true;
@@ -404,6 +498,186 @@ bool Simulation::solvedSpecially(bool holds, bool listed) {
 		for (const Piece *piece = _loose; piece; piece = piece->next)
 			count += (piece->type == kPartCannonball) ? 1 : 0;
 		return count == 2;
+
+	case 88:
+		// One of them getting home will do.
+		for (const Piece *piece = _loose; piece; piece = piece->next)
+			count += (piece->type == kPartMel && piece->home) ? 1 : 0;
+		return lasts(count > 0, kMelIsHome);
+
+	case 95:
+	case 102:
+	case 120:
+	case 144:
+	case 146:
+	case 149:
+	case 154:
+	case 160:
+		for (const Piece *piece = _loose; piece; piece = piece->next)
+			count += (piece->type == kPartMel && !piece->home) ? 1 : 0;
+		return lasts(!count, kMelIsHome);
+
+	case 97:
+		for (const Piece *piece = _loose; piece; piece = piece->next) {
+			if (piece->type == kPartMouse && (piece->x == piece->earlierX || piece->y == piece->earlierY
+											  || piece->y > 358))
+				return false;
+		}
+		return _steps >= kMiceRunAbout;
+
+	case 101: {
+		int whole;
+		const int left = wallLeft(whole);
+
+		return !left || whole / left >= 3;
+	}
+
+	case 103:
+		for (const Piece *piece = _loose; piece; piece = piece->next) {
+			if (piece->type == kPartMouse && piece->x >= 30 && piece->x <= 102 && piece->y >= 216
+				&& piece->y <= 290)
+				count++;
+		}
+		return count >= 6;
+
+	case 105:
+		for (const Piece *piece = _fixed; piece; piece = piece->next) {
+			if ((piece->type == kPartMouseCage && !piece->run)
+				|| (piece->type == kPartFishbowl && piece->picture >= 11))
+				count++;
+		}
+		return lasts(!count, kMiceKeepGoing);
+
+	case 106:
+		for (const Piece *piece = _loose; piece; piece = piece->next) {
+			if (piece->type == kPartBucket && piece->y - 32 > piece->startY)
+				return true;
+		}
+		return false;
+
+	case 107:
+		for (const Piece *piece = _loose; piece; piece = piece->next) {
+			if (piece->type == kPartBirdcage && piece->y + 16 >= piece->startY)
+				return false;
+		}
+		return true;
+
+	case 112:
+		return lasts(allInside(kPartEightBall, Common::Rect(6, 20, 83, 69)), kStaysInside);
+
+	case 113:
+		for (const Piece *piece = first(kWhichBoth); piece; piece = after(piece, kWhichBoth)) {
+			if (piece->type == kPartBowlingBall && piece->metFixed && piece->hit && piece->hit->type == kPartMonkey)
+				_goalCount = 1; // one of them has been set off by a ball
+			else if (piece->type == kPartMonkey && piece->picture < 5)
+				holds = false;
+		}
+		return holds && _goalCount;
+
+	case 115:
+		for (const Piece *piece = _loose; piece; piece = piece->next) {
+			if (piece->type == kPartBaseball && (piece->x < -8 || piece->x > 560 || piece->y >= 358))
+				return true;
+		}
+		return false;
+
+	case 117:
+		for (const Piece *piece = _fixed; piece; piece = piece->next) {
+			if ((piece->type == kPartGear && piece->picture == piece->earlierPicture)
+				|| (piece->type == kPartFlashlight && !piece->picture))
+				count++;
+		}
+
+		_goalCount += count ? 0 : 1;
+		return _goalCount > kKeepsGoing;
+
+	case 119:
+		for (const Piece *piece = _loose; piece; piece = piece->next) {
+			if (piece->type == kPartBalloon && !piece->gone && piece->y > 176)
+				return false;
+		}
+		return true;
+
+	case 123:
+		for (const Piece *piece = _fixed; piece; piece = piece->next) {
+			if (piece->type == kPartMonkey && (piece->picture < 1 || piece->picture > 4))
+				return _goalCount != 0;
+		}
+		return ++_goalCount > kKeepsGoing;
+
+	case 136: {
+		int whole;
+
+		return !wallLeft(whole);
+	}
+
+	case 137:
+		return lasts(allInside(kPartSuperBall, Common::Rect(6, 50, 193, 167)), kStaysInside);
+
+	case 138: {
+		const Piece *bumper = _fixed;
+
+		while (bumper && bumper->type != kPartBumper)
+			bumper = bumper->next;
+
+		_hasRun.resize(2);
+
+		if (!_steps)
+			_hasRun[0] = _hasRun[1] = false;
+
+		for (const Piece *piece = _loose; piece; piece = piece->next) {
+			if (piece->type == kPartCannonball && piece->metFixed && piece->hit && piece->hit->type == kPartBumper)
+				_hasRun[piece->hit == bumper ? 0 : 1] = true;
+		}
+		return lasts(_hasRun[0] && _hasRun[1], kBouncesOff);
+	}
+
+	case 140: {
+		// A ball on every floor there is, all of them at once.
+		static const int floors[] = {24, 120, 200, 232, 312};
+		uint found = 0;
+
+		for (const Piece *piece = _loose; piece; piece = piece->next) {
+			if (!isBallType(piece->type) || piece->type == kPartSuperBall || piece->type == kPartEightBall)
+				continue;
+
+			for (uint i = 0; i < ARRAYSIZE(floors); i++)
+				found |= (piece->y + piece->height == floors[i]) ? 1 << i : 0;
+		}
+		return found == 31;
+	}
+
+	case 142:
+		for (const Piece *piece = _loose; piece; piece = piece->next) {
+			const bool moved = piece->x != piece->earlierX || piece->y != piece->earlierY;
+
+			if (piece->type == kPartBalloon && (piece->picture || (moved && piece->y > -24 && piece->y < 358)))
+				return false;
+		}
+		return true;
+
+	case 145:
+		for (const Piece *piece = _loose; piece; piece = piece->next) {
+			if (piece->type == kPartBalloon && !piece->picture
+				&& ((piece->x > 0 && piece->x < 560) || piece->y > -44))
+				return false;
+		}
+		return true;
+
+	case 147:
+		for (const Piece *piece = _fixed; piece; piece = piece->next) {
+			if (piece->type == kPartWoodWall && piece->x >= 456 && !piece->gone && piece->width && piece->height)
+				return false;
+		}
+		return true;
+
+	case 153:
+		for (const Piece *piece = _loose; piece; piece = piece->next) {
+			if (piece->type == kPartBasketball && (piece->x < -32 || piece->x > 558 || piece->y < -32
+												   || piece->y > 358))
+				return true;
+		}
+		return false;
 
 	default:
 		return listed;
