@@ -42,7 +42,7 @@ python3 devtools/tim/timorig.py sheet /tmp/sheet.png /tmp/solved/f0{00,20,40}.pn
 | `--solution` | places the drawer pieces that have somewhere to go; the rest stay in the drawer |
 | `--put N,X,Y` | sets where part N goes, in the file's coordinates (8 less than on screen) |
 | `--move N,DX,DY` | moves part N from where it is |
-| `--flip N` | turns part N to face the other way |
+| `--flip N` | turns part N to face the other way; a see-saw gets its other end down |
 | `--belt N,A,B` | strings belt N between parts A and B |
 | `--wait S` | runs for S seconds before the first picture |
 | `--gap S` | runs for S seconds between pictures; `0.004` catches every tick |
@@ -56,6 +56,14 @@ missing, and which way a piece faces is not recorded. Level 1 in full is:
 ```bash
 python3 devtools/tim/timorig.py run 1 --out /tmp/level1 --solution \
     --put 17,168,264 --belt 14,19,8 --belt 15,17,9 --belt 16,18,2
+```
+
+And level 4, whose three lower see-saws are recorded too high:
+
+```bash
+python3 devtools/tim/timorig.py run 4 --out /tmp/level4 --solution \
+    --put 31,72,264 --put 32,184,264 --put 33,296,264 \
+    --flip 31 --flip 32 --flip 33
 ```
 
 ## Running the same thing in the ScummVM engine

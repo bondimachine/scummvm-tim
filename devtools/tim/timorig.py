@@ -11,6 +11,7 @@ import subprocess, sys, tempfile, time
 PART_SIZE = 48
 EXTRA = {7: 8, 8: 4, 10: 6, 76: 6, 87: 12}   # part type -> extra bytes
 FLIP_H = 0x10
+TEETER = 3
 
 
 def link_fields(part):
@@ -312,7 +313,10 @@ def edit(level, args):
     if args.solution:
         level.place_drawer()
     for number in args.flip:
-        struct.pack_into('<H', parts[number], 4, struct.unpack_from('<H', parts[number], 4)[0] ^ FLIP_H)
+        # A see-saw is not mirrored: the game keeps which end is down, 0 or 2.
+        teeter = struct.unpack_from('<H', parts[number])[0] == TEETER
+        offset, change = (8, 2) if teeter else (4, FLIP_H)
+        struct.pack_into('<H', parts[number], offset, struct.unpack_from('<H', parts[number], offset)[0] ^ change)
     for spec in args.move:
         number, dx, dy = map(int, spec.split(','))
         x, y = struct.unpack_from('<2h', parts[number], 20)
