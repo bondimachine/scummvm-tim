@@ -29,6 +29,7 @@
 
 namespace Common {
 class SeekableReadStream;
+class WriteStream;
 }
 
 namespace Tim {
@@ -97,6 +98,9 @@ enum PartType {
 	kPartPipeWall = 46,
 	kPartWoodWall = 48,
 	kPartLooseEnd = 49,   ///< of a rope that has been cut
+	kPartTitleWord = 55,  ///< only in the title and the credits, as the next two
+	kPartTitlePlate = 56,
+	kPartCredit = 57,
 	kPartDirtWall = 60,
 	kPartSteelCable = 76,
 	kPartProgrammableBall = 87
@@ -234,6 +238,9 @@ struct Part {
 	int16 connected2;
 	PartPlacement placement;
 
+	/** On one out of the parts bin, its place there, or -1. */
+	int16 binSlot;
+
 	Part();
 
 	bool isWall() const {
@@ -252,6 +259,9 @@ struct Part {
 
 	/** Which side of a pulley the rope to a neighbour leaves from. */
 	uint ropeSide(uint neighbour) const { return ropeNeighbourA == (int)neighbour ? 1 : 0; }
+
+	/** Whether one that was read from a file, along with some others, will do. */
+	bool makesSense(uint numParts) const;
 
 	bool isLink() const { return isLinkType(type); }
 
@@ -325,6 +335,21 @@ public:
 
 	/** Parse a level, returning false if the format is not understood. */
 	bool load(Common::SeekableReadStream &stream);
+
+	/** Start on an empty board, and list everything there is to put on it. */
+	void startFreeform(Common::Array<Part> &kinds);
+
+	/** Read a machine the player built, or write one that the game can read. */
+	bool loadMachine(Common::SeekableReadStream &stream);
+	void saveMachine(Common::WriteStream &stream, const Common::Array<Part> &parts) const;
+
+	void setAirPressure(int16 airPressure) { _airPressure = airPressure; }
+	void setGravity(int16 gravity) { _gravity = gravity; }
+	void setMusic(uint16 music) { _music = music; }
+	void setOrigin(int16 x, int16 y) {
+		_originX = x;
+		_originY = y;
+	}
 
 	LevelFormat format() const { return _format; }
 	const Common::String &title() const { return _title; }

@@ -28,6 +28,14 @@
 namespace Tim {
 
 /**
+ * Decompress a block packed with Dynamix's compression method one, which only
+ * gathers up bytes that repeat. The game's letters are kept this way.
+ *
+ * @returns the number of bytes actually produced.
+ */
+uint32 decompressRle(byte *dest, uint32 destSize, const byte *src, uint32 srcSize);
+
+/**
  * Decompress a block packed with Dynamix's compression method two.
  *
  * Adaptive LZW with a dictionary that grows from nine bits to twelve. The

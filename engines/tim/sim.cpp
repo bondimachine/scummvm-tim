@@ -287,7 +287,7 @@ void Simulation::build(Renderer &renderer, const Level &level, const Common::Arr
 		piece->solidWidth = part.width2;
 		piece->solidHeight = part.height2;
 
-		if (part.isPulley()) {
+		if (part.isPulley() || part.type == kPartTitleWord || part.type == kPartCredit) {
 			piece->tieX[0] = part.ropeAnchorX;
 			piece->tieY[0] = part.ropeAnchorY;
 			piece->tieX[1] = part.ropeAnchorX2;
@@ -456,10 +456,12 @@ void Simulation::ropeRuns(Common::Array<RopeRun> &runs) const {
 		RopeRun &start = runs[first];
 		RopeRun &stop = runs.back();
 
-		start.knot1 = true;
-		stop.knot2 = true;
-		start.sag = rope.allowed[0] - notedRun(&rope, 0);
+		// The end that was cut off has no knot. If there are no pulleys it is
+		// all one, and what counts is what there is from the first end.
+		start.knot1 = rope.end[0]->type != kPartLooseEnd;
+		stop.knot2 = rope.end[1]->type != kPartLooseEnd;
 		stop.sag = rope.allowed[1] - notedRun(&rope, 1);
+		start.sag = rope.allowed[0] - notedRun(&rope, 0);
 	}
 }
 
@@ -557,6 +559,24 @@ void Simulation::buildOutline(Piece *piece) const {
 	case kPartWoodWall:
 	case kPartDirtWall:
 		boxOutline(piece, piece->width - 1, piece->height - 1);
+		return;
+
+	case kPartTitleWord:
+		boxOutline(piece, 84, piece->height - 1);
+		return;
+
+	case kPartCredit:
+		// A couple of them are not quite as large as their pictures.
+		if (piece->picture == 8) {
+			boxOutline(piece, 105, piece->height - 1);
+			piece->outline[0].y = piece->outline[1].y = 10;
+			setAngles(piece, 4);
+		} else {
+			boxOutline(piece, piece->width - 1, piece->picture ? piece->height - 1 : 1);
+		}
+
+		piece->tieX[0] = piece->width / 2;
+		piece->tieY[0] = 0;
 		return;
 
 	case kPartOutlet:
@@ -957,6 +977,15 @@ void Simulation::noteMoves() {
 
 void Simulation::work(Piece *piece) {
 	switch (piece->type) {
+	case kPartCredit:
+		// One of them is put right when something knocks it.
+		if (piece->picture == 1 && piece->vx) {
+			piece->picture = 3;
+			place(piece);
+			buildOutline(piece);
+			requestSound(kSoundSpring);
+		}
+		break;
 	case kPartTeeter:
 		workTeeter(piece);
 		break;

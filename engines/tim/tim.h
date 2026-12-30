@@ -42,22 +42,38 @@ namespace Tim {
 
 class Bitmap;
 class Console;
+class GameFont;
+class Panels;
 class Renderer;
 class TimArchive;
 
-/** The Incredible Machine ran in 640x480 with a sixteen colour palette. */
+/** The game draws in sixteen colours, on this much of the screen. */
 static const int kScreenWidth = 640;
-static const int kScreenHeight = 480;
+static const int kScreenHeight = 448;
 
 /**
- * Screen furniture, laid out the way the original game does it: the puzzle
+ * Screen furniture, laid out the way the original game does it: the board
  * fills the top left, the parts bin is a column down the right hand side, and
  * the score and bonus panels run along the bottom.
  */
-static const int kScoreHeight = 69; ///< the height of SCORE1.BMP
-static const int kBinWidth = 64;
-static const int kPlayfieldWidth = kScreenWidth - kBinWidth;
-static const int kPlayfieldHeight = kScreenHeight - kScoreHeight;
+static const int kPlayfieldWidth = 568;  ///< up to where the column begins
+static const int kPlayfieldHeight = 360; ///< up to the frame along the bottom
+static const int kBoardWidth = 576;      ///< what is drawn, for the frame to go over
+static const int kBoardHeight = 368;
+static const int kScoreTop = 368;
+
+/** How many kinds of part the bin shows at a time. */
+static const uint kBinRows = 5;
+
+/** The puzzles that a page of the list has, and the machines in the other. */
+static const uint kPuzzleRows = 21;
+static const uint kFileRows = 12;
+
+/** How long each half of a step of the original takes, in milliseconds. */
+static const uint kTickLength = 17;
+
+/** How far apart the numbers are on the wheels that show the points. */
+static const int kDigitHeight = 21;
 
 /** One kind of part waiting in the bin, and how many of it are left. */
 struct BinSlot {
@@ -68,8 +84,53 @@ struct BinSlot {
 	BinSlot() : count(0), image(nullptr) {}
 };
 
-/** Height of the strip at the top of the bin column holding the controls. */
-static const int kBinHeaderHeight = 42;
+/** Which of the game's screens is up. */
+enum View {
+	kViewIntro = 0, ///< the title and the credits
+	kViewBoard,     ///< the machine itself
+	kViewPanel,     ///< the control panel, with what the puzzle wants
+	kViewSelect,    ///< the list of puzzles
+	kViewFiles      ///< the list of machines the player has kept
+};
+
+/** What is asked or told in a box over whatever is on the screen. */
+enum DialogKind {
+	kDialogNone = 0,
+	kDialogMessage,
+	kDialogQuestion,
+	kDialogCompleted
+};
+
+/** What a question is about, and so what an answer to it does. */
+enum Question {
+	kAskNothing = 0,
+	kAskFreeform,
+	kAskLeaveFreeform,
+	kAskRestart,
+	kAskQuit,
+	kAskReplay,
+	kAskOverwrite
+};
+
+struct Dialog {
+	DialogKind kind;
+	Question about;
+	Common::String title;
+	Common::String text;
+	Common::String first;  ///< what its buttons say
+	Common::String second;
+
+	Dialog() : kind(kDialogNone), about(kAskNothing) {}
+};
+
+/** Points that go down, on wheels that turn to show it. */
+struct Bonus {
+	uint points;
+	int turn; ///< how far the wheel is on its way to the next one
+
+	Bonus() : points(0), turn(0) {}
+	void step();
+};
 
 /** What the player is doing right now. */
 enum GameMode {
@@ -91,24 +152,42 @@ enum PartTool {
 	kToolFlipHoriz,
 	kToolFlipVert,
 	kToolSizeLeft,
-	kToolSizeRight
+	kToolSizeRight,
+	kToolSizeUp,
+	kToolSizeDown
 };
 
 /** What the player is dragging, if anything. */
 enum DragMode {
 	kDragNothing = 0,
 	kDragMove,      ///< carrying a part to a new place
-	kDragSizeLeft,  ///< stretching a part by its near end
-	kDragSizeRight  ///< stretching a part by its far end
+	kDragSize       ///< stretching a part by one of its ends
 };
 
-/** The controls the player can press, and what the pointer is over. */
+/** The controls the player can press, on any of the screens. */
 enum Button {
 	kButtonNone = 0,
+	kButtonRun,        ///< the picture over the bin
+	kButtonBinBack,
+	kButtonBinForward,
 	kButtonPlay,
-	kButtonStop,
-	kButtonReplay,
-	kButtonAdvance
+	kButtonVolumeUp,
+	kButtonVolumeDown,
+	kButtonRestart,
+	kButtonQuit,
+	kButtonSelect,
+	kButtonFreeform,
+	kButtonLoad,
+	kButtonSave,
+	kButtonGravity,
+	kButtonAir,
+	kButtonListUp,
+	kButtonListDown,
+	kButtonAccept,
+	kButtonCancel,
+	kButtonFirst,      ///< of the ones in a dialog
+	kButtonSecond,
+	kButtonCount
 };
 
 class TimEngine : public Engine {
@@ -117,6 +196,13 @@ public:
 	~TimEngine() override;
 
 	Common::Error run() override;
+
+	bool hasFeature(EngineFeature f) const override;
+	bool canLoadGameStateCurrently(Common::U32String *msg = nullptr) override;
+	bool canSaveGameStateCurrently(Common::U32String *msg = nullptr) override;
+	Common::Error loadGameStream(Common::SeekableReadStream *stream) override;
+	Common::Error saveGameStream(Common::WriteStream *stream, bool isAutosave = false) override;
+	void syncSoundSettings() override;
 
 	GameId getGameId() const { return _gameDescription->gameId; }
 	const char *getGameStringId() const { return _gameDescription->desc.gameId; }
@@ -138,10 +224,14 @@ public:
 private:
 	bool loadArchive();
 	bool loadGamePalette();
+	bool loadFont();
 	void findLevels();
+	void loadPasswords();
 
 	/** Start whichever track the puzzle on screen asks for. */
 	void playLevelMusic();
+	void startMusic(uint16 track);
+	void playMachineSounds();
 
 public:
 	/** Play one sound from the bank, whether it is notes or a recording. */
@@ -154,26 +244,78 @@ private:
 
 	bool loadInterfaceArt();
 
+	// Going from one screen to another
+	void setView(View view);
+	void openPanel();
+	void openSelect();
+	void openFiles(bool saving);
+	void choosePuzzle(uint index);
+	void enterFreeform();
+
 	// Controls
-	Common::Rect playButtonRect() const;
-	Common::Rect stopButtonRect() const;
-	Common::Rect dialogRect() const;
-	Common::Rect replayButtonRect() const;
-	Common::Rect advanceButtonRect() const;
+	Common::Rect buttonRect(Button button) const;
+	bool buttonShows(Button button) const;
 	Button buttonAt(int x, int y) const;
 	void pressButton(Button button);
+	void repeatButton();
+	void moveSlider(Button slider);
+	void handlePanelClick();
+	void handleKey(const Common::KeyState &key);
+	void typeKey(const Common::KeyState &key, Common::String &typed, uint most);
+
+	/** What it takes to get everything the player has in hand back. */
+	void emptyHands();
+
+	// What is asked and told
+	void tell(const char *title, const char *text);
+	void ask(Question about, const char *title, const char *text, const char *first = "YES",
+			 const char *second = "NO");
+	void answer(bool first);
+	void askToReplay();
+	void solved();
+
+	// Points and passwords
+	uint puzzle() const;
+	void unlock(uint puzzle);
+	void tryPassword();
+
+	/** What the game's own volume control is at, out of six. */
+	int volume() const;
+	void setVolume(int volume);
+
+	// Machines the player keeps
+	Common::String machineFile(const Common::String &name) const;
+	void listMachines();
+	void acceptFile();
+	void loadMachineFile(const Common::String &name);
+	void saveMachineFile(const Common::String &name);
+
+	/** One step of whatever is on the screen, at the pace of the original. */
+	void step();
+
+	// The title and the credits
+	void startIntro();
+	void endIntro();
+	void nextIntro();
+	bool loadScene(const char *name);
+	void stepIntro();
+	void drawIntro();
+	void setBrightness(uint brightness);
 
 	// Building
 	int slotAtBinPosition(int y) const;
-	int binSlotHeight(uint slot) const;
-	int binTotalHeight() const;
+
+	/** The kinds of part that are left in the bin, and how many of one. */
+	void binKinds(Common::Array<uint> &kinds) const;
+	uint binCount(uint slot) const;
+	void turnBinPage(bool forward);
+	void useHeldPart();
 	int placedPartAt(int x, int y) const;
 	int partAt(int x, int y) const;
 	void flipPart();
 
 	// The tools that hover over a part the player has put down
 	int hoveredPart() const;
-	bool canResize(const Part &part) const;
 	Common::Rect toolRect(const Part &part, PartTool tool) const;
 	PartTool toolAt(int index, int x, int y) const;
 	void applyTool(int index, PartTool tool);
@@ -182,7 +324,7 @@ private:
 	// Carrying and stretching what has been placed
 	void beginDrag(int index, PartTool tool);
 	void updateDrag();
-	void setLength(Part &part, int wanted, bool fromLeft);
+	void setLength(Part &part, int wanted, PartTool by);
 	uint pointerFrame() const;
 	void refreshPointer();
 	bool partHasBelt(int index, int ignoreLink) const;
@@ -238,19 +380,22 @@ private:
 
 	void redraw();
 	void drawPlayfield();
-	void drawLight();
+	void drawBoard(Graphics::Surface &dest, const Common::Array<Part> &parts, bool building);
+	void drawLight(Graphics::Surface &dest);
 	void drawPartsBin();
-	void drawScoreBar();
-	void drawNumber(uint value, int digits, int x, int y);
-	void drawStatusText();
-	void drawControls();
-	void drawSolvedDialog();
-	void fillDithered(const Common::Rect &box, byte first, byte second);
-	void drawDialogFrame(const Common::Rect &box);
-	void drawDialogButton(const Common::Rect &box, const Common::String &label, bool hot);
+	void drawRunPicture();
+	void drawScores();
+	void drawNumber(uint value, int turn, int digits, int x);
+	void drawPanel();
+	void drawPreview();
+	void drawSelect();
+	void drawFiles();
+	void drawDialog();
+	bool isDown(Button button) const;
 	void drawHeldPart();
 	void drawPendingBelt();
 	void handleEvent(const Common::Event &event);
+	void handleBoardClick();
 
 	const TimGameDescription *_gameDescription;
 
@@ -275,12 +420,48 @@ private:
 	Bitmap *_controlPanel;
 	Bitmap *_pointerArt;
 	Bitmap *_boardArt;
+	Bitmap *_menuArt;
+	GameFont *_font;
+	Panels *_panels;
 	Graphics::Palette _palette;
 	byte _transparentColor;
 	byte _backgroundColor;
 
 	Common::StringArray _levelNames;
 	uint _levelIndex;
+	Common::StringArray _titles;    ///< of the puzzles, as the list has them
+	Common::StringArray _passwords; ///< what solving each puzzle gives
+	uint _unlocked;                 ///< the furthest puzzle that can be chosen
+
+	View _view;
+	Dialog _dialog;
+	bool _freeform;      ///< building something of one's own
+	bool _replaying;     ///< the points for it have been given already
+
+	uint _score;
+	Bonus _bonus[2];
+	uint _heldSteps;     ///< how long the button has been down
+	uint _frame;         ///< counts the steps of what is on the screen
+	uint32 _nextTick;    ///< when the next half of one is due
+
+	// The lists
+	uint _listTop;
+	uint _listPick;
+	Common::String _typed; ///< a password, or the name of a machine
+	bool _saving;
+	Common::StringArray _machines;
+
+	// The title and the credits
+	enum Scene { kSceneMaker = 0, kSceneTitle, kSceneCredits };
+
+	Scene _scene;
+	uint _sceneStep;
+	uint16 _creditsMusic;
+	Level *_sceneLevel;
+	Graphics::Surface _makerPicture;
+	Graphics::Palette _makerPalette;
+	Bitmap *_makerArt;
+	Bitmap *_corners;
 
 	/** Everything on the board. Entries from _placedFirst on were put there
 	 *  by the player and can be picked up again. */
@@ -288,8 +469,9 @@ private:
 	uint _placedFirst;
 
 	Common::Array<BinSlot> _bin;
+	Common::Array<Part> _kinds; ///< all there is, for a machine of one's own
 	int _heldSlot;
-	int _binScroll;
+	uint _binTop; ///< the first of the kinds that show
 
 	/** While stringing a belt, the part its first end is hooked to. */
 	int _beltFrom;
@@ -302,6 +484,7 @@ private:
 
 	/** What is being carried or stretched, and where it was taken hold of. */
 	DragMode _drag;
+	PartTool _dragBy; ///< which end, when it is being stretched
 	int _dragPart;
 	int _dragOffsetX;
 	int _dragOffsetY;

@@ -101,6 +101,8 @@ bool isMovableType(uint16 type) {
 	case kPartMouse:
 	case kPartCandle:
 	case kPartLooseEnd:
+	case kPartTitleWord:
+	case kPartCredit:
 		return true;
 	default:
 		return isBallType(type);
@@ -119,7 +121,29 @@ Part::Part() :
 		linkA(-1), linkB(-1), ropeAnchorX(0), ropeAnchorY(0), ropeAnchorX2(0), ropeAnchorY2(0),
 		ropeSlotA(0), ropeSlotB(0), plugA(-1), plugB(-1),
 		ropeNeighbourA(-1), ropeNeighbourB(-1),
-		connected1(-1), connected2(-1), placement(kPlacementFixed) {
+		connected1(-1), connected2(-1), placement(kPlacementFixed), binSlot(-1) {
+}
+
+bool Part::makesSense(uint numParts) const {
+	static const int farthest = 4096;
+	const int16 sizes[] = {width1, height1, width2, height2};
+	const int16 joined[] = {linkA, linkB, plugA, plugB, connected1, connected2, ropeNeighbourA, ropeNeighbourB};
+
+	for (uint i = 0; i < ARRAYSIZE(sizes); i++) {
+		if (sizes[i] < 0 || sizes[i] > farthest)
+			return false;
+	}
+
+	if (ABS<int>(x) > farthest || ABS<int>(y) > farthest)
+		return false;
+
+	// A rope keeps other things than parts in all but the first two.
+	for (uint i = 0; i < (isLink() ? 2 : ARRAYSIZE(joined)); i++) {
+		if (joined[i] < -1 || joined[i] >= (int)numParts)
+			return false;
+	}
+
+	return true;
 }
 
 uint16 teeterSide(const Part &part, uint16 side) {
@@ -413,6 +437,11 @@ bool Level::readPart(Common::SeekableReadStream &stream, PartPlacement placement
 	} else {
 		part.ropeNeighbourA = -1;
 		part.ropeNeighbourB = -1;
+
+		if (!part.isLink()) {
+			part.ropeAnchorX2 = field38 & 0xff;
+			part.ropeAnchorY2 = field38 >> 8;
+		}
 	}
 
 	if (part.flags3 & kPartGivesPower) {

@@ -1,0 +1,273 @@
+/* ScummVM - Graphic Adventure Engine
+ *
+ * ScummVM is the legal property of its developers, whose names
+ * are too numerous to list here. Please refer to the COPYRIGHT
+ * file distributed with this source distribution.
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program.  If not, see <http://www.gnu.org/licenses/>.
+ *
+ */
+
+#include "common/stream.h"
+#include "common/system.h"
+#include "common/util.h"
+#include "graphics/paletteman.h"
+
+#include "tim/gfx.h"
+#include "tim/image.h"
+#include "tim/panels.h"
+#include "tim/resource.h"
+#include "tim/tim.h"
+
+/*
+ * What comes before the first puzzle: the maker's name, and then two machines
+ * that run in turns, one round the title and one round the credits.
+ */
+
+namespace Tim {
+
+/** The first rows of the maker's picture, which are black, do not show. */
+static const int kMakerTop = 24;
+
+/** The machines take less than the whole height of the screen. */
+static const int kSceneHeight = 400;
+static const int kSceneTop = (kScreenHeight - kSceneHeight) / 2;
+
+static const uint kTitleSteps = 272;
+static const uint kCreditsSteps = 338;
+
+static const uint16 kTitleMusic = 1001;
+static const uint16 kFirstCreditsMusic = 1014;
+static const uint16 kLastMusic = 1016;
+static const uint16 kAfterLastMusic = 1002;
+
+/** Someone comes in under the maker's name, with a shadow. */
+struct Pose {
+	int16 x, y;
+	byte frame;
+	int16 shadowX;
+};
+
+static const Pose kPoses[] = {
+	{632, 14, 3, 640}, {629, 13, 0, 640}, {629, 11, 1, 640}, {620, 11, 2, 640},
+	{602, 11, 3, 640}, {594, 13, 4, 640}, {593, 13, 0, 640}, {593, 11, 1, 632},
+	{584, 11, 2, 626}, {566, 11, 3, 619}, {558, 13, 4, 612}, {557, 14, 0, 605},
+	{557, 12, 1, 598}, {548, 12, 2, 591}, {530, 12, 3, 584}, {522, 14, 4, 577},
+	{521, 14, 0, 570}, {521, 13, 1, 563}, {512, 13, 2, 557}, {495, 13, 3, 550},
+	{487, 15, 4, 543}, {486, 14, 0, 536}, {486, 12, 1, 529}, {477, 12, 2, 522},
+	{460, 12, 3, 515}, {451, 14, 4, 508}, {451, 14, 4, 508}, {451, 14, 5, 501},
+	{451, 14, 5, 501}, {451, 14, 5, 501}, {451, 10, 6, 494}
+};
+
+static const int kPoseX = 448;
+static const int kPoseY = 415;
+static const int kShadowY = 47;
+static const uint kShadowFrame = 7;
+
+/** How long before that begins, how long each pose lasts, and what follows. */
+static const uint kMakerWait = 58;
+static const uint kPoseSteps = 3;
+static const uint kMakerAfter = 45;
+static const uint kMakerSteps = kMakerWait + ARRAYSIZE(kPoses) * kPoseSteps + kMakerAfter;
+
+static const uint16 kSoundStep = 20;
+static const uint16 kSoundArrive = 19;
+
+/** The screen comes up out of the dark, in as many steps as this has. */
+static const uint kFullBrightness = 8;
+
+void TimEngine::setBrightness(uint brightness) {
+	const Graphics::Palette &full = _view == kViewIntro && _scene == kSceneMaker ? _makerPalette : _palette;
+	Graphics::Palette palette(full.size());
+
+	for (uint i = 0; i < full.size(); i++) {
+		byte r, g, b;
+
+		full.get(i, r, g, b);
+		palette.set(i, r * brightness / kFullBrightness, g * brightness / kFullBrightness,
+					b * brightness / kFullBrightness);
+	}
+
+	g_system->getPaletteManager()->setPalette(palette);
+}
+
+void TimEngine::startIntro() {
+	_view = kViewIntro;
+	_scene = kSceneMaker;
+	_sceneStep = 0;
+
+	Common::SeekableReadStream *const picture = _archive->createReadStreamForMember("SIERRA.SCR");
+	Common::SeekableReadStream *const palette = _archive->createReadStreamForMember("SIERRA.PAL");
+	Common::SeekableReadStream *const art = _archive->createReadStreamForMember("SIERRA.BMP");
+	Common::SeekableReadStream *const corners = _archive->createReadStreamForMember("CORNERS.BMP");
+	int transparentColor;
+	bool ok = false;
+
+	if (picture && palette && art) {
+		_makerArt = new Bitmap();
+		ok = loadScreen(*picture, _makerPicture) && loadPalette(*palette, _makerPalette, transparentColor)
+			&& _makerArt->load(*art, _transparentColor);
+	}
+
+	if (corners) {
+		_corners = new Bitmap();
+		_corners->load(*corners, _transparentColor);
+	}
+
+	delete picture;
+	delete palette;
+	delete art;
+	delete corners;
+
+	// Not every release has all of this.
+	if (ok)
+		setBrightness(0);
+	else
+		nextIntro();
+}
+
+void TimEngine::endIntro() {
+	delete _sceneLevel;
+	delete _makerArt;
+	delete _corners;
+	_sceneLevel = nullptr;
+	_makerArt = _corners = nullptr;
+	_makerPicture.free();
+
+	showLevel(0);
+	openPanel();
+	setBrightness(kFullBrightness);
+}
+
+bool TimEngine::loadScene(const char *name) {
+	Common::SeekableReadStream *const stream = _archive->createReadStreamForMember(name);
+
+	if (!stream)
+		return false;
+
+	delete _sceneLevel;
+	_sceneLevel = new Level();
+
+	const bool ok = _sceneLevel->loadMachine(*stream);
+
+	delete stream;
+
+	if (!ok)
+		return false;
+
+	_sceneLevel->setOrigin(_scene == kSceneTitle ? 8 : 16, 0);
+	_renderer->setOrigin(_sceneLevel->originX(), _sceneLevel->originY());
+	_simulation.build(*_renderer, *_sceneLevel, _sceneLevel->parts(), 0, false);
+
+	return true;
+}
+
+void TimEngine::nextIntro() {
+	uint16 music = kTitleMusic;
+
+	if (_scene == kSceneTitle) {
+		// The credits have a tune of their own every time they come round.
+		_creditsMusic = !_creditsMusic ? kFirstCreditsMusic
+			: _creditsMusic == kLastMusic ? kAfterLastMusic : _creditsMusic + 1;
+		music = _creditsMusic;
+	}
+
+	_scene = _scene == kSceneTitle ? kSceneCredits : kSceneTitle;
+	_sceneStep = 0;
+
+	if (!loadScene(_scene == kSceneTitle ? "TITLE.GKC" : "CREDITS.GKC")) {
+		endIntro();
+		return;
+	}
+
+	_sceneLevel->setMusic(music);
+	startMusic(music);
+	setBrightness(0);
+}
+
+void TimEngine::stepIntro() {
+	const uint length = _scene == kSceneMaker ? kMakerSteps : _scene == kSceneTitle ? kTitleSteps : kCreditsSteps;
+
+	if (++_sceneStep >= length) {
+		nextIntro();
+		return;
+	}
+
+	if (_sceneStep <= kFullBrightness)
+		setBrightness(_sceneStep);
+	else if (length - _sceneStep < kFullBrightness)
+		setBrightness(length - _sceneStep);
+
+	if (_scene == kSceneMaker) {
+		const uint moving = _sceneStep - kMakerWait;
+
+		if (_sceneStep >= kMakerWait && moving % kPoseSteps == 0) {
+			const uint pose = moving / kPoseSteps;
+
+			if (pose < ARRAYSIZE(kPoses) && !kPoses[pose].frame)
+				playSound(kSoundStep);
+			else if (pose == ARRAYSIZE(kPoses))
+				playSound(kSoundArrive);
+		}
+
+		return;
+	}
+
+	// It goes by half steps.
+	_simulation.tick();
+	_simulation.tick();
+	playMachineSounds();
+}
+
+void TimEngine::drawIntro() {
+	_screen.fillRect(Common::Rect(kScreenWidth, kScreenHeight), kColorBlack);
+
+	if (_scene == kSceneMaker) {
+		// The picture is a little taller than what the rest of the game needs.
+		const int over = kMakerTop;
+
+		_screen.copyRectToSurface(_makerPicture, 0, 0, Common::Rect(0, over, kScreenWidth, over + kScreenHeight));
+
+		if (_sceneStep < kMakerWait)
+			return;
+
+		const Pose &pose = kPoses[MIN<uint>((_sceneStep - kMakerWait) / kPoseSteps, ARRAYSIZE(kPoses) - 1)];
+		const int top = kPoseY - over;
+
+		_screen.fillRect(Common::Rect(kPoseX, top, kScreenWidth, kScreenHeight), kColorBlack);
+
+		if (const Graphics::Surface *art = _makerArt->frame(pose.frame))
+			_renderer->blit(_screen, *art, pose.x, top + pose.y);
+
+		if (const Graphics::Surface *art = _makerArt->frame(kShadowFrame))
+			_renderer->blit(_screen, *art, pose.shadowX, top + kShadowY);
+
+		return;
+	}
+
+	Graphics::Surface area = _screen.getSubArea(Common::Rect(0, kSceneTop, kScreenWidth, kSceneTop + kSceneHeight));
+
+	area.fillRect(Common::Rect(area.w, area.h), kColorBoard);
+	drawBoard(area, _simulation.parts(), false);
+
+	static const int cornerX[] = {0, 610, 0, 610};
+	static const int cornerY[] = {0, 0, 373, 373};
+
+	for (uint i = 0; _corners && i < ARRAYSIZE(cornerX); i++) {
+		if (const Graphics::Surface *art = _corners->frame(i))
+			_renderer->blit(area, *art, cornerX[i], cornerY[i]);
+	}
+}
+
+} // End of namespace Tim

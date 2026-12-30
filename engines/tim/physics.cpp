@@ -925,6 +925,7 @@ bool Simulation::tug(Piece *from, Piece *piece, int slot, int effect, int mass, 
 	case kPartBalloon:
 	case kPartBucket:
 	case kPartBirdcage:
+	case kPartCredit:
 		if (effect == kRopeSlack) {
 			piece->rope[0]->slack++;
 			return false;

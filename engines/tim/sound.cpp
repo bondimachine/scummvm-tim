@@ -588,6 +588,11 @@ void SoundPlayer::stopMusic() {
 	_musicSmf = nullptr;
 }
 
+void SoundPlayer::syncVolume() {
+	if (_driver)
+		_driver->syncSoundSettings();
+}
+
 bool SoundPlayer::isMusicPlaying() const {
 	return _musicParser && _musicParser->isPlaying();
 }

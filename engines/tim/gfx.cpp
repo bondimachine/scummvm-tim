@@ -204,6 +204,10 @@ void Renderer::drawPart(Graphics::Surface &dest, const Part &part, int layer) {
 	if (layer >= 0 && !drawnInLayer(part.type, layer))
 		return;
 
+	// What is left of a rope that was cut is only there to hold its end.
+	if (part.type == kPartLooseEnd)
+		return;
+
 	if (part.isWall()) {
 		drawWall(dest, part);
 		return;

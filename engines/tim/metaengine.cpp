@@ -38,7 +38,7 @@ class TimMetaEngine : public AdvancedMetaEngine<Tim::TimGameDescription> {
 	}
 
 	bool hasFeature(MetaEngineFeature f) const override {
-		return false;
+		return checkExtendedSaves(f) || f == kSupportsLoadingDuringStartup;
 	}
 };
 

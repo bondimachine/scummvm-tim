@@ -2,14 +2,21 @@ MODULE := engines/tim
 
 MODULE_OBJS = \
 	console.o \
+	decompress.o \
+	font.o \
 	gfx.o \
 	goals.o \
 	image.o \
+	intro.o \
 	level.o \
-	decompress.o \
+	machine.o \
 	metaengine.o \
+	panels.o \
+	password.o \
 	physics.o \
 	resource.o \
+	saveload.o \
+	screens.o \
 	shapes.o \
 	sim.o \
 	sound.o \

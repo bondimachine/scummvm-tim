@@ -27,6 +27,33 @@
 
 namespace Tim {
 
+uint32 decompressRle(byte *dest, uint32 destSize, const byte *src, uint32 srcSize) {
+	uint32 from = 0;
+	uint32 to = 0;
+
+	while (from < srcSize && to < destSize) {
+		const byte code = src[from++];
+		const uint32 count = MIN<uint32>(code & 0x7f, destSize - to);
+
+		if (code & 0x80) {
+			if (from >= srcSize)
+				break;
+
+			memset(dest + to, src[from++], count);
+		} else {
+			if (from + count > srcSize)
+				break;
+
+			memcpy(dest + to, src + from, count);
+			from += count;
+		}
+
+		to += count;
+	}
+
+	return to;
+}
+
 // Okumura's LZHUF. The window is four kilobytes preset to spaces, matches run
 // from three to sixty two bytes, and every literal and match length shares one
 // adaptive Huffman tree that is reordered as symbols are seen. Match offsets
@@ -347,71 +374,61 @@ public:
 
 private:
 	static const uint kMaxCode = 0x1000;
-	static const uint kMaxLength = 128;
-
-	struct Entry {
-		byte text[kMaxLength];
-		uint length;
-	};
+	static const uint kFirstCode = 0x101;
+	static const uint kResetCode = 0x100;
+	static const uint kNoCode = 0xffff;
 
 	void reset();
-	uint32 read(uint bits);
+	uint read(uint bits);
+
+	/** Put out what a code stands for, and return how long it is. */
+	uint32 write(uint code, byte *dest, uint32 room) const;
+
+	uint lengthOf(uint code) const { return code < kResetCode ? 1 : _length[code]; }
+	byte firstOf(uint code) const { return code < kResetCode ? (byte)code : _first[code]; }
 
 	const byte *_src;
 	uint32 _srcSize;
 	uint32 _srcPos;
 
-	uint32 _bits;
+	uint _bits;
 	uint _bitCount;
 
-	Entry _table[kMaxCode];
-	uint _size;
-	uint _limit;
-	uint _codeBits;
-	bool _full;
+	// Every code is another one with a byte after it.
+	uint16 _prefix[kMaxCode];
+	byte _last[kMaxCode];
+	byte _first[kMaxCode];
+	uint16 _length[kMaxCode];
 
-	byte _current[kMaxLength];
-	uint _currentLength;
-	uint _cache;
+	uint _size;     ///< how many codes there are
+	uint _codeBits;
+	uint _group;    ///< how many bits of the group of codes have been read
+	uint _previous;
 };
 
 void LzwDecoder::reset() {
-	for (uint i = 0; i < 256; i++) {
-		_table[i].text[0] = (byte)i;
-		_table[i].length = 1;
-	}
-
-	for (uint i = 256; i < kMaxCode; i++)
-		_table[i].length = 0;
-
-	_size = 0x101;
-	_limit = 0x200;
-	_full = false;
+	_size = kFirstCode;
 	_codeBits = 9;
-	_currentLength = 0;
-	_cache = 0;
+	_group = 0;
+	_previous = kNoCode;
 }
 
-uint32 LzwDecoder::read(uint bits) {
-	static const byte masks[9] = {0x00, 0x01, 0x03, 0x07, 0x0f, 0x1f, 0x3f, 0x7f, 0xff};
+uint LzwDecoder::read(uint bits) {
+	uint result = 0;
 
-	uint wanted = bits;
-	uint32 result = 0;
-
-	while (wanted > 0) {
-		if (_srcPos >= _srcSize && !_bitCount)
-			return 0xffffffff;
-
+	for (uint done = 0; done < bits;) {
 		if (!_bitCount) {
+			if (_srcPos >= _srcSize)
+				return kNoCode;
+
 			_bitCount = 8;
 			_bits = _src[_srcPos++];
 		}
 
-		uint take = MIN(MIN(wanted, (uint)8), _bitCount);
+		const uint take = MIN(bits - done, _bitCount);
 
-		result |= (uint32)(_bits & masks[take]) << (bits - wanted);
-
-		wanted -= take;
+		result |= (_bits & ((1 << take) - 1)) << done;
+		done += take;
 		_bitCount -= take;
 		_bits >>= take;
 	}
@@ -419,77 +436,67 @@ uint32 LzwDecoder::read(uint bits) {
 	return result;
 }
 
+uint32 LzwDecoder::write(uint code, byte *dest, uint32 room) const {
+	const uint length = lengthOf(code);
+
+	// The bytes come out last to first.
+	for (uint at = length; at > 0; at--) {
+		if (at <= room)
+			dest[at - 1] = code < kResetCode ? (byte)code : _last[code];
+
+		if (code >= kResetCode)
+			code = _prefix[code];
+	}
+
+	return MIN<uint32>(length, room);
+}
+
 uint32 LzwDecoder::decode(byte *dest, uint32 destSize) {
 	uint32 written = 0;
 
 	while (written < destSize) {
-		const uint32 code = read(_codeBits);
+		const uint code = read(_codeBits);
 
-		if (code == 0xffffffff)
+		if (code == kNoCode)
 			break;
 
-		_cache += _codeBits;
+		_group = (_group + _codeBits) % (_codeBits * 8);
 
-		if (_cache >= _codeBits * 8)
-			_cache -= _codeBits * 8;
-
-		if (code == 0x100) {
+		if (code == kResetCode) {
 			// Start the dictionary over, after skipping to the end of the
 			// group of codes this one was packed with.
-			if (_cache > 0)
-				read(_codeBits * 8 - _cache);
+			for (uint left = _group ? _codeBits * 8 - _group : 0; left > 0; left -= _codeBits)
+				read(_codeBits);
 
 			reset();
 			continue;
 		}
 
-		if (code >= _size && !_full) {
-			// The code is the one being defined right now, so it stands for
-			// what came last plus its own first byte.
-			if (_currentLength < kMaxLength)
-				_current[_currentLength++] = _current[0];
+		// A code that is yet to be defined stands for what came last with its
+		// own first byte after it.
+		const bool next = code >= _size;
 
-			for (uint i = 0; i < _currentLength && written < destSize; i++)
-				dest[written++] = _current[i];
-		} else {
-			for (uint i = 0; i < _table[code].length && written < destSize; i++)
-				dest[written++] = _table[code].text[i];
+		if (next && (code > _size || _previous == kNoCode))
+			break;
 
-			if (_currentLength < kMaxLength && _table[code].length)
-				_current[_currentLength++] = _table[code].text[0];
-		}
+		const byte first = firstOf(next ? _previous : code);
 
-		if (_currentLength < 2)
-			continue;
+		if (_previous != kNoCode && _size < kMaxCode) {
+			_prefix[_size] = (uint16)_previous;
+			_last[_size] = first;
+			_first[_size] = firstOf(_previous);
+			_length[_size] = (uint16)(lengthOf(_previous) + 1);
+			_size++;
+			_group = 0;
 
-		if (!_full) {
-			uint slot;
-
-			if (_size == _limit && _codeBits == 12) {
-				_full = true;
-				slot = _size;
-			} else {
-				slot = _size++;
-				_cache = 0;
-			}
-
-			if (_size == _limit && _codeBits < 12) {
+			if (_size == (1u << _codeBits) && _codeBits < 12)
 				_codeBits++;
-				_limit <<= 1;
-			}
-
-			if (slot < kMaxCode) {
-				_table[slot].length = 0;
-
-				for (uint i = 0; i < _currentLength; i++)
-					_table[slot].text[_table[slot].length++] = _current[i];
-			}
+		} else if (next) {
+			break;
 		}
 
-		_currentLength = _table[code].length;
-
-		for (uint i = 0; i < _currentLength; i++)
-			_current[i] = _table[code].text[i];
+		written += write(code, dest + written, destSize - written);
+		_previous = code;
 	}
 
 	return written;

@@ -250,6 +250,51 @@ bool Bitmap::loadBinChunk(Common::SeekableReadStream &stream, uint32 size,
 	return true;
 }
 
+bool loadScreen(Common::SeekableReadStream &stream, Graphics::Surface &surface) {
+	uint32 size;
+
+	if (!readChunkHeader(stream, "SCR:", size) || !readChunkHeader(stream, "DIM:", size))
+		return false;
+
+	const uint width = stream.readUint16LE();
+	const uint height = stream.readUint16LE();
+
+	if (!readChunkHeader(stream, "BIN:", size) || size < 5)
+		return false;
+
+	const byte method = stream.readByte();
+	const uint32 unpackedSize = stream.readUint32LE();
+
+	if (method != 2 || unpackedSize != width * height / 2) {
+		warning("loadScreen: a picture of %dx%d packed by method %d is not supported", width, height, method);
+		return false;
+	}
+
+	Common::Array<byte> packed, pixels;
+
+	packed.resize(size - 5);
+	pixels.resize(unpackedSize);
+	stream.read(packed.data(), packed.size());
+
+	if (decompressLzw(pixels.data(), unpackedSize, packed.data(), packed.size()) != unpackedSize) {
+		warning("loadScreen: the picture ends early");
+		return false;
+	}
+
+	surface.create(width, height, Graphics::PixelFormat::createFormatCLUT8());
+
+	// Two pixels to a byte.
+	for (uint y = 0; y < height; y++) {
+		byte *const line = (byte *)surface.getBasePtr(0, y);
+		const byte *const from = &pixels[y * width / 2];
+
+		for (uint x = 0; x < width; x++)
+			line[x] = (x & 1) ? (from[x / 2] & 0x0f) : (from[x / 2] >> 4);
+	}
+
+	return true;
+}
+
 bool Bitmap::load(Common::SeekableReadStream &stream, byte transparentColor) {
 	clear();
 

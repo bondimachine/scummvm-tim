@@ -141,6 +141,9 @@ public:
 
 	void stopMusic();
 
+	/** Take up a change in the volume settings. */
+	void syncVolume();
+
 	bool isMusicPlaying() const;
 	bool isEffectPlaying() const;
 

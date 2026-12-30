@@ -81,6 +81,9 @@ private:
 	Common::Array<Graphics::Surface *> _frames;
 };
 
+/** Load a Dynamix ".SCR" file, which has one picture as big as the screen. */
+bool loadScreen(Common::SeekableReadStream &stream, Graphics::Surface &surface);
+
 /**
  * Load a Dynamix ".PAL" file.
  *

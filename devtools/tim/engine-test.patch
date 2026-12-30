@@ -1,26 +1,21 @@
 diff --git a/engines/tim/tim.cpp b/engines/tim/tim.cpp
-index 1c39fba3..e65b20ac 100644
 --- a/engines/tim/tim.cpp
 +++ b/engines/tim/tim.cpp
-@@ -19,6 +19,7 @@
+@@ -19,8 +19,11 @@
   *
   */
  
 +#define FORBIDDEN_SYMBOL_ALLOW_ALL
  #include "common/algorithm.h"
+ #include "common/config-manager.h"
++#include "common/file.h"
++#include "image/png.h"
  #include "common/debug.h"
  #include "common/events.h"
-@@ -29,6 +30,7 @@
- 
- #include "common/file.h"
- #include "image/bmp.h"
-+#include "image/png.h"
- 
- #include "common/file.h"
- #include "image/bmp.h"
-@@ -2361,6 +2363,52 @@ Common::Error TimEngine::run() {
- 
- 	showLevel(0);
+ #include "common/stream.h"
+@@ -2128,6 +2131,52 @@
+ 	CursorMan.showMouse(true);
+ 	_pointer = kFramePointer;
  
 +	// Test build only: run one puzzle flat out, saving pictures and positions.
 +	if (getenv("TT_LEVEL")) {
@@ -68,6 +63,6 @@ index 1c39fba3..e65b20ac 100644
 +		return Common::kNoError;
 +	}
 +
- 	while (!shouldQuit() && !_quit) {
- 		Common::Event event;
+ 	startIntro();
  
+ 	const int slot = ConfMan.hasKey("save_slot") ? ConfMan.getInt("save_slot") : -1;
