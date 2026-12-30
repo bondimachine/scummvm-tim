@@ -50,6 +50,7 @@
 #include "tim/gfx.h"
 #include "tim/image.h"
 #include "tim/resource.h"
+#include "tim/shapes.h"
 #include "tim/tim.h"
 
 namespace Tim {
@@ -81,14 +82,25 @@ static const uint kFrameStretch = 28;
 static const uint kFrameTurnAbout = 30;
 static const uint kFrameTurnOver = 31;
 
+/** In GP_BORD.BMP, among the pieces of the frame round the board. */
+static const uint kFrameKnot = 36;
+
 /** How much room a tool takes when the artwork is missing. */
 static const int kToolSize = 11;
 
 /** Walls are built from tiles of this size. */
 static const int kWallTileSize = 16;
 
-/** Parts snap to this grid, which is what every shipped puzzle lines up to. */
-static const int kPlacementGrid = 8;
+/**
+ * What things are built from is kept to the grid that the walls of every
+ * puzzle are on. The rest goes anywhere.
+ */
+static const int kPlacementGrid = 16;
+
+/** How much of a part that goes anywhere has to show at the edges. */
+static const int kLeastShown = 12;
+static const int kFurthestAcross = 565;
+static const int kFurthestDown = 357;
 
 /**
  * Geometry of the score panels, measured from SCORE1.BMP. Each panel carries
@@ -138,7 +150,7 @@ static const byte kArrowCursor[] = {
 TimEngine::TimEngine(OSystem *syst, const TimGameDescription *gameDesc) :
 		Engine(syst), _gameDescription(gameDesc), _archive(nullptr), _renderer(nullptr),
 		_level(nullptr), _icons(nullptr), _scorePanels(nullptr), _scoreDigits(nullptr),
-		_controlPanel(nullptr), _pointerArt(nullptr),
+		_controlPanel(nullptr), _pointerArt(nullptr), _boardArt(nullptr),
 		_transparentColor(0), _backgroundColor(0), _levelIndex(0),
 		_playingMusic(0), _placedFirst(0), _heldSlot(-1), _binScroll(0), _beltFrom(-1), _beltFromSlot(0),
 		_mode(kModeBuild), _heldButton(kButtonNone), _quit(false),
@@ -150,15 +162,13 @@ TimEngine::TimEngine(OSystem *syst, const TimGameDescription *gameDesc) :
 TimEngine::~TimEngine() {
 	_screen.free();
 	_playfield.free();
-	_occupied.free();
-	_loose.free();
-	_probe.free();
 
 	delete _icons;
 	delete _scorePanels;
 	delete _scoreDigits;
 	delete _controlPanel;
 	delete _pointerArt;
+	delete _boardArt;
 	delete _level;
 	delete _renderer;
 
@@ -219,8 +229,9 @@ bool TimEngine::loadGamePalette() {
 
 bool TimEngine::loadInterfaceArt() {
 	static const char *const names[] = {"ICONS.BMP", "SCORE1.BMP", "SCORE2.BMP", "CP.BMP",
-									   "MOUSE.BMP"};
-	Bitmap **targets[] = {&_icons, &_scorePanels, &_scoreDigits, &_controlPanel, &_pointerArt};
+									   "MOUSE.BMP", "GP_BORD.BMP"};
+	Bitmap **targets[] = {&_icons, &_scorePanels, &_scoreDigits, &_controlPanel, &_pointerArt,
+						  &_boardArt};
 
 	for (uint i = 0; i < ARRAYSIZE(names); i++) {
 		Common::SeekableReadStream *stream =
@@ -352,12 +363,22 @@ void TimEngine::playLevelMusic() {
 	free(data);
 }
 
+/** Whether two parts go under the same picture in the bin. */
+static bool sameKind(const Part &a, const Part &b) {
+	// Nothing turns a wall that stands into one that lies.
+	if (a.isWall() && (a.width1 < a.height1) != (b.width1 < b.height1))
+		return false;
+
+	return a.type == b.type && a.appearance == b.appearance;
+}
+
 void TimEngine::layOutLevel() {
 	_parts.clear();
 	_bin.clear();
 	_heldSlot = -1;
 	_binScroll = 0;
 	_beltFrom = -1;
+	_ropePulleys.clear();
 	_linkPart = -1;
 	_heldButton = kButtonNone;
 	_mode = kModeBuild;
@@ -376,7 +397,7 @@ void TimEngine::layOutLevel() {
 		bool merged = false;
 
 		for (uint j = 0; j < _bin.size(); j++) {
-			if (_bin[j].part.type == part.type && _bin[j].part.appearance == part.appearance) {
+			if (sameKind(_bin[j].part, part)) {
 				_bin[j].count++;
 				merged = true;
 				break;
@@ -389,6 +410,7 @@ void TimEngine::layOutLevel() {
 		BinSlot slot;
 
 		slot.part = part;
+		slot.part.unjoin();
 		slot.count = 1;
 
 		// The bin shows the game's own icon for a part rather than the part
@@ -577,11 +599,12 @@ int TimEngine::placedPartAt(int x, int y) const {
 /** How far below the pointer the belt in hand is carried. */
 static const int kHeldLinkOffset = 6;
 
-/** How much of a see-saw may lie over the scenery, so it can stand on it. */
-static const int kTeeterPlacementSlack = 80;
+/** How far apart, across or down, a belt can join things. */
+static const int kBeltReach = 140;
 
-/** How much of a ball a part may brush past without being in its way. */
-static const int kPlacementGraze = 8;
+static bool beltReaches(const Part &from, const Part &to) {
+	return ABS(from.x - to.x) <= kBeltReach && ABS(from.y - to.y) <= kBeltReach;
+}
 
 /** How near the pointer has to come to an end before it answers. */
 static const int kLinkEndReach = 8;
@@ -699,7 +722,9 @@ bool TimEngine::partHasBelt(int index, int ignoreLink) const {
 	return false;
 }
 
-int TimEngine::partTakingBeltAt(int x, int y, bool forBelt, int ignoreLink) const {
+int TimEngine::partTakingBeltAt(int x, int y, int ignoreLink) const {
+	const int other = ignoreLink < 0 ? _beltFrom
+					: _linkEnd ? _parts[ignoreLink].linkA : _parts[ignoreLink].linkB;
 	int best = -1;
 	int bestDistance = 0;
 
@@ -713,7 +738,12 @@ int TimEngine::partTakingBeltAt(int x, int y, bool forBelt, int ignoreLink) cons
 
 		// One pulley carries one belt, so one that is already driving
 		// something is not on offer for another.
-		if (forBelt && partHasBelt((int)i, ignoreLink))
+		if (partHasBelt((int)i, ignoreLink))
+			continue;
+
+		// And a belt only stretches so far.
+		if (other >= 0 && other < (int)_parts.size()
+			&& !beltReaches(part, _parts[other]))
 			continue;
 
 		int px, py;
@@ -725,11 +755,7 @@ int TimEngine::partTakingBeltAt(int x, int y, bool forBelt, int ignoreLink) cons
 		const int distance = dx * dx + dy * dy;
 
 		// Anywhere on the part will do, but the nearest pulley wins.
-		const Common::Rect box(part.x + _level->originX(), part.y + _level->originY(),
-							   part.x + _level->originX() + MAX<int>(part.width1, 8),
-							   part.y + _level->originY() + MAX<int>(part.height1, 8));
-
-		if (!box.contains(x, y))
+		if (!partRect(part).contains(x, y))
 			continue;
 
 		if (best < 0 || distance < bestDistance) {
@@ -739,6 +765,84 @@ int TimEngine::partTakingBeltAt(int x, int y, bool forBelt, int ignoreLink) cons
 	}
 
 	return best;
+}
+
+Common::Rect TimEngine::partRect(const Part &part) const {
+	const int left = part.x + _level->originX();
+	const int top = part.y + _level->originY();
+
+	return Common::Rect(left, top, left + MAX<int>(part.width1, 8), top + MAX<int>(part.height1, 8));
+}
+
+int TimEngine::partTakingRopeAt(int x, int y, int ignoreLink) const {
+	int best = -1;
+	int bestDistance = 0;
+
+	for (uint i = 0; i < _parts.size(); i++) {
+		const Part &part = _parts[i];
+
+		if (part.placement == kPlacementBin || !partRect(part).contains(x, y))
+			continue;
+
+		byte slot = 0;
+
+		if (part.isPulley()) {
+			// It goes over a pulley on the way to somewhere else, so there is
+			// nothing to begin or to end at one, nor to go back to.
+			if (_beltFrom < 0 || ignoreLink >= 0 || part.ropeNeighbourA >= 0 || part.ropeNeighbourB >= 0)
+				continue;
+
+			bool used = false;
+
+			for (uint k = 0; k < _ropePulleys.size(); k++)
+				used = used || _ropePulleys[k] == i;
+
+			if (used)
+				continue;
+		} else {
+			if (!part.ropeEnds())
+				continue;
+
+			slot = ropeSlotAt((int)i, x, y);
+
+			// Only one rope can be tied to each end of a thing, but one that
+			// has been taken off can go back.
+			const bool same = ignoreLink >= 0
+				&& (_linkEnd ? _parts[ignoreLink].linkB : _parts[ignoreLink].linkA) == (int)i
+				&& (_linkEnd ? _parts[ignoreLink].ropeSlotB : _parts[ignoreLink].ropeSlotA) == slot;
+
+			if (!same && (slot ? part.connected2 : part.connected1) >= 0)
+				continue;
+		}
+
+		int px, py;
+
+		_renderer->ropeAnchor(part, px, py, slot);
+
+		const int distance = (x - px) * (x - px) + (y - py) * (y - py);
+
+		if (best < 0 || distance < bestDistance) {
+			best = (int)i;
+			bestDistance = distance;
+		}
+	}
+
+	return best;
+}
+
+int TimEngine::partTakingLinkAt(int x, int y, bool rope, int ignoreLink) const {
+	return rope ? partTakingRopeAt(x, y, ignoreLink) : partTakingBeltAt(x, y, ignoreLink);
+}
+
+void TimEngine::settlePart(int index) {
+	if (_parts[index].flags3 & kPartNeedsPower)
+		plugIn(_parts, index);
+
+	// The ropes the player tied to it may pull another way now.
+	for (uint i = _placedFirst; i < _parts.size(); i++) {
+		if (_parts[i].isLink() && !_parts[i].drivesLink())
+			turnPulleys(_parts, _parts[i]);
+	}
 }
 
 int TimEngine::partAt(int x, int y) const {
@@ -775,7 +879,7 @@ void TimEngine::flipPart() {
 	const int index = partAt(_mouse.x, _mouse.y);
 
 	if (index >= 0 && _parts[index].mayFlipHoriz())
-		_parts[index].flags2 ^= kAppearanceFlipHoriz;
+		applyTool(index, kToolFlipHoriz);
 }
 
 int TimEngine::hoveredPart() const {
@@ -816,27 +920,7 @@ int TimEngine::hoveredPart() const {
 }
 
 bool TimEngine::canResize(const Part &part) const {
-	// A wall is built from tiles and can be made any number of them long.
-	if (part.isWall())
-		return true;
-
-	// Anything else can only be stretched if its artwork holds more than one
-	// length of it.
-	const Bitmap *bitmap = _renderer->bitmapForPart(part.type);
-
-	if (!bitmap || bitmap->frameCount() < 2)
-		return false;
-
-	const Graphics::Surface *first = bitmap->frame(0);
-
-	for (uint i = 1; i < bitmap->frameCount(); i++) {
-		const Graphics::Surface *other = bitmap->frame(i);
-
-		if (first && other && other->w != first->w)
-			return true;
-	}
-
-	return false;
+	return (part.flags2 & (kPartWider | kPartTaller)) != 0;
 }
 
 /** The picture the game uses for each of the tools. */
@@ -926,65 +1010,17 @@ void TimEngine::applyTool(int index, PartTool tool) {
 
 	case kToolFlipHoriz:
 		part.flags2 ^= kAppearanceFlipHoriz;
+		settlePart(index);
 		return;
 
 	case kToolFlipVert:
 		part.flags2 ^= kAppearanceFlipVert;
+		settlePart(index);
 		return;
-
-	case kToolSizeLeft:
-	case kToolSizeRight:
-		break;
 
 	default:
+		// The ones that stretch it follow the pointer instead.
 		return;
-	}
-
-	const bool fromLeft = (tool == kToolSizeLeft);
-
-	if (part.isWall()) {
-		// A wall grows a tile at a time along whichever way it already runs.
-		const bool upright = (part.width1 <= kWallTileSize);
-		const int was = upright ? part.height1 : part.width1;
-		int now = was + kWallTileSize;
-
-		if (now > kWallTileSize * 12)
-			now = kWallTileSize * 2;
-
-		if (upright) {
-			part.height1 = (uint16)now;
-
-			if (fromLeft)
-				part.y = (int16)(part.y - (now - was));
-		} else {
-			part.width1 = (uint16)now;
-
-			if (fromLeft)
-				part.x = (int16)(part.x - (now - was));
-		}
-
-		return;
-	}
-
-	// Otherwise the artwork holds the lengths, so step to the next one and
-	// keep the far end where it was.
-	const Bitmap *bitmap = _renderer->bitmapForPart(part.type);
-
-	if (!bitmap || !bitmap->frameCount())
-		return;
-
-	const Graphics::Surface *was = bitmap->frame(part.appearance);
-	const uint16 next = (uint16)((part.appearance + 1) % bitmap->frameCount());
-	const Graphics::Surface *now = bitmap->frame(next);
-
-	part.appearance = next;
-
-	if (now) {
-		if (fromLeft && was)
-			part.x = (int16)(part.x - (now->w - was->w));
-
-		part.width1 = (uint16)now->w;
-		part.height1 = (uint16)now->h;
 	}
 }
 
@@ -1007,8 +1043,9 @@ void TimEngine::beginDrag(int index, PartTool tool) {
 	_dragFromX = part.x;
 	_dragFromY = part.y;
 
-	// Everything except the one in hand is now in the way.
-	rebuildOccupied(index);
+	// What is plugged into it does not come along.
+	if (part.flags3 & kPartGivesPower)
+		unplug(_parts, index);
 }
 
 void TimEngine::setLength(Part &part, int wanted, bool fromLeft) {
@@ -1021,18 +1058,18 @@ void TimEngine::setLength(Part &part, int wanted, bool fromLeft) {
 		// A wall is built from tiles, so it comes in whole ones.
 		int tiles = (wanted + kWallTileSize / 2) / kWallTileSize;
 
-		tiles = CLIP(tiles, 2, 30);
+		tiles = CLIP(tiles, part.type == kPartBrickWall ? 1 : 2, 15);
 
 		const int now = tiles * kWallTileSize;
 		const int was = upright ? part.height1 : part.width1;
 
 		if (upright) {
-			part.height1 = (uint16)now;
+			part.height1 = part.height2 = (int16)now;
 
 			if (fromLeft)
 				part.y = (int16)(part.y - (now - was));
 		} else {
-			part.width1 = (uint16)now;
+			part.width1 = part.width2 = (int16)now;
 
 			if (fromLeft)
 				part.x = (int16)(part.x - (now - was));
@@ -1076,9 +1113,15 @@ void TimEngine::setLength(Part &part, int wanted, bool fromLeft) {
 		if (fromLeft && was)
 			part.x = (int16)(part.x - (now->w - was->w));
 
-		part.width1 = (uint16)now->w;
-		part.height1 = (uint16)now->h;
+		part.width1 = part.width2 = now->w;
 	}
+
+	// The wheel of a conveyor is somewhere else in each of its lengths, and
+	// each has a picture for every step of its going round.
+	static const byte wheels[] = {9, 23, 38, 44, 59};
+
+	if (part.type == kPartConveyor && best / 7 < ARRAYSIZE(wheels))
+		part.beltAnchorX = wheels[best / 7];
 }
 
 void TimEngine::updateDrag() {
@@ -1091,24 +1134,33 @@ void TimEngine::updateDrag() {
 		int x = _mouse.x - _dragOffsetX - _level->originX();
 		int y = _mouse.y - _dragOffsetY - _level->originY();
 
-		x -= x % kPlacementGrid;
-		y -= y % kPlacementGrid;
+		keepOnBoard(part, x, y);
 
 		part.x = (int16)x;
 		part.y = (int16)y;
+		settlePart(_dragPart);
 		return;
 	}
 
-	// Stretching follows the pointer, with the far end staying put.
+	// Stretching follows the pointer, with the far end staying put, as far as
+	// there is room for it.
 	const bool upright = part.isWall() && part.width1 <= kWallTileSize;
 	const int near = upright ? (part.y + _level->originY()) : (part.x + _level->originX());
 	const int far = near + (upright ? part.height1 : part.width1);
 	const int at = upright ? _mouse.y : _mouse.x;
 
-	if (_drag == kDragSizeLeft)
-		setLength(part, far - at, true);
-	else
-		setLength(part, at - near, false);
+	const bool fromLeft = (_drag == kDragSizeLeft);
+	const Part before = part;
+
+	for (int wanted = fromLeft ? far - at : at - near;; wanted -= kWallTileSize) {
+		part = before;
+		setLength(part, wanted, fromLeft);
+
+		if (wanted <= kWallTileSize || placementFits(part, part.x, part.y))
+			break;
+	}
+
+	settlePart(_dragPart);
 }
 
 uint TimEngine::pointerFrame() const {
@@ -1224,6 +1276,7 @@ void TimEngine::dropHeldPart() {
 		if (_drag == kDragMove && _dragPart >= 0 && _dragPart < (int)_parts.size()) {
 			_parts[_dragPart].x = (int16)_dragFromX;
 			_parts[_dragPart].y = (int16)_dragFromY;
+			settlePart(_dragPart);
 		}
 
 		_drag = kDragNothing;
@@ -1239,7 +1292,9 @@ void TimEngine::dropHeldPart() {
 
 	// Stringing a belt takes two clicks, so a belt half hooked up is put down
 	// before the belt itself is.
-	if (_beltFrom >= 0)
+	if (!_ropePulleys.empty())
+		_ropePulleys.pop_back();
+	else if (_beltFrom >= 0)
 		_beltFrom = -1;
 	else
 		_heldSlot = -1;
@@ -1266,125 +1321,68 @@ void TimEngine::attachBelt(int from, int to) {
 
 	_parts.push_back(belt);
 
+	if (!belt.drivesLink())
+		tieRope(_parts, belt, _ropePulleys);
+
+	_ropePulleys.clear();
+
 	if (--_bin[_heldSlot].count == 0)
 		_heldSlot = -1;
 }
 
-void TimEngine::rebuildOccupied(int ignore) {
-	if (_occupied.w != kPlayfieldWidth || _occupied.h != kPlayfieldHeight) {
-		_occupied.create(kPlayfieldWidth, kPlayfieldHeight,
-						 Graphics::PixelFormat::createFormatCLUT8());
-		_loose.create(kPlayfieldWidth, kPlayfieldHeight,
-					  Graphics::PixelFormat::createFormatCLUT8());
-		_probe.create(kPlayfieldWidth, kPlayfieldHeight,
-					  Graphics::PixelFormat::createFormatCLUT8());
+void TimEngine::keepOnBoard(const Part &part, int &x, int &y) const {
+	const int width = MAX<int>(part.width1, 8);
+	const int height = MAX<int>(part.height1, 8);
+	int left = x + _level->originX();
+	int top = y + _level->originY();
+
+	// Things may hang over the edges, as long as some of them shows.
+	if (part.flags3 & kPartGoesAnywhere) {
+		left = CLIP(left, kLeastShown - width, kFurthestAcross);
+		top = CLIP(top, kLeastShown - height, kFurthestDown);
+	} else {
+		left = CLIP(left, 1 - width, kPlayfieldWidth - 1) & ~(kPlacementGrid - 1);
+		top = CLIP(top, 1 - height, kPlayfieldHeight - 1) & ~(kPlacementGrid - 1);
+
+		if (left + width <= 0)
+			left += kPlacementGrid;
+
+		if (top + height <= 0)
+			top += kPlacementGrid;
 	}
 
-	const Common::Rect all(kPlayfieldWidth, kPlayfieldHeight);
-
-	_occupied.fillRect(all, _transparentColor);
-	_loose.fillRect(all, _transparentColor);
-	_probe.fillRect(all, _transparentColor);
-
-	// The scenery is kept apart from the balls and the like, since a part
-	// may be stood hard against a wall but not run through the middle of a
-	// ball. Belts and ropes are strung between parts rather than laid down,
-	// so they are in nobody's way.
-	for (uint i = 0; i < _parts.size(); i++) {
-		if ((int)i == ignore || _parts[i].placement == kPlacementBin || _parts[i].isLink())
-			continue;
-
-		_renderer->drawPart(_parts[i].isMovable() ? _loose : _occupied, _parts[i]);
-	}
+	x = left - _level->originX();
+	y = top - _level->originY();
 }
 
 void TimEngine::heldPartPosition(const Part &part, int &x, int &y) const {
-	// Centred on the pointer and snapped to the grid the game lays its own
-	// parts out on.
+	// Centred on the pointer.
 	const int width = MAX<int>(part.width1, 8);
 	const int height = MAX<int>(part.height1, 8);
 
 	x = _mouse.x - _level->originX() - width / 2;
 	y = _mouse.y - _level->originY() - height / 2;
-	x -= x % kPlacementGrid;
-	y -= y % kPlacementGrid;
+	keepOnBoard(part, x, y);
 }
 
 bool TimEngine::placementFits(const Part &part, int x, int y) {
-	int loose = 0;
-	const int shared = placementOverlap(part, x, y, &loose);
+	Common::Array<Part> parts;
 
-	if (shared < 0)
-		return false;
-
-	// A see-saw is stood on the floor with the ends of its plank reaching
-	// into it, so it is given a little room against the scenery. Nothing is
-	// given room to run through a ball.
-	const int allowed = (part.type == kPartTeeter) ? kTeeterPlacementSlack : 0;
-
-	return shared <= allowed && loose <= kPlacementGraze;
-}
-
-/**
- * How many pixels of a part would lie over what is already on the board,
- * or -1 if it would not sit on the board at all.
- */
-int TimEngine::placementOverlap(const Part &part, int x, int y, int *loose) {
-	if (loose)
-		*loose = 0;
-
-	if (_occupied.w != kPlayfieldWidth)
-		return 0;
-
-	const int width = MAX<int>(part.width1, 8);
-	const int height = MAX<int>(part.height1, 8);
-	const int left = x + _level->originX();
-	const int top = y + _level->originY();
-
-	// It has to sit on the board to begin with.
-	if (left < 0 || top < 0
-		|| left + width > kPlayfieldWidth || top + height > kPlayfieldHeight)
-		return -1;
-
-	Part probe = part;
-
-	probe.x = (int16)x;
-	probe.y = (int16)y;
-
-	Common::Rect box(left, top, left + width, top + height);
-
-	box.grow(2);
-	box.clip(Common::Rect(kPlayfieldWidth, kPlayfieldHeight));
-
-	_probe.fillRect(box, _transparentColor);
-	_renderer->drawPart(_probe, probe);
-
-	// Parts may lean over one another, so it is the artwork that has to
-	// miss, not the boxes round it. A ball can sit in the crook of a ramp.
-	int shared = 0;
-	int onLoose = 0;
-
-	for (int py = box.top; py < box.bottom; py++) {
-		const byte *mine = (const byte *)_probe.getBasePtr(box.left, py);
-		const byte *scenery = (const byte *)_occupied.getBasePtr(box.left, py);
-		const byte *balls = (const byte *)_loose.getBasePtr(box.left, py);
-
-		for (int px = 0; px < box.width(); px++) {
-			if (mine[px] == _transparentColor)
-				continue;
-
-			if (scenery[px] != _transparentColor)
-				shared++;
-
-			if (balls[px] != _transparentColor)
-				onLoose++;
-		}
+	for (uint i = 0; i < _parts.size(); i++) {
+		if (_parts[i].placement != kPlacementBin && !_parts[i].isLink()
+			&& !(_drag != kDragNothing && (int)i == _dragPart))
+			parts.push_back(_parts[i]);
 	}
 
-	if (loose)
-		*loose = onLoose;
+	parts.push_back(part);
+	parts.back().x = (int16)x;
+	parts.back().y = (int16)y;
+	parts.back().placement = kPlacementMoving;
 
-	return shared;
+	for (uint i = 0; i < parts.size(); i++)
+		parts[i].unjoin();
+
+	return Simulation::lastFits(*_renderer, *_level, parts);
 }
 
 void TimEngine::placeHeldPart(int x, int y) {
@@ -1409,6 +1407,7 @@ void TimEngine::placeHeldPart(int x, int y) {
 	part.y = (int16)py;
 
 	_parts.push_back(part);
+	settlePart((int)_parts.size() - 1);
 
 	// Putting one down lets go of it, so the pointer goes back to being just
 	// a pointer rather than staying loaded with another.
@@ -1445,12 +1444,23 @@ int TimEngine::layOutShippedAnswer() {
 
 		Part copy = piece;
 
+		copy.unjoin();
 		copy.placement = kPlacementMoving;
+
+		if (piece.isLink()) {
+			copy.linkA = piece.linkA;
+			copy.linkB = piece.linkB;
+		}
+
 		_parts.push_back(copy);
 
+		if (!piece.isLink())
+			settlePart((int)_parts.size() - 1);
+		else if (!piece.drivesLink())
+			tieRope(_parts, copy, Common::Array<uint>());
+
 		for (uint b = 0; b < _bin.size(); b++) {
-			if (_bin[b].count && _bin[b].part.type == piece.type
-				&& _bin[b].part.appearance == piece.appearance) {
+			if (_bin[b].count && sameKind(_bin[b].part, piece)) {
 				_bin[b].count--;
 				break;
 			}
@@ -1464,10 +1474,32 @@ int TimEngine::layOutShippedAnswer() {
 
 void TimEngine::creditToBin(const Part &part) {
 	for (uint i = 0; i < _bin.size(); i++) {
-		if (_bin[i].part.type == part.type && _bin[i].part.appearance == part.appearance) {
+		if (sameKind(_bin[i].part, part)) {
 			_bin[i].count++;
 			return;
 		}
+	}
+
+	// It may have been stretched, or a rope may have turned it.
+	for (uint i = 0; i < _bin.size(); i++) {
+		if (_bin[i].part.type == part.type
+			&& (!part.isWall() || (_bin[i].part.width1 < _bin[i].part.height1) == (part.width1 < part.height1))) {
+			_bin[i].count++;
+			return;
+		}
+	}
+}
+
+void TimEngine::dropLongBelts() {
+	for (uint i = _parts.size(); i > _placedFirst; i--) {
+		if (i > _parts.size())
+			continue;
+
+		const Part &belt = _parts[i - 1];
+
+		if (belt.isLink() && belt.drivesLink() && belt.linkA >= 0 && belt.linkB >= 0
+			&& !beltReaches(_parts[belt.linkA], _parts[belt.linkB]))
+			returnPartToBin(i - 1);
 	}
 }
 
@@ -1483,6 +1515,19 @@ void TimEngine::returnPartToBin(int index) {
 		doomed[i] = false;
 
 	doomed[index] = true;
+
+	// Nor can a rope do without a pulley that it goes over.
+	for (uint i = _placedFirst; i < _parts.size(); i++) {
+		if (!_parts[i].isLink() || _parts[i].drivesLink())
+			continue;
+
+		Common::Array<uint> path;
+
+		followRope(_parts, _parts[i], path);
+
+		for (uint k = 0; k < path.size(); k++)
+			doomed[i] = doomed[i] || (int)path[k] == index;
+	}
 
 	// A belt cannot stay up once either of the parts it is strung between
 	// has gone, and taking that belt down may in turn strand another.
@@ -1507,7 +1552,17 @@ void TimEngine::returnPartToBin(int index) {
 		}
 	}
 
-	// Belts name the parts they join by position in this list, so rebuilding
+	for (uint i = 0; i < _parts.size(); i++) {
+		if (!doomed[i])
+			continue;
+
+		if (_parts[i].isLink() && !_parts[i].drivesLink())
+			untieRope(_parts, _parts[i]);
+		else if (!_parts[i].isLink())
+			unplug(_parts, i);
+	}
+
+	// Parts name the ones they are joined to by position in this list, so rebuilding
 	// it means remapping every one of those references.
 	Common::Array<int> remap;
 	Common::Array<Part> kept;
@@ -1531,26 +1586,44 @@ void TimEngine::returnPartToBin(int index) {
 	for (uint i = 0; i < kept.size(); i++) {
 		Part &part = kept[i];
 
-		if (!part.isLink())
-			continue;
+		int16 *const joined[] = {&part.linkA, &part.linkB, &part.plugA, &part.plugB, &part.connected1,
+								 &part.connected2, &part.ropeNeighbourA, &part.ropeNeighbourB};
 
-		part.linkA = (part.linkA >= 0) ? (int16)remap[part.linkA] : -1;
-		part.linkB = (part.linkB >= 0) ? (int16)remap[part.linkB] : -1;
+		for (uint k = 0; k < ARRAYSIZE(joined); k++) {
+			// A rope keeps other things than parts in the last few.
+			if (part.isLink() && k >= 2)
+				break;
+
+			if (*joined[k] >= 0 && *joined[k] < (int)remap.size())
+				*joined[k] = (int16)remap[*joined[k]];
+		}
 	}
 
 	_parts = kept;
+	_drag = kDragNothing;
+	_dragPart = -1;
+	_linkPart = -1;
 	_beltFrom = -1;
+	_ropePulleys.clear();
 }
 
 void TimEngine::startMachine() {
 	_drag = kDragNothing;
 	_dragPart = -1;
 
-	_simulation.build(*_renderer, *_level, _parts, kPlayfieldWidth, kPlayfieldHeight,
-					  goalForLevel(_levelNames[_levelIndex]));
+	bool leftOver = false;
+
+	for (uint i = 0; i < _bin.size(); i++) {
+		if (_bin[i].part.type == kPartPistol && _bin[i].count)
+			leftOver = true;
+	}
+
+	// The puzzles go by number, as in L12.LEV.
+	_simulation.build(*_renderer, *_level, _parts, atoi(_levelNames[_levelIndex].c_str() + 1), leftOver);
 	_mode = kModeRun;
 	_heldSlot = -1;
 	_beltFrom = -1;
+	_ropePulleys.clear();
 	_heldButton = kButtonNone;
 }
 
@@ -1753,7 +1826,7 @@ void TimEngine::drawPendingBelt() {
 
 	const Part &part = _parts[held];
 	const bool inside = (_mouse.x < kPlayfieldWidth && _mouse.y < kPlayfieldHeight);
-	const int over = inside ? partTakingBeltAt(_mouse.x, _mouse.y, !rope, _linkPart) : -1;
+	const int over = inside ? partTakingLinkAt(_mouse.x, _mouse.y, rope, _linkPart) : -1;
 
 	// Red while it has nowhere to go, green over something it can be hooked
 	// to, so the player can see the click will take.
@@ -1771,6 +1844,16 @@ void TimEngine::drawPendingBelt() {
 	const int radius = MAX(part.beltRadius(), 3);
 
 	_screen.drawEllipse(x - radius - 2, y - radius - 2, x + radius + 2, y + radius + 2, color, false);
+
+	for (uint i = 0; _linkPart < 0 && i < _ropePulleys.size(); i++) {
+		const Part &pulley = _parts[_ropePulleys[i]];
+		const int nextX = pulley.x + _level->originX() + pulley.width1 / 2;
+		const int nextY = pulley.y + _level->originY() + pulley.height1 / 2;
+
+		_screen.drawLine(x, y, nextX, nextY, color);
+		x = nextX;
+		y = nextY;
+	}
 
 	if (inside)
 		_screen.drawLine(x, y, _mouse.x, _mouse.y, color);
@@ -2009,27 +2092,21 @@ void TimEngine::drawPlacementHint() {
 
 void TimEngine::drawLight() {
 	// Light is drawn the way the game draws it, as a wedge closing in from
-	// the glass to the fuse it falls on.
+	// the glass, which stands upright, to the fuse it falls on.
 	const byte color = _palette.findBestColor(243, 243, 0);
 	const Common::Array<Beam> &beams = _simulation.beams();
 
 	for (uint i = 0; i < beams.size(); i++) {
 		const Beam &beam = beams[i];
-		const float dx = (float)(beam.x2 - beam.x1);
-		const float dy = (float)(beam.y2 - beam.y1);
-		const float length = sqrt(dx * dx + dy * dy);
+		const int length = ABS(beam.glassX - beam.x);
+		const int way = beam.glassX < beam.x ? -1 : 1;
 
-		if (length < 1.0f)
-			continue;
+		for (int step = 0; step <= length; step++) {
+			const float along = length ? (float)step / length : 1.0f;
+			const int top = (int)floor(beam.y + (beam.glassTop - beam.y) * along + .5f);
+			const int bottom = (int)floor(beam.y + (beam.glassBottom - beam.y) * along + .5f);
 
-		// The far end is a line across the beam, and filling from the near
-		// point out to every pixel of it paints the wedge.
-		const float px = -dy / length;
-		const float py = dx / length;
-
-		for (int step = -beam.spread; step <= beam.spread; step++) {
-			_playfield.drawLine(beam.x1, beam.y1,
-								(int)(beam.x2 + px * step), (int)(beam.y2 + py * step), color);
+			_playfield.vLine(beam.x + way * step, top, bottom, color);
 		}
 	}
 }
@@ -2040,39 +2117,29 @@ void TimEngine::drawPlayfield() {
 	if (!_level)
 		return;
 
-	const byte beltColor = _palette.findBestColor(0, 0, 0);
-
-	if (_mode == kModeBuild) {
-		_renderer->drawParts(_playfield, _parts);
-		_renderer->drawLinks(_playfield, _parts, beltColor, _linkPart);
-		return;
-	}
-
 	// While the machine runs, draw the board the simulation is working on,
 	// which is the one whose teeter-totters have tipped.
-	const Common::Array<Part> &running = _simulation.parts();
+	const bool building = _mode == kModeBuild;
+	const Common::Array<Part> &parts = building ? _parts : _simulation.parts();
+	const Graphics::Surface *const knot = _boardArt ? _boardArt->frame(kFrameKnot) : nullptr;
 
-	_renderer->drawParts(_playfield, running, kDrawScenery);
-	_renderer->drawLinks(_playfield, running, beltColor);
+	_renderer->drawParts(_playfield, parts, kBackLayer, kLightLayer);
 
-	drawLight();
+	if (!building)
+		drawLight();
 
-	const Common::Array<Body> &bodies = _simulation.bodies();
+	_renderer->drawParts(_playfield, parts, kLightLayer - 1, kLinkLayer);
 
-	for (uint i = 0; i < bodies.size(); i++) {
-		const Body &body = bodies[i];
+	if (building) {
+		_renderer->drawLinks(_playfield, parts, knot, _linkPart);
+	} else {
+		Common::Array<RopeRun> ropes;
 
-		if (!body.active)
-			continue;
-
-		const Bitmap *bitmap = _renderer->bitmapForPart(body.type);
-		const Graphics::Surface *sprite = bitmap ? bitmap->frame(body.appearance) : nullptr;
-
-		if (sprite)
-			_renderer->blit(_playfield, *sprite, (int)body.x - sprite->w / 2,
-							(int)body.y - sprite->h / 2,
-							body.type == kPartBullet && running[body.part].flipHoriz());
+		_simulation.ropeRuns(ropes);
+		_renderer->drawLinks(_playfield, parts, knot, -1, &ropes);
 	}
+
+	_renderer->drawParts(_playfield, parts, kLinkLayer - 1, 0);
 }
 
 void TimEngine::redraw() {
@@ -2139,6 +2206,7 @@ void TimEngine::handleEvent(const Common::Event &event) {
 
 			_drag = kDragNothing;
 			_dragPart = -1;
+			dropLongBelts();
 			refreshPointer();
 			break;
 		}
@@ -2148,11 +2216,24 @@ void TimEngine::handleEvent(const Common::Event &event) {
 			if (_linkPart < (int)_parts.size()) {
 				Part &link = _parts[_linkPart];
 				const int held = _linkEnd ? link.linkA : link.linkB;
-				const int hit = partTakingBeltAt(_mouse.x, _mouse.y, link.drivesLink(),
+				const int hit = partTakingLinkAt(_mouse.x, _mouse.y, !link.drivesLink(),
 												 _linkPart);
 
 				if (hit < 0 || hit == held)
 					break;
+
+				Common::Array<uint> path;
+
+				if (!link.drivesLink()) {
+					followRope(_parts, link, path);
+					untieRope(_parts, link);
+
+					// Only what is between the two ends.
+					if (!path.empty()) {
+						path.pop_back();
+						path.remove_at(0);
+					}
+				}
 
 				if (_linkEnd) {
 					link.linkB = (int16)hit;
@@ -2161,6 +2242,9 @@ void TimEngine::handleEvent(const Common::Event &event) {
 					link.linkA = (int16)hit;
 					link.ropeSlotA = ropeSlotAt(hit, _mouse.x, _mouse.y);
 				}
+
+				if (!link.drivesLink())
+					tieRope(_parts, link, path);
 			}
 
 			_linkPart = -1;
@@ -2219,9 +2303,7 @@ void TimEngine::handleEvent(const Common::Event &event) {
 
 				_heldSlot = (slot >= 0 && _bin[slot].count) ? slot : -1;
 				_beltFrom = -1;
-
-				if (_heldSlot >= 0)
-					rebuildOccupied(-1);
+				_ropePulleys.clear();
 			}
 		} else if (_mouse.y < kPlayfieldHeight && _heldSlot >= 0) {
 			if (!_bin[_heldSlot].part.isLink()) {
@@ -2229,9 +2311,9 @@ void TimEngine::handleEvent(const Common::Event &event) {
 				break;
 			}
 
-			// Stringing a belt takes two clicks, one on each pulley.
-			const int hit = partTakingBeltAt(_mouse.x, _mouse.y,
-											 _bin[_heldSlot].part.drivesLink());
+			// Stringing a belt takes two clicks, one on each pulley, and a rope
+			// one more for every pulley that it is to go over.
+			const int hit = partTakingLinkAt(_mouse.x, _mouse.y, !_bin[_heldSlot].part.drivesLink(), -1);
 
 			if (hit < 0)
 				break;
@@ -2239,6 +2321,8 @@ void TimEngine::handleEvent(const Common::Event &event) {
 			if (_beltFrom < 0) {
 				_beltFrom = hit;
 				_beltFromSlot = ropeSlotAt(hit, _mouse.x, _mouse.y);
+			} else if (_parts[hit].isPulley() && !_bin[_heldSlot].part.drivesLink()) {
+				_ropePulleys.push_back(hit);
 			} else if (hit != _beltFrom) {
 				attachBelt(_beltFrom, hit);
 				_beltFrom = -1;
@@ -2271,7 +2355,7 @@ void TimEngine::handleEvent(const Common::Event &event) {
 		if (_mode != kModeBuild)
 			break;
 
-		if (_beltFrom >= 0 || _heldSlot >= 0 || _linkPart >= 0) {
+		if (_beltFrom >= 0 || _heldSlot >= 0 || _linkPart >= 0 || _drag != kDragNothing) {
 			dropHeldPart();
 		} else if (_mouse.x < kPlayfieldWidth && _mouse.y < kPlayfieldHeight) {
 			const int index = placedPartAt(_mouse.x, _mouse.y);

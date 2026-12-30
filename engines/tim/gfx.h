@@ -35,18 +35,8 @@ namespace Tim {
 class Bitmap;
 class Level;
 struct Part;
+struct RopeRun;
 class TimArchive;
-
-/** Which of the parts on the board a drawing pass should touch. */
-enum DrawFilter {
-	kDrawEverything = 0,
-	kDrawScenery,   ///< everything that stays put, so all a ball can hit
-	kDrawConveyors, ///< conveyor belts alone, for building the transport mask
-	kDrawMovable    ///< the parts the simulation moves, at their resting places
-};
-
-/** How wide a drawn belt is. */
-static const int kBeltWidth = 2;
 
 /**
  * Draws parts onto an 8bpp surface.
@@ -64,31 +54,29 @@ public:
 	void setOrigin(int x, int y);
 
 	/**
-	 * Draw the parts that @p filter selects.
+	 * Draw the parts that show in some layers of the board, the back first.
 	 *
 	 * The surface is not cleared first, so the caller can put a background
 	 * down before calling this.
 	 */
-	void drawParts(Graphics::Surface &dest, const Common::Array<Part> &parts,
-				   DrawFilter filter = kDrawEverything);
+	void drawParts(Graphics::Surface &dest, const Common::Array<Part> &parts, int from, int to);
 
-	/** Draw one part, wherever it happens to be. */
-	void drawPart(Graphics::Surface &dest, const Part &part);
+	/** Draw one part, wherever it happens to be, or what a layer has of it. */
+	void drawPart(Graphics::Surface &dest, const Part &part, int layer = -1);
 
 	/**
-	 * Draw the belts that join parts together.
+	 * Draw the belts and ropes that join parts together, which have no
+	 * artwork of their own but for the knots a rope is tied with.
 	 *
-	 * A belt has no artwork of its own; it is drawn as a loop around the
-	 * pulleys of the two parts it joins.
+	 * @param skip   one to leave out, being moved about
+	 * @param ropes  where the ropes run, if not as the parts have it
 	 */
-	void drawLinks(Graphics::Surface &dest, const Common::Array<Part> &parts, byte color,
-				   int skip = -1);
+	void drawLinks(Graphics::Surface &dest, const Common::Array<Part> &parts, const Graphics::Surface *knot,
+				   int skip = -1, const Common::Array<RopeRun> *ropes = nullptr);
 
 	/** Centre of a part's pulley in screen coordinates. */
-	void partSpan(const Part &part, int &w, int &h);
 	void beltAnchor(const Part &part, int &x, int &y);
 	void ropeAnchor(const Part &part, int &x, int &y, uint slot = 0);
-	void ropeAnchorOffset(const Part &part, int &ox, int &oy, uint slot = 0);
 
 	/** Copy @p src onto @p dest at (x, y), skipping transparent pixels. */
 	void blit(Graphics::Surface &dest, const Graphics::Surface &src, int x, int y,
@@ -104,6 +92,10 @@ public:
 	int originY() const { return _originY; }
 
 private:
+	/** The top left of a part's pulley, likewise. */
+	void beltCorner(const Part &part, int &x, int &y);
+	void drawRope(Graphics::Surface &dest, const RopeRun &run, const Graphics::Surface *knot) const;
+	void drawPicture(Graphics::Surface &dest, const Part &part, const Graphics::Surface &picture, int x, int y) const;
 	void drawWall(Graphics::Surface &dest, const Part &part);
 
 	TimArchive &_archive;

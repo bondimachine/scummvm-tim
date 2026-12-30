@@ -24,8 +24,20 @@
 #include "common/textconsole.h"
 
 #include "tim/level.h"
+#include "tim/maths.h"
+#include "tim/shapes.h"
 
 namespace Tim {
+
+/** Show whether something is plugged into one of the sockets of a part. */
+static void showPlug(Part &part, uint slot, bool in) {
+	const uint16 bit = (part.type == kPartGenerator ? 4 : 1) << slot;
+
+	part.appearance = in ? (part.appearance | bit) : (part.appearance & ~bit);
+}
+
+/** How near a socket a part has to stand to be plugged into it. */
+static const int kPlugReach = 8;
 
 /**
  * Base size of a part record, in bytes. A handful of part types carry extra
@@ -77,211 +89,21 @@ bool isBallType(uint16 type) {
 	}
 }
 
-/**
- * Which puzzle asks for what.
- *
- * Only the ones worked out so far are listed; the rest run but cannot yet
- * be won.
- */
-static const struct {
-	const char *level;
-	GoalKind goal;
-	uint16 subject;
-} kLevelGoals[] = {
-	// put the ball in the hoop / basketball on the moon
-	{"L1.LEV",  kGoalBallThroughHoop, kPartBasketball},
-	{"L80.LEV", kGoalBallThroughHoop, kPartBasketball},
-
-	// lower the buckets, all of them to stand at this height
-	{"L9.LEV",  kGoalBucketsLowered, 248},
-	{"L43.LEV", kGoalBucketsLowered, 280},
-
-	// make a ball fall off the bottom of the screen
-	{"L4.LEV",  kGoalBallOffBottom, 0},  // the bowling ball
-	{"L29.LEV", kGoalBallOffBottom, 28}, // the baseball
-
-	// put a ball in the bucket
-	{"L72.LEV", kGoalBallInBucket, 28},  // the baseball
-	{"L81.LEV", kGoalBallInBucket, 43},  // the cannonball
-
-	// turn on all the fans
-	{"L11.LEV", kGoalFansOn, 0},
-
-	// shoot all the guns
-	{"L10.LEV", kGoalAllFired, kPartPistol},
-	{"L32.LEV", kGoalAllFired, kPartPistol},
-
-	// fire all the cannons
-	{"L14.LEV", kGoalAllFired, kPartCannon},
-	{"L15.LEV", kGoalAllFired, kPartCannon},
-	{"L64.LEV", kGoalAllFired, kPartCannon},
-	{"L73.LEV", kGoalAllFired, kPartCannon},
-
-	// launch all the rockets
-	{"L53.LEV", kGoalAllFired, kPartRocket},
-	{"L54.LEV", kGoalAllFired, kPartRocket},
-	{"L63.LEV", kGoalAllFired, kPartRocket},
-	{"L67.LEV", kGoalAllFired, kPartRocket},
-	{"L87.LEV", kGoalAllFired, kPartRocket},
-
-	// set off all the dynamite
-	{"L42.LEV", kGoalAllFired, kPartDynamite},
-	{"L75.LEV", kGoalAllFired, kPartDynamite},
-
-	// break the fishbowl
-	{"L7.LEV",  kGoalAllFired, kPartFishbowl},
-	{"L51.LEV", kGoalAllFired, kPartFishbowl},
-
-	// get the monkeys pedalling
-	{"L19.LEV", kGoalAllFired, kPartMonkey},
-	{"L48.LEV", kGoalAllFired, kPartMonkey},
-
-	// make the jack-in-the-box spring up
-	{"L34.LEV", kGoalAllFired, kPartJackInTheBox},
-
-	// set Mort running in his cage
-	{"L6.LEV",  kGoalAllFired, kPartMouseCage},
-	{"L58.LEV", kGoalAllFired, kPartMouseCage},
-
-	// make the mice leave by the bottom
-	{"L74.LEV", kGoalBallOffBottom, kPartMouse},
-
-	// turn every gear
-	{"L13.LEV", kGoalGearsTurning, 0},
-
-	// drop the cage on the animal
-	{"L39.LEV", kGoalCreatureCaged, kPartCat},
-	{"L52.LEV", kGoalCreatureCaged, kPartMouse},
-	{"L61.LEV", kGoalCreatureCaged, kPartMouse},
-	{"L68.LEV", kGoalCreatureCaged, kPartMouse},
-
-	// pop the balloons
-	{"L3.LEV",  kGoalBalloonsPopped, 0},
-	{"L8.LEV",  kGoalBalloonsPopped, 0},
-	{"L22.LEV", kGoalBalloonsPopped, 0}, // "any three of the four", taken as all
-	{"L25.LEV", kGoalBalloonsPopped, 0}, // "the two rightmost", taken as all
-	{"L27.LEV", kGoalBalloonsPopped, 0},
-	{"L30.LEV", kGoalBalloonsPopped, 0},
-	{"L33.LEV", kGoalBalloonsPopped, 0},
-	{"L45.LEV", kGoalBalloonsPopped, 0},
-	{"L50.LEV", kGoalBalloonsPopped, 0},
-	{"L62.LEV", kGoalBalloonsPopped, 0},
-
-	// keep the balloons whole
-	{"L24.LEV", kGoalNonePopped, 0},
-	{"L76.LEV", kGoalNonePopped, 0},
-
-	// land a ball in a container built out of scenery
-	{"L2.LEV",  kGoalContained, 0},               // both bowling balls
-	{"L5.LEV",  kGoalContained, 28},              // baseball up to the pipes
-	{"L12.LEV", kGoalContained, 44},              // tennis ball into the pipe hole
-	{"L26.LEV", kGoalContained, 0},               // bowling ball into the cave
-	{"L28.LEV", kGoalContained, 28},
-	{"L31.LEV", kGoalContained, kPartBasketball},
-	{"L35.LEV", kGoalContained, 0},
-	{"L38.LEV", kGoalContained, 0},
-	{"L40.LEV", kGoalContained, kPartBasketball},
-	{"L44.LEV", kGoalContained, 44},              // over the net and down
-	{"L47.LEV", kGoalContained, kPartBucket},     // two pails onto the pipes
-	{"L49.LEV", kGoalContained, 28},              // sort: the baseballs
-	{"L59.LEV", kGoalContained, kPartBucket},
-	{"L66.LEV", kGoalContained, 28},
-	{"L71.LEV", kGoalContained, 28},
-	{"L77.LEV", kGoalContained, 43},
-	{"L79.LEV", kGoalContained, 0},
-	{"L82.LEV", kGoalContained, kPartBasketball},
-	{"L84.LEV", kGoalContained, 43},
-	{"L85.LEV", kGoalContained, kPartBirdcage},
-
-	// send an animal off the bottom, or out of the puzzle
-	{"L21.LEV", kGoalBallOffBottom, kPartCat},
-	{"L57.LEV", kGoalBallOffBottom, kPartMouse},
-	{"L60.LEV", kGoalBallOffBottom, kPartCat},
-	{"L18.LEV", kGoalBallOffBottom, kPartMouse},
-	{"L37.LEV", kGoalBallOffBottom, kPartMouse},
-	{"L41.LEV", kGoalBallOffBottom, kPartCat},
-	{"L86.LEV", kGoalBallOffBottom, kPartMouse},
-	{"L46.LEV", kGoalBallOffBottom, 43},          // the cannonball, sparing Bob
-
-	// set something off
-	{"L17.LEV", kGoalAllFired, kPartDynamite},
-	{"L55.LEV", kGoalAllFired, kPartBoxingGlove},
-	{"L65.LEV", kGoalAllFired, kPartFishbowl},
-	{"L36.LEV", kGoalShootout, kPartPistol},
-	{"L23.LEV", kGoalContained, 28},              // the baseballs, not the tennis balls
-	{"L20.LEV", kGoalContained, kPartBasketball}, // across the gaps and to rest
-	{"L78.LEV", kGoalAllFired, kPartMouseCage},   // the mice must run
-	{"L70.LEV", kGoalNonePopped, 0},              // no fishbowl smashed, taken as none popped
-
-	// turn on the lights
-	{"L69.LEV", kGoalBulbsLit, 0},
-
-	// light the candles
-	{"L16.LEV", kGoalCandlesLit, 0},
-	{"L56.LEV", kGoalCandlesLit, 0},
-	{"L83.LEV", kGoalCandlesLit, 0}
-};
-
-Goal goalForLevel(const Common::String &name) {
-	for (uint i = 0; i < ARRAYSIZE(kLevelGoals); i++) {
-		if (name.equalsIgnoreCase(kLevelGoals[i].level))
-			return Goal(kLevelGoals[i].goal, kLevelGoals[i].subject);
-	}
-
-	return Goal();
-}
-
 bool isMovableType(uint16 type) {
-	// Animals wander about rather than sit still, but for now they simply
-	// answer to gravity like anything else that is not fixed down.
-	return isBallType(type) || type == kPartBucket || type == kPartBalloon
-		|| type == kPartRocket || type == kPartCat || type == kPartMouse
-		|| type == kPartBirdcage;
-}
-
-bool isTriggerType(uint16 type) {
 	switch (type) {
-	case kPartCannon:
+	case kPartBalloon:
+	case kPartBirdcage:
+	case kPartCat:
+	case kPartBucket:
 	case kPartDynamite:
-	case kPartPistol:
+	case kPartBullet:
 	case kPartRocket:
-	case kPartJackInTheBox: // springs up
-	case kPartFishbowl:     // breaks
-	case kPartBellows:      // puffs
-	case kPartPlunger:      // pushed down
-	case kPartMonkey:       // starts pedalling
-	case kPartBoxingGlove:  // throws a punch
-	case kPartMouseCage:    // Mort starts running
+	case kPartMouse:
+	case kPartCandle:
+	case kPartLooseEnd:
 		return true;
 	default:
-		return false;
-	}
-}
-
-uint16 animationPhases(uint16 type) {
-	switch (type) {
-	case kPartConveyor:  // one for each tooth of the belt going by
-		return 7;
-	case kPartMouseCage: // Mort's two strides
-	case kPartMouse:
-		return 2;
-	case kPartGear:
-	case kPartWindmill:
-		return 4;
-	default:
-		return 1;
-	}
-}
-
-uint16 oneShotFrames(uint16 type) {
-	switch (type) {
-	case kPartBoxingGlove:
-		// The whole punch: the arm reaching out and then sagging as it loses
-		// its power, the later pictures standing taller as the fist drops
-		// below where the glove is mounted.
-		return 10;
-	default:
-		return 1;
+		return isBallType(type);
 	}
 }
 
@@ -291,7 +113,6 @@ bool isLinkType(uint16 type) {
 
 Part::Part() :
 		type(0), flags1(0), flags2(0), flags3(0), appearance(0),
-		animation(0),
 		width1(0), height1(0), width2(0), height2(0), x(0), y(0),
 		unknownA(0), unknownB(0),
 		behavior(0), beltAnchorX(0), beltAnchorY(0), beltAnchorSize(0),
@@ -364,6 +185,151 @@ void followRope(const Common::Array<Part> &parts, const Part &rope, Common::Arra
 	path.push_back(target);
 }
 
+void Part::unjoin() {
+	linkA = linkB = -1;
+	plugA = plugB = -1;
+	ropeNeighbourA = ropeNeighbourB = -1;
+	connected1 = connected2 = -1;
+}
+
+void untieRope(Common::Array<Part> &parts, const Part &rope) {
+	Common::Array<uint> path;
+
+	followRope(parts, rope, path);
+
+	if (path.empty())
+		return;
+
+	(rope.ropeSlotA ? parts[path[0]].connected2 : parts[path[0]].connected1) = -1;
+	(rope.ropeSlotB ? parts[path.back()].connected2 : parts[path.back()].connected1) = -1;
+
+	for (uint i = 1; i + 1 < path.size(); i++)
+		parts[path[i]].ropeNeighbourA = parts[path[i]].ropeNeighbourB = -1;
+}
+
+void tieRope(Common::Array<Part> &parts, const Part &rope, const Common::Array<uint> &pulleys) {
+	const int16 from = rope.linkA;
+	const int16 to = rope.linkB;
+	const bool any = !pulleys.empty();
+
+	(rope.ropeSlotA ? parts[from].connected2 : parts[from].connected1) = any ? (int16)pulleys[0] : to;
+	(rope.ropeSlotB ? parts[to].connected2 : parts[to].connected1) = any ? (int16)pulleys.back() : from;
+
+	for (uint i = 0; i < pulleys.size(); i++) {
+		Part &pulley = parts[pulleys[i]];
+
+		pulley.ropeNeighbourA = i + 1 < pulleys.size() ? (int16)pulleys[i + 1] : to;
+		pulley.ropeNeighbourB = i ? (int16)pulleys[i - 1] : from;
+	}
+
+	turnPulleys(parts, rope);
+}
+
+/** Which way a pulley is from what the rope goes to next. */
+static uint16 pullOn(const Part &pulley, const Part &other, uint slot) {
+	int x = 0, y = 0;
+
+	if (!other.isPulley() && !ropePoint(other.type, other.appearance, other.flipHoriz(), other.flipVert(), slot, x, y)) {
+		x = other.ropeAnchorX;
+		y = other.ropeAnchorY;
+	}
+
+	return (uint16)(angleOf(pulley.x - other.x - x, pulley.y - other.y - y) + 0x2000);
+}
+
+void turnPulleys(Common::Array<Part> &parts, const Part &rope) {
+	Common::Array<uint> path;
+
+	followRope(parts, rope, path);
+
+	for (uint i = 1; i + 1 < path.size(); i++) {
+		Part &pulley = parts[path[i]];
+
+		const uint16 in = pullOn(pulley, parts[path[i - 1]], i == 1 ? rope.ropeSlotA : 0);
+		const uint16 out = pullOn(pulley, parts[path[i + 1]], i + 2 == path.size() ? rope.ropeSlotB : 0);
+		const uint16 between = out - in;
+		const bool ahead = between < 0x8000;
+
+		// It faces half way between the two, and the rope goes round it from
+		// one side to the other.
+		const uint16 middle = ahead ? in + (between >> 1) : out + ((uint16)(in - out) >> 1);
+		const uint way = middle >> 14;
+		const bool upright = !(way & 1);
+		const bool near = (way == 0 || way == 1) == ahead;
+		const byte start = near ? 0 : 15;
+		const byte stop = near ? 15 : 0;
+
+		pulley.appearance = way;
+
+		if (upright) {
+			pulley.ropeAnchorX = start;
+			pulley.ropeAnchorX2 = stop;
+			pulley.ropeAnchorY = pulley.ropeAnchorY2 = way ? 6 : 10;
+		} else {
+			pulley.ropeAnchorX = pulley.ropeAnchorX2 = way == 1 ? 6 : 10;
+			pulley.ropeAnchorY = start;
+			pulley.ropeAnchorY2 = stop;
+		}
+	}
+}
+
+void unplug(Common::Array<Part> &parts, uint index) {
+	Part &part = parts[index];
+	int16 *const plugs[2] = {&part.plugA, &part.plugB};
+
+	for (uint i = 0; i < 2; i++) {
+		if (*plugs[i] < 0 || *plugs[i] >= (int)parts.size())
+			continue;
+
+		Part &other = parts[*plugs[i]];
+
+		if (part.flags3 & kPartGivesPower) {
+			other.plugA = -1;
+			showPlug(part, i, false);
+		} else {
+			const uint slot = other.plugB == (int)index ? 1 : 0;
+
+			(slot ? other.plugB : other.plugA) = -1;
+			showPlug(other, slot, false);
+		}
+
+		*plugs[i] = -1;
+	}
+}
+
+void plugIn(Common::Array<Part> &parts, uint index) {
+	Part &part = parts[index];
+	const int was = part.plugA;
+
+	for (int i = (int)parts.size() - 1; i >= 0; i--) {
+		Part &source = parts[i];
+
+		if (i == (int)index || !(source.flags3 & kPartGivesPower) || source.placement == kPlacementBin)
+			continue;
+
+		if (part.x > source.x + source.width1 + kPlugReach || source.x > part.x + part.width1 + kPlugReach
+			|| part.y > source.y + source.height1 + kPlugReach || source.y > part.y + part.height1 + kPlugReach)
+			continue;
+
+		if (i == was)
+			return;
+
+		if (source.plugA >= 0 && source.plugB >= 0)
+			continue;
+
+		unplug(parts, index);
+
+		const uint slot = source.plugA >= 0 ? 1 : 0;
+
+		(slot ? source.plugB : source.plugA) = (int16)index;
+		part.plugA = (int16)i;
+		showPlug(source, slot, true);
+		return;
+	}
+
+	unplug(parts, index);
+}
+
 Level::Level() :
 		_format(kFormatUnknown), _bonus1(0), _bonus2(0), _airPressure(0), _gravity(0),
 		_originX(0), _originY(0), _music(0) {
@@ -378,36 +344,13 @@ bool Level::readPart(Common::SeekableReadStream &stream, PartPlacement placement
 	part.flags2 = stream.readUint16LE();
 	part.flags3 = stream.readUint16LE();
 	part.appearance = stream.readUint16LE();
-	part.animation = 0;
 	part.unknownA = stream.readUint16LE();
-	// A part may be given a width or a height that reads as negative, which
-	// means it reaches back from where it stands rather than forward. The
-	// wall running up the right of the seventy-eighth puzzle is one.
-	const int16 width1 = (int16)stream.readUint16LE();
-	const int16 height1 = (int16)stream.readUint16LE();
-	const int16 width2 = (int16)stream.readUint16LE();
-	const int16 height2 = (int16)stream.readUint16LE();
-
+	part.width1 = stream.readSint16LE();
+	part.height1 = stream.readSint16LE();
+	part.width2 = stream.readSint16LE();
+	part.height2 = stream.readSint16LE();
 	part.x = stream.readSint16LE();
 	part.y = stream.readSint16LE();
-
-	if (width1 < 0) {
-		part.x += width1;
-		part.width1 = -width1;
-		part.width2 = (width2 < 0) ? -width2 : width2;
-	} else {
-		part.width1 = width1;
-		part.width2 = (width2 < 0) ? -width2 : width2;
-	}
-
-	if (height1 < 0) {
-		part.y += height1;
-		part.height1 = -height1;
-		part.height2 = (height2 < 0) ? -height2 : height2;
-	} else {
-		part.height1 = height1;
-		part.height2 = (height2 < 0) ? -height2 : height2;
-	}
 	part.behavior = stream.readUint16LE();
 	part.unknownB = stream.readUint16LE();
 	part.beltAnchorX = stream.readByte();
@@ -470,6 +413,11 @@ bool Level::readPart(Common::SeekableReadStream &stream, PartPlacement placement
 	} else {
 		part.ropeNeighbourA = -1;
 		part.ropeNeighbourB = -1;
+	}
+
+	if (part.flags3 & kPartGivesPower) {
+		showPlug(part, 0, part.plugA >= 0);
+		showPlug(part, 1, part.plugB >= 0);
 	}
 
 	if (stream.eos()) {

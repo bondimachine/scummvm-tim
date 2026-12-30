@@ -19,21 +19,37 @@
  *
  */
 
-#include "common/debug.h"
-#include "common/scummsys.h"
-#include "common/textconsole.h"
 #include "common/util.h"
 #include "graphics/surface.h"
 
-#include "tim/detection.h"
 #include "tim/gfx.h"
+#include "tim/image.h"
 #include "tim/level.h"
+#include "tim/maths.h"
+#include "tim/shapes.h"
 #include "tim/sim.h"
 
 namespace Tim {
 
-/** How far a beam of light has opened out by the time it lands. */
-static const int kLightSpread = 7;
+/** Numbers of the sounds the machine plays, from the bank's own table. */
+enum {
+	kSoundConveyor = 1,
+	kSoundBike = 2,
+	kSoundSpring = 3,
+	kSoundCannon = 6,
+	kSoundCat = 7,
+	kSoundExplode = 8,
+	kSoundFan = 9,
+	kSoundGlass = 10,
+	kSoundGunshot = 11,
+	kSoundMotor = 12,
+	kSoundMouse = 13,
+	kSoundPop = 14,
+	kSoundRocket = 15,
+	kSoundShears = 16,
+	kSoundSwitch = 17,
+	kSoundTeeter = 18
+};
 
 /** How near a glass a light or a fuse has to be, and how near it focuses. */
 static const int kGlassReach = 32;
@@ -45,679 +61,124 @@ static const int kGlassMiddle = 8;
 /** How long a fuse can be heated before it catches. */
 static const int kCatchesFire = 20;
 
-/** Numbers of the sounds the machine plays, from the bank's own table. */
-static const uint16 kSoundShears = 16;
-static const uint16 kSoundSwitch = 17;
-static const uint16 kSoundCannon = 6;
-static const uint16 kSoundGunshot = 11;
-static const uint16 kSoundExplode = 8;
-static const uint16 kSoundRocket = 15;
+/** Anything is nearer than this. */
+static const int kNowhereNear = 400;
 
-/** The picture a pistol comes to rest on once it has fired. */
-static const uint16 kPistolSpent = 6;
+/** How fast a cannonball or a bullet leaves. */
+static const int kShotSpeed = 0x3000;
 
-/** The size of a bullet. */
-static const int kBulletWidth = 12;
-static const int kBulletHeight = 7;
+/** How long Mort runs for once something has startled him. */
+static const int kMortRuns = 100;
 
-/** Where the blades of a pair of scissors close, and across how much. */
-static const int kScissorsCutX = 22;
-static const int kScissorsCutY = 15;
-static const int kScissorsCutWidth = 17;
-static const int kScissorsCutTurned = 16;
+/** How long a windmill goes on turning after it was last blown on. */
+static const int kWindmillTurns = 20;
 
-/**
- * How near a balloon has to come to something sharp to burst on it.
- *
- * Resting against a part touches it exactly, which does not count as an
- * overlap, and the teeth of a gear stand a little proud of the box drawn
- * round it.
- */
-static const int kSharpTouch = 2;
+/** How hard a gear throws what lands on it along, and how hard outwards. */
+static const int kGearSpeed = 0x1000;
 
-/** How many ticks a part that moves on the spot holds each of its pictures. */
-static const int kAnimationEvery = 4;
+/** Where the plank of a see-saw lies in each of its pictures. */
+static const int kTeeterPlank[3][4] = {{0, 32, 79, 3}, {0, 17, 79, 17}, {0, 3, 79, 32}};
 
-static const int kContainerReach = 48;
-static const int kFloorReach = 20;
+/** What an end of a see-saw does as it lands on something. */
+static const int kTeeterFar = 74;
 
-static const uint16 kSoundPop = 14;
+/** How far from the plank something is put to find which side it stays on. */
+static const int kTeeterLift = 16;
 
-/** How hard something has to arrive to set a trigger off. */
-static const float kTriggerSpeed = 1.5f;
+/** How the heavier a thing is, the slower it is sent on its way. */
+struct Throw {
+	int mass; ///< anything lighter
+	int speed;
+};
 
-/** How far the blast from a stick of dynamite reaches. */
-static const int kBlastReach = 48;
+static const Throw kTeeterThrows[] = {
+	{2, 0x1c00}, {6, 0x1a00}, {10, 0x1800}, {21, 0x1600}, {121, 0x1400}, {151, 0x1200}, {0, 0x1000}
+};
 
-/** How far a punch or a puff of air carries, and how hard it lands. */
-static const int kShoveReach = 12;
+static const Throw kBlastThrows[] = {
+	{2, 0x1800}, {6, 0x1600}, {10, 0x1400}, {21, 0x1200}, {121, 0x1000}, {151, 0xe00},
+	{201, 0xc00}, {1801, 0xa00}, {0, 0x800}
+};
 
-/** How long something lying on Mort's cage takes to set him running. */
-static const uint32 kMortWinding = 40;
+static const Throw kPunchThrows[] = {
+	{6, 0x1a00}, {10, 0x1800}, {21, 0x1600}, {121, 0x1400}, {151, 0x1200}, {201, 0x1000},
+	{1801, 0xe00}, {0, 0xc00}
+};
 
-/** How wide the button on the back of a boxing glove is. */
-static const int kGloveButton = 12;
+static int throwFor(const Throw *table, uint16 type) {
+	const int mass = materialOf(type).mass;
 
-/** How far a fist is thrown out on the end of its arm. */
-static const int kPunchReach = 48;
+	while (table->mass && mass >= table->mass)
+		table++;
 
-static const float kShoveSpeed = 6.0f;
+	return table->speed;
+}
 
-static const uint16 kSoundGlass = 10;
-static const uint16 kSoundMouse = 13;
-static const uint16 kSoundBike = 2;
+Piece::Piece() :
+		part(0), type(0), own(false), loose(false), drags(false), drives(false), burns(false),
+		firm(false), turned(false), upsideDown(false), gone(false), done(false), held(false), freed(false),
+		asked(false), next(nullptr), near(nullptr), nearX(0), nearY(0), picture(0), lastPicture(0),
+		earlierPicture(0), restPicture(0), run(0), counter(0), heat(0), x(0), y(0), lastX(0),
+		lastY(0), earlierX(0), earlierY(0), startX(0), startY(0), fineX(0), fineY(0), drawX(0),
+		drawY(0), vx(0), vy(0), width(0), height(0), fullWidth(0), fullHeight(0), solidWidth(0),
+		solidHeight(0), mass(0), force(0), resting(false), metFixed(false), metLoose(false),
+		knocked(false), riding(false), hit(nullptr), hitAngle(0), hitSide(0), heldLeft(false),
+		heldRight(false), solid(false), corners(0), belt(nullptr), target(nullptr) {
+	for (uint i = 0; i < ARRAYSIZE(link); i++)
+		link[i] = nullptr;
 
-static const uint16 kSoundWhew = 19;
+	for (int i = 0; i < 2; i++) {
+		plug[i] = nullptr;
+		rope[i] = nullptr;
+		tieX[i] = tieY[i] = 0;
+	}
 
-/** How far above the playfield anything at all may go and still come back. */
-static const float kHighest = 16000.0f;
+	for (uint i = 0; i < kMaxCorners; i++)
+		outline[i].x = outline[i].y = outline[i].angle = 0;
+}
 
-/** Distance between the two posts of a hoop. */
-static const int kHoopSpan = 64;
+RunningRope::RunningRope() : slack(0), noted(false) {
+	for (int i = 0; i < 2; i++) {
+		end[i] = nullptr;
+		slot[i] = 0;
+		x[i] = y[i] = lastX[i] = lastY[i] = earlierX[i] = earlierY[i] = 0;
+		allowed[i] = 0;
+	}
+}
 
 Simulation::Simulation() :
-		_renderer(nullptr), _level(nullptr), _masksDirty(false),
-		_spin(0), _stillFor(0), _solid(nullptr), _width(0), _height(0),
-		_won(false), _startled(false), _animTick(0) {
+		_renderer(nullptr), _originX(0), _originY(0), _fixed(nullptr), _loose(nullptr),
+		_betweenSteps(false), _steps(0), _goalCount(0), _puzzle(0),
+		_leftOver(false), _won(false) {
+	for (uint i = 0; i < kTypeCount; i++)
+		_pull[i] = _top[i] = 0;
 }
 
 Simulation::~Simulation() {
-	freeMasks();
+	clear();
 }
 
-void Simulation::freeMasks() {
-	delete[] _solid;
+void Simulation::clear() {
+	for (uint i = 0; i < _pieces.size(); i++)
+		delete _pieces[i];
 
-	_solid = nullptr;
-}
+	for (uint i = 0; i < _ropes.size(); i++)
+		delete _ropes[i];
 
-bool Simulation::solidAt(int x, int y) const {
-	if (x < 0 || y < 0 || x >= _width || y >= _height)
-		return false;
-
-	return _solid[y * _width + x] != 0;
-}
-
-/** Whether two gears are close enough to be meshing. */
-static bool gearsMesh(const Part &a, const Part &b) {
-	const int ax = a.x + a.width1 / 2;
-	const int ay = a.y + a.height1 / 2;
-	const int bx = b.x + b.width1 / 2;
-	const int by = b.y + b.height1 / 2;
-
-	const int dx = ax - bx;
-	const int dy = ay - by;
-	const int reach = a.width1 / 2 + b.width1 / 2;
-
-	return dx * dx + dy * dy < reach * reach;
-}
-
-void Simulation::computeDrive(const Common::Array<Part> &parts, Common::Array<int8> &drive) const {
-	drive.clear();
-	drive.resize(parts.size());
-
-	for (uint i = 0; i < parts.size(); i++)
-		drive[i] = 0;
-
-	// A windmill turns while it is being blown on, and Mort sits still in his
-	// cage until something startles him into running. Which way round each
-	// goes is set by flipping it.
-	for (uint i = 0; i < parts.size(); i++) {
-		if (parts[i].placement == kPlacementBin)
-			continue;
-
-		if (parts[i].type == kPartMouseCage && !hasFired(i))
-			continue;
-
-		if (parts[i].type == kPartWindmill && (i >= _blown.size() || !_blown[i]))
-			continue;
-
-		if (parts[i].type == kPartMouseCage || parts[i].type == kPartWindmill)
-			drive[i] = parts[i].flipHoriz() ? -1 : 1;
-	}
-
-	// Carry that along the belts, and from each gear to the ones it is
-	// touching. Chains are short, so repeating until nothing changes is
-	// simpler than walking the graph properly.
-	bool changed = true;
-
-	while (changed) {
-		changed = false;
-
-		for (uint i = 0; i < parts.size(); i++) {
-			const Part &belt = parts[i];
-
-			// Only a belt passes turning motion on. A rope pulls, which is
-			// a different matter.
-			if (!belt.drivesLink() || belt.linkA < 0 || belt.linkB < 0)
-				continue;
-
-			if ((uint)belt.linkA >= parts.size() || (uint)belt.linkB >= parts.size())
-				continue;
-
-			const int8 a = drive[belt.linkA];
-			const int8 b = drive[belt.linkB];
-
-			// A belt joining two wheels turns them the same way.
-			if (a && !b) {
-				drive[belt.linkB] = a;
-				changed = true;
-			} else if (b && !a) {
-				drive[belt.linkA] = b;
-				changed = true;
-			}
-		}
-
-		for (uint i = 0; i < parts.size(); i++) {
-			if (parts[i].type != kPartGear || parts[i].placement == kPlacementBin)
-				continue;
-
-			for (uint j = i + 1; j < parts.size(); j++) {
-				if (parts[j].type != kPartGear || parts[j].placement == kPlacementBin)
-					continue;
-
-				if (!gearsMesh(parts[i], parts[j]))
-					continue;
-
-				// Teeth push the other way round.
-				if (drive[i] && !drive[j]) {
-					drive[j] = -drive[i];
-					changed = true;
-				} else if (drive[j] && !drive[i]) {
-					drive[i] = -drive[j];
-					changed = true;
-				}
-			}
-		}
-	}
-}
-
-void Simulation::build(Renderer &renderer, const Level &level, const Common::Array<Part> &parts,
-					   int width, int height, const Goal &goal) {
-	freeMasks();
-
-	_spin = 0;
-	_stillFor = 0;
-	_powered.clear();
-	_firedAt.clear();
-	_beams.clear();
-	_aimed.clear();
-	_heated.clear();
-	_bodies.clear();
+	_pieces.clear();
 	_ropes.clear();
-	_hoops.clear();
-	_won = false;
-	_startled = false;
-
-	_renderer = &renderer;
-	_level = &level;
-	_parts = parts;
-	_goal = goal;
-
-	_width = width;
-	_height = height;
-
-	renderer.setOrigin(level.originX(), level.originY());
-
-	rebuildMasks();
-
-	// Two hoop posts stand a fixed distance apart with the right one
-	// mirrored, and a ball scores by dropping through the gap between them.
-	for (uint i = 0; i < parts.size(); i++) {
-		const Part &left = parts[i];
-
-		if (!left.isHoopHalf() || left.flipHoriz())
-			continue;
-
-		for (uint j = 0; j < parts.size(); j++) {
-			const Part &right = parts[j];
-
-			if (!right.isHoopHalf() || !right.flipHoriz())
-				continue;
-
-			if (right.y != left.y || right.x != left.x + kHoopSpan)
-				continue;
-
-			_hoops.push_back(Common::Rect(left.x + left.width1 + level.originX(),
-										  left.y + level.originY(),
-										  right.x + level.originX(),
-										  right.y + right.height1 + level.originY()));
-		}
-	}
-
-	// Every part the simulation moves becomes a body, starting at rest where
-	// the board puts it.
-	for (uint i = 0; i < _parts.size(); i++) {
-		const Part &part = _parts[i];
-
-		if (!part.isMovable() || part.placement == kPlacementBin)
-			continue;
-
-		Body body;
-
-		body.part = i;
-		body.type = part.type;
-		body.appearance = part.appearance;
-		body.x = part.x + level.originX() + part.width1 / 2.0f;
-		body.y = part.y + level.originY() + part.height1 / 2.0f;
-
-		if (part.type == kPartRocket) {
-			body.kind = kBodyRocket;
-			body.halfW = MAX(part.width1 / 2 - 1, 1);
-			body.halfH = MAX(part.height1 / 2 - 1, 1);
-		} else if (part.isBall()) {
-			body.kind = kBodyBall;
-			// The artwork does not quite fill its box, and starting a ball a
-			// pixel clear of what it rests on keeps it from being shoved out
-			// on the first tick.
-			body.radius = MAX(part.width1 / 2 - 1, 1);
-		} else {
-			body.kind = (part.type == kPartBalloon) ? kBodyFloating : kBodyHanging;
-			body.halfW = MAX(part.width1 / 2 - 1, 1);
-			body.halfH = MAX(part.height1 / 2 - 1, 1);
-		}
-
-
-		_bodies.push_back(body);
-	}
-
-	// Every pistol holds a bullet, out of sight until it is fired.
-	for (uint i = 0, count = _parts.size(); i < count; i++) {
-		if (_parts[i].type != kPartPistol || _parts[i].placement == kPlacementBin)
-			continue;
-
-		Part part;
-		Body body;
-
-		part.type = body.type = kPartBullet;
-		part.appearance = body.appearance = 0;
-		part.flags1 = part.flags2 = part.flags3 = 0;
-		part.width1 = part.width2 = kBulletWidth;
-		part.height1 = part.height2 = kBulletHeight;
-		part.x = part.y = 0;
-		part.placement = kPlacementBin;
-
-		body.part = _parts.size();
-		body.kind = kBodyHanging;
-		body.halfW = kBulletWidth / 2;
-		body.halfH = kBulletHeight / 2;
-		body.active = false;
-
-		_parts.push_back(part);
-		_bodies.push_back(body);
-	}
-
-	// Ropes hold whatever they were tied at the length of.
-	for (uint i = 0; i < _parts.size(); i++) {
-		const Part &part = _parts[i];
-
-		if (!part.isLink() || part.drivesLink() || part.placement == kPlacementBin)
-			continue;
-
-		if (part.linkA < 0 || part.linkB < 0)
-			continue;
-
-		if ((uint)part.linkA >= _parts.size() || (uint)part.linkB >= _parts.size())
-			continue;
-
-		Rope rope;
-
-		rope.part = i;
-		rope.slots[0] = part.ropeSlotA;
-		rope.slots[1] = part.ropeSlotB;
-
-		followRope(_parts, part, rope.path);
-
-		if (rope.path.size() < 2)
-			continue;
-
-		_ropes.push_back(rope);
-	}
-
-	_firedAt.resize(_parts.size());
-
-	for (uint i = 0; i < _parts.size(); i++)
-		_firedAt[i] = 0;
-
-	setUpPhysics();
-
-	debugC(1, kDebugLevel, "Simulation: %d moving part(s), %d rope(s), %d hoop(s)",
-		   (int)_bodies.size(), (int)_ropes.size(), (int)_hoops.size());
-}
-
-void Simulation::rebuildMasks() {
-	if (!_renderer || !_level)
-		return;
-
-	delete[] _solid;
-
-	_solid = new byte[_width * _height];
-
-	// Going through the drawing code means anything that draws is something a
-	// ball can hit, with no per part geometry to keep in step.
-	Graphics::Surface scratch;
-
-	scratch.create(_width, _height, Graphics::PixelFormat::createFormatCLUT8());
-
-	const byte empty = 0xff;
-
-	scratch.fillRect(Common::Rect(_width, _height), empty);
-	_renderer->drawParts(scratch, _parts, kDrawScenery);
-
-	for (int y = 0; y < _height; y++) {
-		const byte *line = (const byte *)scratch.getBasePtr(0, y);
-
-		for (int x = 0; x < _width; x++)
-			_solid[y * _width + x] = (line[x] != empty) ? 1 : 0;
-	}
-
-	scratch.free();
-
-	_masksDirty = false;
-}
-
-void Simulation::updateAnimations() {
-	// A part that is being turned steps through its pictures as it goes, so
-	// Mort takes his strides, a gear comes round and the teeth of a conveyor
-	// travel along it.
-	if (++_animTick < kAnimationEvery)
-		return;
-
-	_animTick = 0;
-
-	for (uint i = 0; i < _parts.size(); i++) {
-		Part &part = _parts[i];
-
-		if (part.placement == kPlacementBin)
-			continue;
-
-		// One that puts on a show when it goes off runs through its pictures
-		// once and stays on the last of them.
-		const uint16 once = oneShotFrames(part.type);
-
-		if (once > 1) {
-			if (hasFired(i) && part.animation + 1 < once)
-				part.animation++;
-
-			continue;
-		}
-
-		if (animationPhases(part.type) < 2)
-			continue;
-
-		const int8 turning = (i < _drive.size()) ? _drive[i] : 0;
-
-		if (!turning)
-			continue;
-
-		// Which way round it goes with it, so a belt driven backwards runs
-		// backwards.
-		const uint16 phases = animationPhases(part.type);
-		const bool back = (turning < 0) != part.flipHoriz();
-
-		part.animation = (part.animation + (back ? phases - 1 : 1)) % phases;
-	}
-}
-
-int Simulation::bodyForPart(uint part) const {
-	for (uint i = 0; i < _bodies.size(); i++) {
-		if (_bodies[i].part == part)
-			return (int)i;
-	}
-
-	return -1;
-}
-
-bool Simulation::ropeCrosses(const Rope &rope, int left, int right, int y) const {
-	for (uint i = 0; i + 1 < rope.path.size(); i++) {
-		const uint from = rope.path[i];
-		const uint to = rope.path[i + 1];
-		int ax, ay, bx, by;
-
-		// It leaves a pulley on the side it is going to.
-		ropePixel(rope, i, i ? _parts[from].ropeSide(to) : rope.slots[0], ax, ay);
-		ropePixel(rope, i + 1, (i + 2 < rope.path.size()) ? _parts[to].ropeSide(from) : rope.slots[1],
-				  bx, by);
-
-		if (MIN(ay, by) > y || MAX(ay, by) < y)
-			continue;
-
-		if (ay == by) {
-			if (MIN(ax, bx) <= right && MAX(ax, bx) >= left)
-				return true;
-
-			continue;
-		}
-
-		const int x = ax + (bx - ax) * (y - ay) / (by - ay);
-
-		if (x >= left && x <= right)
-			return true;
-	}
-
-	return false;
-}
-
-/** The box a part occupies on screen. */
-Common::Rect Simulation::partBox(const Part &part) const {
-	return Common::Rect(part.x + _level->originX(), part.y + _level->originY(),
-						part.x + _level->originX() + part.width1,
-						part.y + _level->originY() + part.height1);
-}
-
-/** Where the wick or the fuse of a part is, if it has one to light. */
-static bool fuseOf(const Part &part, int &x, int &y) {
-	switch (part.type) {
-	case kPartCandle:
-		x = 15;
-		y = 2;
-		break;
-
-	case kPartCannon:
-		x = part.flipHoriz() ? 62 : 1;
-		y = 3;
-		break;
-
-	case kPartDynamite:
-		x = part.flipHoriz() ? 1 : 45;
-		y = 15;
-		break;
-
-	case kPartRocket:
-		x = 11;
-		y = 60;
-		break;
-
-	default:
-		return false;
-	}
-
-	x += part.x;
-	y += part.y;
-	return true;
-}
-
-/**
- * How far to one side of a glass a part is, below nought to the left of it.
- *
- * @return whether it is level with the glass and near enough to matter
- */
-static bool besideGlass(const Part &glass, const Part &part, int &away) {
-	if (part.y + part.height1 < glass.y || part.y > glass.y + glass.height1)
-		return false;
-
-	const int left = part.x + part.width1 - glass.x;
-	const int right = part.x - (glass.x + glass.width1);
-
-	if (left < -kGlassReach || right > kGlassReach)
-		return false;
-
-	away = (ABS(right) < ABS(left)) ? MAX(right, 1) : MIN(left, -1);
-	return true;
-}
-
-void Simulation::updateLight() {
+	_tipping.clear();
 	_beams.clear();
-	_aimed.resize(_parts.size(), -1);
-	_heated.resize(_parts.size(), 0);
-
-	for (uint i = 0; i < _parts.size(); i++) {
-		const Part &glass = _parts[i];
-
-		if (glass.type != kPartMagnifier || glass.placement == kPlacementBin)
-			continue;
-
-		const bool turned = glass.flipHoriz();
-		const int edge = glass.x + (turned ? 0 : glass.width1);
-		const int middle = glass.y + kGlassMiddle;
-		bool lit = false, kept = false;
-		int target = -1, nearest = 0;
-
-		for (uint k = 0; k < _parts.size(); k++) {
-			const Part &part = _parts[k];
-			int away, x, y;
-
-			if (k == i || part.placement == kPlacementBin || !besideGlass(glass, part, away))
-				continue;
-
-			const int body = bodyForPart(k);
-
-			if (body >= 0 && !_bodies[body].active)
-				continue;
-
-			// Ahead is the way the glass throws the light.
-			const bool ahead = turned ? (away < 0) : (away > 0);
-
-			if (part.appearance && (part.type == kPartFlashlight || part.type == kPartBulb
-									|| part.type == kPartCandle)) {
-				if (!ahead && (part.type != kPartFlashlight || part.flipHoriz() == turned))
-					lit = true;
-
-				continue;
-			}
-
-			if (!ahead || kept || hasFired(k) || !fuseOf(part, x, y))
-				continue;
-
-			const int across = ABS(edge - x);
-
-			if (across >= kGlassFocus || ABS(middle - y) > across)
-				continue;
-
-			// It stays on what it was already heating.
-			kept = _aimed[i] == (int)k;
-
-			if (kept || target < 0 || ABS(away) < nearest) {
-				target = (int)k;
-				nearest = ABS(away);
-			}
-		}
-
-		_aimed[i] = lit ? target : -1;
-
-		if (_aimed[i] < 0)
-			continue;
-
-		int x, y;
-
-		fuseOf(_parts[target], x, y);
-		_heated[target]++;
-		_beams.push_back(Beam(x + _level->originX(), y + _level->originY(),
-							  edge + _level->originX(), middle + _level->originY(), kLightSpread));
-	}
-
-	for (uint i = 0; i < _parts.size(); i++) {
-		int x, y;
-
-		if (_parts[i].placement == kPlacementBin || hasFired(i) || !fuseOf(_parts[i], x, y))
-			continue;
-
-		// A candle flame lights what is held in it straight away.
-		for (uint k = 0; k < _parts.size(); k++) {
-			const Part &candle = _parts[k];
-
-			if (k != i && candle.type == kPartCandle && candle.appearance
-				&& candle.placement != kPlacementBin
-				&& x >= candle.x + 9 && x <= candle.x + 18
-				&& y >= candle.y - 10 && y <= candle.y + 5)
-				_heated[i] = kCatchesFire + 1;
-		}
-
-		if (_parts[i].type == kPartCandle && !_parts[i].appearance && _heated[i] > kCatchesFire) {
-			_parts[i].appearance = 1;
-			_heated[i] = 0;
-			requestSound(kSoundShears);
-			debugC(1, kDebugLevel, "Simulation: candle %d lit", i);
-		}
-	}
-}
-
-void Simulation::loseRope(uint index) {
-	const uint part = _ropes[index].part;
-
-	if (part < _parts.size()) {
-		_parts[part].linkA = -1;
-		_parts[part].linkB = -1;
-	}
-
-	_ropes.remove_at(index);
-}
-
-void Simulation::updateScissors() {
-	for (uint i = 0; i < _parts.size(); i++) {
-		Part &part = _parts[i];
-
-		if (part.type != kPartScissors || part.placement == kPlacementBin)
-			continue;
-
-		if (part.appearance == kScissorsShut)
-			continue;
-
-		// Only a knock on the handles works them, which is told by the side
-		// it came in on.
-		if (_struck[i] <= 0.0f)
-			continue;
-
-		const int left = part.x + _level->originX() + (part.flipHoriz() ? 0 : kScissorsCutX);
-		const int right = left + (part.flipHoriz() ? kScissorsCutTurned : kScissorsCutWidth);
-		const int y = part.y + _level->originY() + kScissorsCutY;
-
-		part.appearance = kScissorsShut;
-		_masksDirty = true;
-		requestSound(kSoundShears);
-
-		// Whatever was lying between the blades parts company.
-		for (uint r = _ropes.size(); r > 0; r--) {
-			const Rope &rope = _ropes[r - 1];
-
-			if (!ropeCrosses(rope, left, right, y))
-				continue;
-
-			debugC(1, kDebugLevel, "Simulation: scissors %d cut rope %d", i, rope.part);
-
-			loseRope(r - 1);
-		}
-	}
-}
-
-void Simulation::syncParts() {
-	// Put each body back on the board so that the ropes, and anything else
-	// that reads a part's position, follow what the simulation has done.
-	for (uint i = 0; i < _bodies.size(); i++) {
-		const Body &body = _bodies[i];
-
-		if (body.part >= _parts.size())
-			continue;
-
-		Part &part = _parts[body.part];
-
-		part.x = (int16)(body.x - part.width1 / 2.0f - _level->originX());
-		part.y = (int16)(body.y - part.height1 / 2.0f - _level->originY());
-	}
+	_hasRun.clear();
+	_pendingSounds.clear();
+	_fixed = _loose = nullptr;
+	_betweenSteps = false;
+	_steps = 0;
+	_goalCount = 0;
+	_won = false;
 }
 
 void Simulation::requestSound(uint16 id) {
-	// One of each is plenty; a ball settling knocks many times a tick.
 	for (uint i = 0; i < _pendingSounds.size(); i++) {
 		if (_pendingSounds[i] == id)
 			return;
@@ -726,815 +187,2245 @@ void Simulation::requestSound(uint16 id) {
 	_pendingSounds.push_back(id);
 }
 
-void Simulation::checkHoops(Body &body, float previousY) {
-	for (uint i = 0; i < _hoops.size(); i++) {
-		const Common::Rect &hoop = _hoops[i];
+Piece *Simulation::newPiece(uint16 type) {
+	Piece *const piece = new Piece();
 
-		if (body.x < hoop.left || body.x > hoop.right)
-			continue;
-
-		// Only a downward crossing of the top edge counts.
-		if (previousY > hoop.top || body.y <= hoop.top)
-			continue;
-
-		debugC(1, kDebugLevel, "Simulation: part type %d dropped through a hoop", body.type);
-
-		if (_goal.kind == kGoalBallThroughHoop && body.type == _goal.subject) {
-			_won = true;
-			requestSound(kSoundWhew);
-		}
-	}
+	piece->type = type;
+	piece->loose = isMovableType(type);
+	piece->mass = materialOf(type).mass;
+	_pieces.push_back(piece);
+	return piece;
 }
 
-void Simulation::tick() {
-	_spin++;
+void Simulation::addFixed(Piece *piece) {
+	piece->next = _fixed;
+	_fixed = piece;
+}
 
-	// What is turning what only changes when the board does, so it is worked
-	// out once here and read by everything that needs it.
-	computeDrive(_parts, _drive);
+void Simulation::addLoose(Piece *piece) {
+	// The lightest things have their go first.
+	Piece **at = &_loose;
 
-	updateAnimations();
-	updateScissors();
-	updateBulbs();
-	updatePower();
-	updateTriggers();
-	updateBalloons();
+	while (*at && materialOf((*at)->type).mass <= materialOf(piece->type).mass)
+		at = &(*at)->next;
 
-	if (_masksDirty)
-		rebuildMasks();
+	piece->next = *at;
+	*at = piece;
+}
 
-	// The machine is worked out half as often as it is drawn, which is as
-	// often as the original game does it.
-	if (_spin & 1) {
-		moveBodies();
-		updateLight();
-	}
+void Simulation::addPart(Piece *piece) {
+	// Something that was not there when the machine was started.
+	Part part;
 
-	for (uint i = 0; i < _bodies.size(); i++) {
-		Body &body = _bodies[i];
+	part.type = piece->type;
+	part.flags2 = piece->turned ? kAppearanceFlipHoriz : 0;
+	piece->part = _parts.size();
+	_parts.push_back(part);
 
-		if (!body.active)
+	place(piece);
+	piece->fullWidth = piece->width;
+	piece->fullHeight = piece->height;
+	place(piece);
+	buildOutline(piece);
+
+	if (piece->loose)
+		addLoose(piece);
+	else
+		addFixed(piece);
+}
+
+void Simulation::build(Renderer &renderer, const Level &level, const Common::Array<Part> &parts,
+					   uint puzzle, bool leftOver) {
+	Common::Array<Piece *> pieces;
+
+	clear();
+	_renderer = &renderer;
+	_originX = level.originX();
+	_originY = level.originY();
+	_parts = parts;
+	_puzzle = puzzle;
+	_leftOver = leftOver;
+	pieces.resize(parts.size());
+
+	renderer.setOrigin(_originX, _originY);
+	setGravity(level);
+
+	for (uint i = 0; i < _parts.size(); i++) {
+		Part &part = _parts[i];
+
+		pieces[i] = nullptr;
+
+		if (part.isLink() || part.placement == kPlacementBin)
 			continue;
 
-		// Anything that has left the playfield is gone for good.
-		if (body.x < -32 || body.x > _width + 32 || body.y > _height + 32) {
-			body.active = false;
-			body.fellOut = body.y > _height;
+		Piece *const piece = newPiece(part.type);
+
+		piece->part = i;
+		piece->own = (part.flags1 & kPartOwn) != 0;
+		piece->drags = (part.flags1 & kPartDrags) != 0;
+		piece->drives = (part.flags2 & kPartDrives) != 0;
+		piece->burns = (part.flags3 & kPartBurns) != 0;
+		piece->firm = (part.flags2 & kPartFirm) != 0;
+		piece->turned = part.flipHoriz();
+		piece->upsideDown = part.flipVert();
+		piece->picture = part.appearance;
+
+		// Turning a see-saw about only tips it the other way.
+		if (part.type == kPartTeeter && piece->turned) {
+			piece->picture = teeterSide(part, part.appearance);
+			piece->turned = false;
+			part.flags2 &= ~kAppearanceFlipHoriz;
 		}
 
-		// What is thrown out over the top comes back down, so it is left to.
-		// A loose balloon or a rocket only goes on climbing, and is gone once
-		// it is a whole playfield up. The far limit is for anything else that
-		// never turns round, before its place stops fitting on the board.
-		const bool climbs = (body.kind == kBodyFloating || body.kind == kBodyRocket);
+		piece->restPicture = piece->picture;
+		piece->x = piece->lastX = piece->earlierX = piece->startX = part.x;
+		piece->y = piece->lastY = piece->earlierY = piece->startY = part.y;
+		setAcross(piece, part.x);
+		setDown(piece, part.y);
+		piece->fullWidth = part.width1;
+		piece->fullHeight = part.height1;
+		piece->solidWidth = part.width2;
+		piece->solidHeight = part.height2;
 
-		if ((climbs && body.vy < 0.0f && body.y < -_height) || body.y < -kHighest)
-			body.active = false;
+		if (part.isPulley()) {
+			piece->tieX[0] = part.ropeAnchorX;
+			piece->tieY[0] = part.ropeAnchorY;
+			piece->tieX[1] = part.ropeAnchorX2;
+			piece->tieY[1] = part.ropeAnchorY2;
+		}
+
+		pieces[i] = piece;
+
+		if (piece->loose)
+			addLoose(piece);
+		else
+			addFixed(piece);
 	}
 
+	for (uint i = 0; i < _parts.size(); i++) {
+		Piece *const piece = pieces[i];
+		const Part &part = _parts[i];
+
+		if (part.isLink())
+			continue;
+
+		if (!piece)
+			continue;
+
+		const int link[2] = {part.isPulley() ? part.ropeNeighbourA : part.connected1,
+							 part.isPulley() ? part.ropeNeighbourB : part.connected2};
+		const int plug[2] = {part.plugA, part.plugB};
+
+		for (int k = 0; k < 2; k++) {
+			if (link[k] >= 0 && link[k] < (int)pieces.size())
+				piece->link[k] = pieces[link[k]];
+
+			if (plug[k] >= 0 && plug[k] < (int)pieces.size())
+				piece->plug[k] = pieces[plug[k]];
+		}
+
+		place(piece);
+		buildOutline(piece);
+		piece->lastPicture = piece->earlierPicture = piece->picture;
+	}
+
+	joinRopes(pieces);
+	joinGears();
 	syncParts();
-
-	// Once nothing is moving any more the machine has finished, which is what
-	// the puzzles asking for nothing to happen are waiting on.
-	float fastest = 0.0f;
-
-	for (uint i = 0; i < _bodies.size(); i++) {
-		if (!_bodies[i].active)
-			continue;
-
-		const float speed = _bodies[i].vx * _bodies[i].vx + _bodies[i].vy * _bodies[i].vy;
-
-		fastest = MAX(fastest, speed);
-	}
-
-	if (fastest < 0.09f)
-		_stillFor++;
-	else
-		_stillFor = 0;
-
-	checkGoal();
 }
 
-void Simulation::checkBuckets(Body &body, float previousY) {
-	if (body.kind != kBodyBall)
+void Simulation::joinRopes(const Common::Array<Piece *> &pieces) {
+	for (uint i = 0; i < _parts.size(); i++) {
+		const Part &part = _parts[i];
+
+		if (!part.isLink() || part.placement == kPlacementBin || part.linkA < 0 || part.linkB < 0
+			|| part.linkA >= (int)pieces.size() || part.linkB >= (int)pieces.size())
+			continue;
+
+		Piece *const a = pieces[part.linkA];
+		Piece *const b = pieces[part.linkB];
+
+		if (!a || !b)
+			continue;
+
+		if (part.drivesLink()) {
+			a->belt = b;
+			b->belt = a;
+			continue;
+		}
+
+		RunningRope *const rope = new RunningRope();
+
+		rope->end[0] = a;
+		rope->end[1] = b;
+		rope->slot[0] = part.ropeSlotA & 1;
+		rope->slot[1] = part.ropeSlotB & 1;
+		_ropes.push_back(rope);
+
+		for (int end = 0; end < 2; end++)
+			rope->end[end]->rope[rope->slot[end]] = rope;
+
+		tieLengths(rope);
+		noteEnds(rope);
+
+		for (int end = 0; end < 2; end++) {
+			rope->lastX[end] = rope->earlierX[end] = rope->x[end];
+			rope->lastY[end] = rope->earlierY[end] = rope->y[end];
+		}
+	}
+}
+
+void Simulation::joinGears() {
+	for (Piece *gear = _fixed; gear; gear = gear->next) {
+		if (gear->type != kPartGear)
+			continue;
+
+		for (uint i = 0; i < ARRAYSIZE(gear->link); i++)
+			gear->link[i] = nullptr;
+
+		// They mesh when they stand just far enough apart.
+		for (Piece *other = _fixed; other; other = other->next) {
+			if (other == gear || other->type != kPartGear)
+				continue;
+
+			const int dx = gear->startX - other->startX;
+			const int dy = gear->startY - other->startY;
+
+			if (!dy && ABS(dx) == 32)
+				gear->link[dx > 0 ? 0 : 1] = other;
+			else if (!dx && ABS(dy) == 32)
+				gear->link[dy > 0 ? 2 : 3] = other;
+		}
+	}
+}
+
+void Simulation::syncParts() {
+	for (uint i = 0; i < _pieces.size(); i++) {
+		const Piece &piece = *_pieces[i];
+		Part &part = _parts[piece.part];
+
+		part.x = piece.x;
+		part.y = piece.y;
+		part.appearance = piece.picture;
+		part.placement = piece.gone ? kPlacementBin
+			: piece.loose ? kPlacementMoving : kPlacementFixed;
+		part.flags2 = (part.flags2 & ~(kAppearanceFlipHoriz | kAppearanceFlipVert))
+			| (piece.turned ? kAppearanceFlipHoriz : 0) | (piece.upsideDown ? kAppearanceFlipVert : 0);
+
+		if (part.isWall()) {
+			part.width1 = piece.width;
+			part.height1 = piece.height;
+		} else {
+			part.width1 = piece.fullWidth;
+			part.height1 = piece.fullHeight;
+		}
+	}
+}
+
+void Simulation::ropeRuns(Common::Array<RopeRun> &runs) const {
+	runs.clear();
+
+	for (uint i = 0; i < _ropes.size(); i++) {
+		const RunningRope &rope = *_ropes[i];
+		const Piece *from = rope.end[0];
+		const Piece *piece = from->link[rope.slot[0]];
+		int x = rope.x[0] + _originX;
+		int y = rope.y[0] + _originY;
+		const uint first = runs.size();
+
+		// Over one pulley after another, from the one end to the other.
+		for (uint guard = 0; piece && piece != rope.end[1] && guard < _pieces.size(); guard++) {
+			const int inX = piece->x + piece->tieX[0] + _originX;
+			const int inY = piece->y + piece->tieY[0] + _originY;
+
+			runs.push_back(RopeRun(x, y, inX, inY));
+			x = piece->x + piece->tieX[1] + _originX;
+			y = piece->y + piece->tieY[1] + _originY;
+			from = piece;
+			piece = piece->link[0];
+		}
+
+		if (piece)
+			runs.push_back(RopeRun(x, y, rope.x[1] + _originX, rope.y[1] + _originY));
+
+		if (runs.size() == first)
+			continue;
+
+		// Rope that has nothing to hold hangs, but only next to where it is
+		// tied: what is between pulleys is always tight.
+		RopeRun &start = runs[first];
+		RopeRun &stop = runs.back();
+
+		start.knot1 = true;
+		stop.knot2 = true;
+		start.sag = rope.allowed[0] - notedRun(&rope, 0);
+		stop.sag = rope.allowed[1] - notedRun(&rope, 1);
+	}
+}
+
+Piece *Simulation::first(int which) const {
+	if ((which & kWhichFixed) && _fixed)
+		return _fixed;
+
+	return (which & kWhichLoose) ? _loose : nullptr;
+}
+
+Piece *Simulation::after(const Piece *piece, int which) const {
+	if (piece->next || piece->loose || !(which & kWhichLoose))
+		return piece->next;
+
+	return _loose;
+}
+
+void Simulation::setAcross(Piece *piece, int x) const {
+	piece->x = x;
+	piece->fineX = x * kFraction;
+}
+
+void Simulation::setDown(Piece *piece, int y) const {
+	piece->y = y;
+	piece->fineY = y * kFraction;
+}
+
+static bool sizedBySpan(uint16 type) {
+	return type == kPartBrickWall || type == kPartPipeWall || type == kPartWoodWall;
+}
+
+void Simulation::place(Piece *piece) const {
+	int offX, offY;
+
+	if (sizedBySpan(piece->type)) {
+		piece->width = piece->solidWidth;
+		piece->height = piece->solidHeight;
+	} else if (!pictureSize(piece->type, piece->picture, piece->width, piece->height)) {
+		const Bitmap *const bitmap = (piece->type == kPartLooseEnd)
+			? nullptr : _renderer->bitmapForPart(piece->type);
+		const Graphics::Surface *const frame = (bitmap && piece->picture < (int)bitmap->frameCount())
+			? bitmap->frame(piece->picture) : nullptr;
+
+		piece->width = frame ? frame->w : 0;
+		piece->height = frame ? frame->h : 0;
+	}
+
+	pictureOffset(piece->type, piece->picture, offX, offY);
+
+	if (piece->turned)
+		offX = piece->fullWidth - offX - piece->width;
+
+	if (piece->upsideDown)
+		offY = piece->fullHeight - offY - piece->height;
+
+	piece->drawX = piece->x + offX;
+	piece->drawY = piece->y + offY;
+}
+
+void Simulation::setAngles(Piece *piece, uint count) {
+	for (uint i = 0; i < count; i++) {
+		const Piece::Corner &to = piece->outline[(i + 1) % count];
+		Line side = {piece->outline[i].x, piece->outline[i].y, to.x, to.y};
+
+		lengthen(side);
+		piece->outline[i].angle = wrap(0xc000 - angleOf(side.x2 - side.x1, side.y2 - side.y1));
+	}
+}
+
+void Simulation::boxOutline(Piece *piece, int right, int bottom) const {
+	const int corner[4][2] = {{0, 0}, {right, 0}, {right, bottom}, {0, bottom}};
+
+	piece->solid = true;
+	piece->corners = 4;
+
+	for (uint i = 0; i < 4; i++) {
+		piece->outline[i].x = (byte)corner[i][0];
+		piece->outline[i].y = (byte)corner[i][1];
+	}
+
+	setAngles(piece, 4);
+}
+
+void Simulation::buildOutline(Piece *piece) const {
+	tie(piece);
+
+	switch (piece->type) {
+	case kPartConveyor:
+	case kPartMouseCage:
+		boxOutline(piece, piece->width, piece->height);
 		return;
 
-	// Crossing the rim on the way down is enough to say it went in.
-	for (uint i = 0; i < _bodies.size(); i++) {
-		Body &bucket = _bodies[i];
-
-		if (bucket.type != kPartBucket || !bucket.active)
-			continue;
-
-		const float rim = bucket.y - bucket.halfH;
-
-		if (body.x < bucket.x - bucket.halfW || body.x > bucket.x + bucket.halfW)
-			continue;
-
-		if (previousY > rim || body.y <= rim)
-			continue;
-
-		if (!bucket.loaded) {
-			bucket.loaded = true;
-			debugC(1, kDebugLevel, "Simulation: part type %d dropped into a bucket", body.type);
-		}
-
-		if (!_won && _goal.kind == kGoalBallInBucket && body.type == _goal.subject) {
-			_won = true;
-			requestSound(kSoundWhew);
-		}
-
+	case kPartBrickWall:
+	case kPartPipeWall:
+	case kPartWoodWall:
+	case kPartDirtWall:
+		boxOutline(piece, piece->width - 1, piece->height - 1);
 		return;
-	}
-}
-Common::Rect Simulation::gloveButton(const Part &part) const {
-	Common::Rect box = partBox(part);
 
-	// The fist points left on a glove that has not been turned about, so the
-	// button that works it is the other end, on the right.
-	if (part.flipHoriz())
-		box.right = box.left + kGloveButton;
-	else
-		box.left = box.right - kGloveButton;
+	case kPartOutlet:
+		piece->picture = (piece->picture & 4) | (piece->plug[0] ? 1 : 0) | (piece->plug[1] ? 2 : 0);
+		break;
 
-	return box;
-}
+	case kPartGenerator:
+		piece->picture = (piece->picture & 3) | (piece->plug[0] ? 4 : 0) | (piece->plug[1] ? 8 : 0);
+		break;
 
-void Simulation::shove(uint index) {
-	const Part &part = _parts[index];
-	// A punch or a jack springing up pushes whatever is close in front of it.
-	// A jack goes up; a fist is thrown away from its button.
-	float away = part.flipHoriz() ? -1.0f : 1.0f;
+	case kPartSolarPanel:
+		piece->picture = (piece->plug[0] ? 1 : 0) | (piece->plug[1] ? 2 : 0);
+		break;
 
-	if (part.type == kPartBoxingGlove)
-		away = -away;
-
-	const bool upwards = (part.type == kPartJackInTheBox);
-
-	Common::Rect reach = partBox(part);
-
-	// A jack only reaches as far as it can stretch, but a fist is thrown out
-	// on the end of its arm.
-	const int forward = (part.type == kPartBoxingGlove) ? kPunchReach : 0;
-
-	if (forward) {
-		if (away < 0.0f)
-			reach.left -= forward;
-		else
-			reach.right += forward;
+	default:
+		break;
 	}
 
-	reach.grow(kShoveReach);
+	byte points[kMaxCorners][2];
+	const uint count = outlineOf(piece->type, piece->picture, piece->turned, points);
 
-	for (uint b = 0; b < _bodies.size(); b++) {
-		Body &body = _bodies[b];
+	if (!count)
+		return;
 
-		if (!body.active || body.part == index)
-			continue;
+	piece->solid = true;
+	piece->corners = count;
 
-		const int spanX = (body.kind == kBodyBall) ? body.radius : body.halfW;
-		const int spanY = (body.kind == kBodyBall) ? body.radius : body.halfH;
-
-		if (!reach.intersects(Common::Rect((int)body.x - spanX, (int)body.y - spanY,
-										   (int)body.x + spanX, (int)body.y + spanY)))
-			continue;
-
-		if (upwards)
-			body.vy -= kShoveSpeed;
-		else
-			body.vx += away * kShoveSpeed;
-	}
-}
-
-void Simulation::burst(uint body, uint on) {
-	_bodies[body].popped = true;
-	_bodies[body].active = false;
-
-	// Nothing is left of it for a rope to be tied to.
-	for (uint r = _ropes.size(); r > 0; r--) {
-		const Common::Array<uint> &path = _ropes[r - 1].path;
-
-		if (path[0] == _bodies[body].part || path[path.size() - 1] == _bodies[body].part)
-			loseRope(r - 1);
+	for (uint i = 0; i < count; i++) {
+		piece->outline[i].x = points[i][0];
+		piece->outline[i].y = points[i][1];
 	}
 
-	requestSound(kSoundPop);
-	debugC(1, kDebugLevel, "Simulation: a balloon burst on part %d", on);
+	// What is left of a bowl keeps the way the whole one faced, and all there
+	// is to an outlet is its switch.
+	if (piece->type != kPartFishbowl || piece->picture < 11)
+		setAngles(piece, count);
+
+	if (piece->type == kPartOutlet)
+		piece->corners = 1;
 }
 
-void Simulation::updateBalloons() {
-	// A balloon bursts on something that has just gone off. One meeting a
-	// turning gear or the blades of a pair of scissors is seen to where things
-	// run into each other.
-	for (uint b = 0; b < _bodies.size(); b++) {
-		Body &balloon = _bodies[b];
+void Simulation::tie(Piece *piece) const {
+	for (uint slot = 0; slot < 2; slot++) {
+		int x, y;
 
-		if (balloon.type != kPartBalloon || !balloon.active || balloon.popped)
-			continue;
-
-		const Common::Rect skin((int)balloon.x - balloon.halfW, (int)balloon.y - balloon.halfH,
-								(int)balloon.x + balloon.halfW, (int)balloon.y + balloon.halfH);
-
-		for (uint i = 0; i < _parts.size(); i++) {
-			const Part &part = _parts[i];
-
-			if (part.placement == kPlacementBin)
-				continue;
-
-			bool sharp = isTriggerType(part.type) && part.type != kPartBellows
-						 && part.type != kPartPistol && hasFired(i);
-
-			Common::Rect edge = partBox(part);
-
-			if (!sharp)
-				continue;
-
-			edge.grow(kSharpTouch);
-
-			// The boxes have to meet before it is worth looking closer.
-			if (!edge.intersects(skin))
-				continue;
-
-			burst(b, i);
-			break;
+		if (ropePoint(piece->type, piece->picture, piece->turned, piece->upsideDown, slot, x, y)) {
+			piece->tieX[slot] = x;
+			piece->tieY[slot] = y;
 		}
 	}
 }
 
-bool Simulation::isBoxedIn(const Body &body) const {
-	// Something that has come to rest with something underneath it and walls
-	// rising on either side has landed in a container rather than merely on
-	// the floor.
-	if (body.vx * body.vx + body.vy * body.vy > 0.25f)
-		return false;
+/** The nearer of two edges, and never quite level with either. */
+static int howFar(int before, int after) {
+	return (ABS(after) < ABS(before)) ? MAX(after, 1) : MIN(before, -1);
+}
 
-	const int spanX = (body.kind == kBodyBall) ? body.radius : body.halfW;
-	const int spanY = (body.kind == kBodyBall) ? body.radius : body.halfH;
-	const int cx = (int)body.x;
-	const int cy = (int)body.y;
+void Simulation::lookAround(Piece *from, int which, int left, int right, int above, int below) {
+	from->near = nullptr;
 
-	bool below = false;
+	for (Piece *piece = first(which); piece; piece = after(piece, which)) {
+		if (piece == from || piece->gone)
+			continue;
 
-	for (int step = 1; step <= kFloorReach; step++)
-		below |= solidAt(cx, cy + spanY + step);
+		const int before = piece->x + piece->width - from->x;
+		const int beyond = piece->x - (from->x + from->width);
+		const int over = piece->y + piece->height - from->y;
+		const int under = piece->y - (from->y + from->height);
 
-	if (!below)
-		return false;
+		if (before < left || beyond > right || over < above || under > below)
+			continue;
 
-	// A container is wider than what sits in it, so the walls are looked for
-	// some way out. What tells a wall from the floor it is standing on is
-	// that the wall is there at more than one height, so both the height it
-	// has settled at and a way further up have to run into something.
-	const int heights[2] = {cy, cy - spanY};
+		piece->nearX = howFar(before, beyond);
+		piece->nearY = howFar(over, under);
+		piece->near = from->near;
+		from->near = piece;
+	}
+}
 
-	for (int side = -1; side <= 1; side += 2) {
-		for (uint h = 0; h < ARRAYSIZE(heights); h++) {
-			bool found = false;
+void Simulation::lookInBox(Piece *from, int which, int left, int right, int top, int bottom) {
+	from->near = nullptr;
 
-			for (int step = 1; step <= kContainerReach && !found; step++)
-				found = solidAt(cx + side * (spanX + step), heights[h]);
+	for (Piece *piece = first(which); piece; piece = after(piece, which)) {
+		if (piece == from || piece->gone)
+			continue;
 
-			if (!found)
-				return false;
+		if (piece->x < from->x + right && piece->x + piece->width > from->x + left
+			&& piece->y < from->y + bottom && piece->y + piece->height > from->y + top) {
+			piece->near = from->near;
+			from->near = piece;
 		}
+	}
+}
+
+/** Where the fuse of something is, from its corner. */
+static void fusePoint(const Piece *piece, int &x, int &y) {
+	switch (piece->type) {
+	case kPartCannon:
+		x = piece->turned ? 62 : 1;
+		y = 3;
+		break;
+
+	case kPartDynamite:
+		x = piece->turned ? 1 : 45;
+		y = 15;
+		break;
+
+	case kPartCandle:
+		x = 15;
+		y = 2;
+		break;
+
+	default:
+		x = 11;
+		y = 60;
+		break;
+	}
+
+	x += piece->x;
+	y += piece->y;
+}
+
+void Simulation::lookForFuses(Piece *from, int left, int right, int top, int bottom) {
+	from->near = nullptr;
+
+	for (Piece *piece = first(kWhichBoth); piece; piece = after(piece, kWhichBoth)) {
+		int x, y;
+
+		if (piece == from || piece->gone || !piece->burns)
+			continue;
+
+		fusePoint(piece, x, y);
+
+		if (x >= from->x + left && x <= from->x + right && y >= from->y + top && y <= from->y + bottom) {
+			piece->near = from->near;
+			from->near = piece;
+		}
+	}
+}
+
+void Simulation::lookAlong(Piece *from, const int line[4]) {
+	const Line along = {line[0], line[1], line[2], line[3]};
+
+	from->near = nullptr;
+
+	for (Piece *piece = _loose; piece; piece = piece->next) {
+		if (piece == from || piece->gone || !piece->solid)
+			continue;
+
+		for (uint i = 0; i < piece->corners; i++) {
+			const Piece::Corner &a = piece->outline[i];
+			const Piece::Corner &b = piece->outline[(i + 1) % piece->corners];
+			const int dx = piece->x - from->x;
+			const int dy = piece->y - from->y;
+			const Line side = {dx + a.x, dy + a.y, dx + b.x, dy + b.y};
+			int x, y;
+
+			if (cross(side, along, x, y)) {
+				piece->near = from->near;
+				from->near = piece;
+				break;
+			}
+		}
+	}
+}
+
+/** Whether the outlines of two parts cross anywhere. */
+static bool outlinesCross(const Piece *a, const Piece *b) {
+	if (!a->solid || !b->solid)
+		return false;
+
+	for (uint i = 0; i < a->corners; i++) {
+		const Piece::Corner &from = a->outline[i];
+		const Piece::Corner &to = a->outline[(i + 1) % a->corners];
+		Line side = {0, 0, to.x - from.x, to.y - from.y};
+
+		lengthen(side);
+
+		for (uint j = 0; j < b->corners; j++) {
+			const Piece::Corner &start = b->outline[j];
+			const Piece::Corner &stop = b->outline[(j + 1) % b->corners];
+			const int dx = b->x - a->x - from.x;
+			const int dy = b->y - a->y - from.y;
+			Line other = {dx + start.x, dy + start.y, dx + stop.x, dy + stop.y};
+			int x, y;
+
+			lengthen(other);
+
+			if (cross(side, other, x, y) && (x != side.x2 || y != side.y2))
+				return true;
+		}
+	}
+
+	return false;
+}
+
+bool Simulation::roomFor(const Piece *piece) {
+	for (const Piece *other = first(kWhichBoth); other; other = after(other, kWhichBoth)) {
+		if (other == piece || other->gone || (piece->type == kPartCat && other->type == kPartMouse))
+			continue;
+
+		if (other->x < piece->x + piece->width && other->x + other->width > piece->x
+			&& other->y < piece->y + piece->height && other->y + other->height > piece->y
+			&& outlinesCross(piece, other))
+			return false;
 	}
 
 	return true;
 }
 
-void Simulation::updateTriggers() {
-	for (uint i = 0; i < _parts.size(); i++) {
-		Part &part = _parts[i];
+bool Simulation::lastFits(Renderer &renderer, const Level &level, const Common::Array<Part> &parts) {
+	Simulation board;
 
-		if (!isTriggerType(part.type) || part.placement == kPlacementBin)
+	board.build(renderer, level, parts, 0, false);
+
+	const Piece *held = nullptr;
+
+	for (const Piece *piece = board.first(kWhichBoth); piece; piece = board.after(piece, kWhichBoth)) {
+		if (piece->part + 1 == parts.size())
+			held = piece;
+	}
+
+	if (!held)
+		return true;
+
+	for (const Piece *other = board.first(kWhichBoth); other; other = board.after(other, kWhichBoth)) {
+		if (other == held || other->gone
+			|| (held->type == kPartCat && other->type == kPartMouse)
+			|| (held->type == kPartMouse && other->type == kPartCat))
 			continue;
 
-		if (_firedAt[i])
-			continue;
+		const bool built = !held->loose && !other->loose;
+		const int width = built ? held->solidWidth : held->width;
+		const int height = built ? held->solidHeight : held->height;
+		const int otherWidth = built ? other->solidWidth : other->width;
+		const int otherHeight = built ? other->solidHeight : other->height;
 
-		Common::Rect box = partBox(part);
-		Common::Rect knock = box;
+		if (other->x < held->x + width && other->x + otherWidth > held->x
+			&& other->y < held->y + height && other->y + otherHeight > held->y
+			&& (built || outlinesCross(held, other)))
+			return false;
+	}
 
-		knock.grow(2);
+	return true;
+}
 
-		bool set = false;
+void Simulation::tick() {
+	// The game waits for two of these between one step and the next.
+	_betweenSteps = !_betweenSteps;
 
-		// A boxing glove is worked by the button on the back of it rather
-		// than by being run into anywhere, and leaning on a button is enough
-		// to press it.
-		const bool byButton = (part.type == kPartBoxingGlove);
-		Common::Rect button;
+	if (_betweenSteps)
+		step();
+}
 
-		if (byButton) {
-			button = gloveButton(part);
-			button.grow(2);
+void Simulation::step() {
+	_beams.clear();
+
+	for (Piece *piece = _fixed; piece; piece = piece->next)
+		piece->done = piece->held = piece->freed = false;
+
+	// See-saws that something landed on go first, the hardest hit in front.
+	for (uint i = 0; i < _tipping.size(); i++) {
+		if (!_tipping[i].piece->done)
+			work(_tipping[i].piece);
+	}
+
+	_tipping.clear();
+
+	// Then what turns by itself, the gears, and everything else.
+	for (int turn = 0; turn < 3; turn++) {
+		for (Piece *piece = _fixed; piece; piece = piece->next) {
+			if (piece->gone || piece->done)
+				continue;
+
+			if (turn == 0 ? piece->drives : turn == 1 ? piece->type == kPartGear : !piece->drives)
+				work(piece);
 		}
+	}
 
-		// Something running into it. Resting against one is not enough, or
-		// a puzzle whose parts are stacked would go off before it started.
-		// Bellows go by which of their handles was landed on, however softly.
-		if (part.type == kPartBellows)
-			set = _struck[i] > 0.0f;
+	for (Piece *piece = _loose; piece; piece = piece->next) {
+		if (!piece->gone)
+			fall(piece);
 
-		// These are only ever lit or hauled on, however hard they are hit.
-		const bool sturdy = part.type == kPartCannon || part.type == kPartPistol
-							|| part.type == kPartRocket || part.type == kPartJackInTheBox;
+		piece->mass = materialOf(piece->type).mass;
+		piece->riding = false;
+	}
 
-		for (uint b = 0; b < _bodies.size() && !set && !sturdy && part.type != kPartBellows; b++) {
-			const Body &body = _bodies[b];
+	for (Piece *piece = _loose; piece; piece = piece->next) {
+		if (piece->type != kPartBucket)
+			move(piece);
+	}
 
-			if (!body.active || body.part == i)
+	// A bucket is as heavy as what is in it, and takes it along.
+	for (Piece *bucket = _loose; bucket; bucket = bucket->next) {
+		if (bucket->type != kPartBucket)
+			continue;
+
+		findRiders(bucket);
+		loadBucket(bucket);
+	}
+
+	for (Piece *bucket = _loose; bucket; bucket = bucket->next) {
+		if (bucket->type != kPartBucket)
+			continue;
+
+		findRiders(bucket);
+		move(bucket);
+	}
+
+	for (Piece *bucket = _loose; bucket; bucket = bucket->next) {
+		if (bucket->type != kPartBucket)
+			continue;
+
+		findRiders(bucket);
+		carryRiders(bucket);
+	}
+
+	// Now that everything is where it is going, see what it ran into there.
+	for (Piece *piece = _loose; piece; piece = piece->next) {
+		if (piece->gone || piece->knocked)
+			continue;
+
+		if (piece->metFixed) {
+			if (answerHit(piece)) {
+				if (piece->resting)
+					rest(piece);
+				else
+					bounce(piece);
+			}
+		} else if (piece->metLoose && answerHit(piece)) {
+			knock(piece);
+		}
+	}
+
+	noteMoves();
+	syncParts();
+
+	if (!_won)
+		_won = solved();
+
+	_steps++;
+}
+
+void Simulation::noteMoves() {
+	for (uint i = 0; i < _ropes.size(); i++)
+		_ropes[i]->noted = false;
+
+	for (Piece *piece = first(kWhichBoth); piece; piece = after(piece, kWhichBoth)) {
+		if (piece->gone)
+			continue;
+
+		const bool moved = piece->x != piece->earlierX || piece->y != piece->earlierY
+			|| piece->picture != piece->earlierPicture;
+		const bool turned = piece->x != piece->lastX || piece->y != piece->lastY
+			|| piece->picture != piece->lastPicture;
+
+		for (int slot = 0; slot < 2 && (moved || turned); slot++) {
+			RunningRope *const rope = piece->rope[slot];
+
+			if (!rope || rope->noted)
 				continue;
 
-			// Dynamite takes any knock but a bullet.
-			if (part.type == kPartDynamite && body.type != kPartBullet)
-				continue;
+			rope->noted = true;
 
-			const int spanX = (body.kind == kBodyBall) ? body.radius : body.halfW;
-			const int spanY = (body.kind == kBodyBall) ? body.radius : body.halfH;
-			const Common::Rect reach((int)body.x - spanX, (int)body.y - spanY,
-									 (int)body.x + spanX, (int)body.y + spanY);
-
-			if (byButton) {
-				set = button.intersects(reach);
+			if (moved) {
+				noteEnds(rope);
 				continue;
 			}
 
-			if (_struck[i] < kTriggerSpeed
-				&& body.vx * body.vx + body.vy * body.vy < kTriggerSpeed * kTriggerSpeed) {
-				// Something has to arrive against a trigger to work it, or a
-				// puzzle whose parts are stacked would go off before it
-				// started. Mort is the exception: anything that moves, on
-				// touching his cage, sets him running a moment later,
-				// whatever it weighs and whether it arrived or was lying
-				// there all along. The third puzzle rests a cannonball on
-				// him. A wall the cage stands against is no body at all and
-				// so does not count.
-				if (part.type != kPartMouseCage || _spin < kMortWinding)
-					continue;
+			// Back where it was the step before last, and so is its rope.
+			for (int end = 0; end < 2; end++) {
+				rope->x[end] = rope->earlierX[end];
+				rope->y[end] = rope->earlierY[end];
 			}
-
-			set = knock.intersects(reach);
 		}
+	}
 
-		// A flame or a beam of light on the fuse.
-		if (!set)
-			set = i < _heated.size() && _heated[i] > kCatchesFire;
+	for (Piece *piece = first(kWhichBoth); piece; piece = after(piece, kWhichBoth)) {
+		piece->earlierX = piece->lastX;
+		piece->earlierY = piece->lastY;
+		piece->lastX = piece->x;
+		piece->lastY = piece->y;
+		piece->earlierPicture = piece->lastPicture;
+		piece->lastPicture = piece->picture;
+	}
 
-		// A rope tied to it and hauled on, which is how a trigger is pulled.
-		if (!set)
-			set = _tugged[i];
+	for (uint i = 0; i < _ropes.size(); i++) {
+		RunningRope &rope = *_ropes[i];
 
-		// And a blast next door sets off the next stick along.
-		for (uint k = 0; k < _parts.size() && !set; k++) {
-			if (k == i || _parts[k].type != kPartDynamite || !_firedAt[k])
-				continue;
-
-			Common::Rect blast = partBox(_parts[k]);
-
-			blast.grow(kBlastReach);
-			set = blast.intersects(box);
+		for (int end = 0; end < 2; end++) {
+			rope.earlierX[end] = rope.lastX[end];
+			rope.earlierY[end] = rope.lastY[end];
+			rope.lastX[end] = rope.x[end];
+			rope.lastY[end] = rope.y[end];
 		}
+	}
+}
 
-		if (!set)
+void Simulation::work(Piece *piece) {
+	switch (piece->type) {
+	case kPartTeeter:
+		workTeeter(piece);
+		break;
+	case kPartBalloon:
+		workBalloon(piece);
+		break;
+	case kPartConveyor:
+		workConveyor(piece);
+		break;
+	case kPartMouseCage:
+		workMouseCage(piece);
+		break;
+	case kPartCat:
+		workCat(piece);
+		break;
+	case kPartJackInTheBox:
+		workJack(piece);
+		break;
+	case kPartGear:
+		workGear(piece);
+		break;
+	case kPartFishbowl:
+		workFishbowl(piece);
+		break;
+	case kPartBellows:
+		workBellows(piece);
+		break;
+	case kPartCannon:
+		workCannon(piece);
+		break;
+	case kPartDynamite:
+		workDynamite(piece);
+		break;
+	case kPartBullet:
+		workBullet(piece);
+		break;
+	case kPartOutlet:
+		piece->done = true;
+		power(piece);
+		break;
+	case kPartPlunger:
+		workPlunger(piece);
+		break;
+	case kPartFan:
+		workFan(piece);
+		break;
+	case kPartFlashlight:
+		workFlashlight(piece);
+		break;
+	case kPartGenerator:
+		workGenerator(piece);
+		break;
+	case kPartPistol:
+		workPistol(piece);
+		break;
+	case kPartBulb:
+		workBulb(piece);
+		break;
+	case kPartMagnifier:
+		workMagnifier(piece);
+		break;
+	case kPartMonkey:
+		workMonkey(piece);
+		break;
+	case kPartBoxingGlove:
+		workGlove(piece);
+		break;
+	case kPartRocket:
+		workRocket(piece);
+		break;
+	case kPartScissors:
+		workScissors(piece);
+		break;
+	case kPartSolarPanel:
+		workSolarPanel(piece);
+		break;
+	case kPartTrampoline:
+		workTrampoline(piece);
+		break;
+	case kPartWindmill:
+		workWindmill(piece);
+		break;
+	case kPartExplosion:
+		workExplosion(piece);
+		break;
+	case kPartMouse:
+		workMouse(piece);
+		break;
+	case kPartCandle:
+		workCandle(piece);
+		break;
+	case kPartMotor:
+		workMotor(piece);
+		break;
+	default:
+		return;
+	}
+
+	tie(piece);
+}
+
+/**
+ * Push something along, up to the speed it is being pushed at.
+ *
+ * To the right and down it gathers speed. To the left and up the original
+ * has the sign of the limit wrong, so there it is at full speed at once,
+ * unless it was coming the other way much too fast to be turned round.
+ */
+static void carry(int &speed, int push) {
+	speed += push;
+
+	if (push > 0)
+		speed = MIN(speed, push);
+	else if (push < 0 && speed < -push)
+		speed = push;
+}
+
+bool Simulation::answerHit(Piece *mover) {
+	Piece *const other = mover->hit;
+	const int side = mover->hitSide;
+	const bool balloon = mover->type == kPartBalloon;
+
+	switch (other->type) {
+	case kPartTeeter:
+		return hitTeeter(mover, other);
+
+	case kPartBalloon:
+		if (mover->type == kPartBullet)
+			other->run = 1;
+		return true;
+
+	case kPartConveyor:
+		if (other->run && (side == 0 || side == 2))
+			carry(mover->vx, ((other->run > 0) == (side == 0)) ? 0x1000 : -0x1000);
+		return true;
+
+	case kPartMouseCage:
+		startCage(other);
+		return true;
+
+	case kPartCat:
+		scareCat(other);
+		return true;
+
+	case kPartGear:
+		return hitGear(mover, other);
+
+	case kPartFishbowl:
+		if (other->picture >= 11)
+			return true;
+
+		breakBowl(other);
+		return false;
+
+	case kPartBellows:
+		if (other->turned ? (side == 1 || side == 3) : (side == 0 || side == 4))
+			other->run = 1;
+		return true;
+
+	case kPartBucket: {
+		const int middle = mover->lastX + mover->width / 2 - other->lastX;
+
+		return middle <= 4 || middle >= 0x20 || mover->vy <= 0;
+	}
+
+	case kPartDynamite:
+		if (mover->type == kPartBullet)
+			explode(other);
+		return true;
+
+	case kPartBullet:
+		if (balloon)
+			mover->run = 1;
+		else if (mover->type == kPartDynamite)
+			explode(mover);
+		return true;
+
+	case kPartOutlet:
+		return hitOutlet(mover, other);
+
+	case kPartPlunger:
+		if (side == 0 || (mover->vy > 0 && wrap(mover->hitAngle + 0x800) < 0x1000
+						  && mover->y + mover->fullHeight < other->y + 12))
+			other->run = 1;
+		return true;
+
+	case kPartFlashlight:
+		if (mover->hitAngle == 0)
+			other->run = 1;
+		return true;
+
+	case kPartMonkey:
+		if (!other->counter && side < 3) {
+			other->counter = 0x1c;
+			other->run = 0;
+			other->picture = other->picture ? 9 : 5;
+		}
+		return true;
+
+	case kPartBoxingGlove:
+		if (side == 2)
+			other->run = 1;
+		return true;
+
+	case kPartScissors:
+		if (other->turned ? (side == 1 || side == 2 || side == 4 || side == 5)
+						  : (side == 0 || side == 1 || side == 5 || side == 6))
+			other->run = 1;
+		else if (balloon && side == (other->turned ? 7 : 3))
+			mover->run = 1;
+		return true;
+
+	case kPartTrampoline:
+		return hitTrampoline(mover, other);
+
+	default:
+		return true;
+	}
+}
+
+bool Simulation::hitTeeter(Piece *mover, Piece *teeter) {
+	int run = 0;
+
+	if (teeter->held)
+		return true;
+
+	if (mover->hitSide == 0) {
+		const int across = mover->middleX() - teeter->x;
+
+		run = (across >= 0x2c) ? 1 : (across <= 0x24) ? -1 : 0;
+	} else if (mover->hitSide == 2) {
+		run = -1;
+	} else if (mover->hitSide == 6) {
+		run = 1;
+	}
+
+	if (!run || teeter->picture == ((run > 0) ? kTeeterRightDown : kTeeterLeftDown))
+		return true;
+
+	if (!queueTipping(teeter, mover->force))
+		return true;
+
+	teeter->run = run;
+	teeter->force = mover->force;
+	mover->hit = nullptr;
+	return false;
+}
+
+bool Simulation::hitGear(Piece *mover, Piece *gear) {
+	static const int aside[8] = {2, 1, 0, -1, -2, -1, 0, 1};
+	static const int down[8] = {0, 1, 2, 1, 0, -1, -2, -1};
+	int turned = gear->picture - gear->lastPicture;
+
+	if (turned > 1)
+		turned = -1;
+	else if (turned < -1)
+		turned = 1;
+
+	if (!turned)
+		return true;
+
+	if (mover->type == kPartBalloon) {
+		mover->run = 1;
+		return true;
+	}
+
+	const int side = (turned > 0) ? mover->hitSide : ((mover->hitSide + 4) & 7);
+
+	if (side < 8) {
+		carry(mover->vx, aside[side] * kGearSpeed / 2);
+		carry(mover->vy, down[side] * kGearSpeed / 2);
+	}
+
+	return true;
+}
+
+void Simulation::flipSwitch(Piece *outlet) {
+	outlet->picture ^= 4;
+	buildOutline(outlet);
+	requestSound(kSoundSwitch);
+	outlet->run = outlet->picture != outlet->restPicture;
+}
+
+bool Simulation::hitOutlet(Piece *mover, Piece *outlet) {
+	const bool below = wrap(mover->hitAngle + 0x4000) < 0;
+
+	if ((outlet->picture >= 4) == below)
+		flipSwitch(outlet);
+	else
+		outlet->run = outlet->picture != outlet->restPicture;
+
+	if (mover->type == kPartBullet)
+		mover->vx--;
+
+	return false;
+}
+
+bool Simulation::hitTrampoline(Piece *mover, Piece *trampoline) {
+	if (mover->hitSide || ABS(mover->middleX() - trampoline->middleX()) > 14)
+		return true;
+
+	trampoline->run = 1;
+
+	if (ABS(mover->vx) >= 0x400)
+		mover->vx >>= 1;
+
+	mover->hit = nullptr;
+	mover->resting = false;
+	setDown(mover, mover->y);
+
+	if (trampoline->picture == 3) {
+		mover->vy = -ABS(mover->vy) - 0x400;
+		limitSpeed(mover);
+	}
+
+	return false;
+}
+
+void Simulation::power(Piece *piece) {
+	for (int i = 0; i < 2; i++) {
+		if (piece->plug[i])
+			piece->plug[i]->run = piece->run;
+	}
+}
+
+void Simulation::turnBelt(Piece *piece, int run) {
+	if (piece->belt && !piece->belt->drives)
+		piece->belt->run = run;
+}
+
+bool Simulation::geared(const Piece *piece) const {
+	return piece->belt && piece->belt->type == kPartGear
+		&& piece->belt->lastPicture == piece->belt->earlierPicture;
+}
+
+void Simulation::startCage(Piece *cage) {
+	if (!cage->run)
+		requestSound(kSoundMouse);
+
+	cage->run = cage->turned ? -1 : 1;
+	cage->counter = kMortRuns;
+}
+
+void Simulation::startMonkey(Piece *monkey) {
+	requestSound(kSoundBike);
+	monkey->run = monkey->turned ? -1 : 1;
+}
+
+void Simulation::breakBowl(Piece *bowl) {
+	if (bowl->picture >= 11)
+		return;
+
+	bowl->picture = 11;
+	place(bowl);
+	buildOutline(bowl);
+	requestSound(kSoundGlass);
+}
+
+Piece *Simulation::addExplosion(int x, int y) {
+	Piece *const piece = newPiece(kPartExplosion);
+
+	piece->x = piece->lastX = piece->earlierX = x;
+	piece->y = piece->lastY = piece->earlierY = y;
+	requestSound(kSoundExplode);
+	addPart(piece);
+	return piece;
+}
+
+void Simulation::explode(Piece *dynamite) {
+	dynamite->picture = 5;
+	dynamite->gone = true;
+	addExplosion(dynamite->x - 15, dynamite->y - 19);
+}
+
+void Simulation::scareCat(Piece *cat) {
+	if (cat->picture)
+		return;
+
+	cat->picture = 1;
+	cat->counter = 0;
+	place(cat);
+	requestSound(kSoundCat);
+}
+
+void Simulation::singe(Piece *from, int left, int right, int top, int bottom) {
+	// A flame lights what is held in it, and is not good for animals.
+	lookForFuses(from, left, right, top, bottom);
+
+	for (Piece *piece = from->near; piece; piece = piece->near) {
+		if (!piece->run)
+			piece->run = 1;
+	}
+
+	if (!(from->picture & 1))
+		return;
+
+	lookInBox(from, kWhichLoose, left, right, top, bottom);
+
+	for (Piece *piece = from->near; piece; piece = piece->near) {
+		if (piece->type == kPartBalloon)
+			piece->run = 1;
+		else if (piece->type == kPartCat)
+			scareCat(piece);
+	}
+}
+
+void Simulation::blow(Piece *from, int strength) {
+	const bool fan = from->type == kPartFan;
+	const int reach = fan ? 0x100 : 0x80;
+
+	lookAround(from, kWhichBoth, from->turned ? -reach : 0, from->turned ? 0 : reach, -10, 0);
+
+	for (Piece *piece = from->near; piece; piece = piece->near) {
+		if (piece->loose) {
+			const int push = ((0x100 - ABS(piece->nearX)) * strength) >> 8;
+
+			piece->vx += push / materialOf(piece->type).mass;
+			limitSpeed(piece);
+
+			if (piece->type == kPartCandle)
+				piece->heat = piece->run = piece->picture = 0;
+		} else if (piece->type == kPartWindmill && (!fan || ABS(piece->nearX) < 0xc8)) {
+			piece->run = 1;
+			piece->heat = kWindmillTurns;
+		}
+	}
+}
+
+void Simulation::tripUnder(Piece *teeter, bool down, int across) {
+	for (Piece *piece = teeter->near; piece; piece = piece->near) {
+		const int at = teeter->x + across - piece->x;
+		int from, to;
+
+		switch (piece->type) {
+		case kPartMouseCage:
+			startCage(piece);
 			continue;
-
-		_firedAt[i] = _spin ? _spin : 1;
-
-		switch (part.type) {
-		case kPartCannon:
-			requestSound(kSoundCannon);
-			break;
-
-		case kPartDynamite:
-			requestSound(kSoundExplode);
-			break;
-
-		case kPartPistol:
-			requestSound(kSoundGunshot);
-			break;
 
 		case kPartFishbowl:
-			requestSound(kSoundGlass);
-			break;
+			breakBowl(piece);
+			continue;
 
-		case kPartMouseCage:
-			// He may be the one turning a conveyor, so which way the belts
-			// carry has to be worked out again.
-			_masksDirty = true;
-			requestSound(kSoundMouse);
-			break;
-
-		case kPartMonkey:
-			requestSound(kSoundBike);
+		case kPartBellows:
+			from = piece->turned ? 0x36 : 0;
+			to = piece->turned ? 0x3c : 8;
 			break;
 
 		case kPartPlunger:
-			// The plunger fires whatever it is wired to.
-			requestSound(kSoundSwitch);
-
-			for (uint k = 0; k < _parts.size(); k++) {
-				if (_parts[k].type != kPartDynamite || _parts[k].placement == kPlacementBin)
-					continue;
-
-				if (_parts[k].plugA == (int16)i || _parts[k].plugB == (int16)i
-					|| part.plugA == (int16)k || part.plugB == (int16)k)
-					_firedAt[k] = _spin ? _spin : 1;
-			}
+			from = piece->turned ? 0 : 0x67;
+			to = piece->turned ? 0x1f : 0x87;
 			break;
 
-		case kPartJackInTheBox:
-		case kPartBoxingGlove:
-			// These shove whatever is in front of them.
-			shove(i);
-			requestSound(kSoundSwitch);
+		case kPartFlashlight:
+			from = piece->turned ? 0xd : 5;
+			to = piece->turned ? 0x18 : 0x10;
 			break;
 
-		case kPartBellows:
-			requestSound(kSoundSwitch);
+		case kPartScissors:
+			from = piece->turned ? 0x19 : 0;
+			to = piece->turned ? 0x25 : 0xc;
 			break;
 
 		default:
-			requestSound(kSoundRocket);
-			break;
+			continue;
 		}
 
-		// Show it going off, and let the light be worked out again since a
-		// flame is something that can set other things alight.
-		if (part.type != kPartBellows)
-			part.appearance = 1;
-
-
-		debugC(1, kDebugLevel, "Simulation: part %d (type %d) went off", i, part.type);
-	}
-
-	for (uint i = 0; i < _struck.size(); i++)
-		_struck[i] = 0.0f;
-}
-
-void Simulation::updatePower() {
-	_powered.clear();
-	_powered.resize(_parts.size());
-
-	for (uint i = 0; i < _parts.size(); i++)
-		_powered[i] = false;
-
-	const Common::Array<int8> &drive = _drive;
-
-	// Two things make electricity: a generator with something turning it,
-	// and a wall switch that has been flipped on.
-	for (uint i = 0; i < _parts.size(); i++) {
-		const Part &part = _parts[i];
-
-		if (part.placement == kPlacementBin)
+		if (!down && (piece->type == kPartPlunger || piece->type == kPartFlashlight))
 			continue;
 
-		if (part.type == kPartGenerator && drive[i])
-			_powered[i] = true;
+		if (at >= from && at <= to)
+			piece->run = 1;
+	}
+}
 
-		if (part.type == kPartOutlet && part.flipHoriz())
-			_powered[i] = true;
+void Simulation::tipTeeter(Piece *piece) {
+	piece->done = true;
+
+	// Whatever is tied to it has to let it go, and then go along.
+	if (!piece->freed) {
+		const int mass = materialOf(piece->type).mass;
+
+		if (teeterHeld(nullptr, piece, kRopeTrying, mass, piece->force)) {
+			piece->held = true;
+			return;
+		}
+
+		teeterHeld(nullptr, piece, 0, mass, piece->force);
 	}
 
-	// Current runs along the leads from socket to socket.
-	bool changed = true;
+	piece->picture += piece->run;
 
-	while (changed) {
-		changed = false;
+	if (piece->picture == piece->lastPicture)
+		return;
 
-		for (uint i = 0; i < _parts.size(); i++) {
-			const Part &part = _parts[i];
+	buildOutline(piece);
 
-			if (part.placement == kPlacementBin)
-				continue;
+	if (piece->lastPicture != kTeeterLevel)
+		requestSound(kSoundTeeter);
 
-			const int16 ends[2] = {part.plugA, part.plugB};
+	place(piece);
+	lookAlong(piece, kTeeterPlank[CLIP(piece->picture, 0, 2)]);
 
-			for (uint e = 0; e < 2; e++) {
-				const int16 other = ends[e];
+	// Whatever the plank has swung into is sent on its way: up on the end
+	// that rises and down on the end that drops, and outwards.
+	for (Piece *thrown = piece->near; thrown; thrown = thrown->near) {
+		const int speed = throwFor(kTeeterThrows, thrown->type);
+		const bool left = thrown->middleX() < piece->middleX();
 
-				if (other < 0 || (uint)other >= _parts.size())
+		thrown->vx = left ? -(speed >> 2) : (speed >> 2);
+		thrown->vy = (left == (piece->run < 0)) ? speed : -speed;
+
+		// Put it on its own side of the plank.
+		const int lift = (thrown->vy < 0) ? -kTeeterLift : kTeeterLift;
+
+		thrown->lastY = thrown->y + lift;
+		findContact(thrown);
+		thrown->lastY = thrown->y - lift;
+		piece->gone = true;
+		findContact(thrown);
+		piece->gone = false;
+		thrown->lastY = thrown->y;
+		thrown->fineY = (thrown->vy < 0) ? thrown->y * kFraction : (thrown->y + 1) * kFraction - 1;
+	}
+}
+
+void Simulation::workTeeter(Piece *piece) {
+	if (piece->run) {
+		tipTeeter(piece);
+		piece->run = 0;
+		piece->force = 0;
+	}
+
+	if (piece->lastPicture == kTeeterLeftDown && piece->earlierPicture != kTeeterLeftDown) {
+		lookInBox(piece, kWhichFixed, 0x4a, 0x4f, -2, 2);
+		tripUnder(piece, false, kTeeterFar);
+		lookInBox(piece, kWhichFixed, 0, 6, 0x20, 0x24);
+		tripUnder(piece, true, 0);
+	} else if (piece->lastPicture == kTeeterRightDown && piece->earlierPicture != kTeeterRightDown) {
+		lookInBox(piece, kWhichFixed, 0x4a, 0x4f, 0x20, 0x24);
+		tripUnder(piece, true, kTeeterFar);
+		lookInBox(piece, kWhichFixed, 0, 6, -2, 2);
+		tripUnder(piece, false, 0);
+	}
+}
+
+void Simulation::workBalloon(Piece *piece) {
+	if (!piece->run)
+		return;
+
+	piece->done = true;
+
+	if (piece->picture == 6) {
+		piece->gone = true;
+		return;
+	}
+
+	if (piece->run == 1 && piece->rope[0]) {
+		// The end of its rope is left hanging where it was.
+		RunningRope *const rope = piece->rope[0];
+		Piece *const end = newPiece(kPartLooseEnd);
+		const int at = (rope->end[0] == piece) ? 0 : 1;
+		Piece *const next = piece->link[0];
+
+		end->rope[0] = rope;
+		end->link[0] = next;
+
+		if (next) {
+			for (int i = 0; i < 2; i++) {
+				if (next->link[i] == piece) {
+					next->link[i] = end;
+					break;
+				}
+			}
+		}
+
+		rope->end[at] = end;
+		rope->slot[at] = 0;
+		setAcross(end, rope->x[at]);
+		setDown(end, rope->y[at]);
+		addPart(end);
+		piece->rope[0] = nullptr;
+		piece->link[0] = nullptr;
+	}
+
+	if (!piece->picture)
+		requestSound(kSoundPop);
+
+	piece->picture++;
+	place(piece);
+}
+
+void Simulation::workConveyor(Piece *piece) {
+	if (!piece->run)
+		return;
+
+	if (geared(piece)) {
+		piece->run = 0;
+		return;
+	}
+
+	if (piece->picture == piece->lastPicture)
+		requestSound(kSoundConveyor);
+
+	if (piece->run > 0)
+		piece->picture += ((piece->picture + 1) % 7) ? 1 : -6;
+	else
+		piece->picture += (piece->picture % 7) ? -1 : 6;
+}
+
+void Simulation::workMouseCage(Piece *piece) {
+	if (!piece->run) {
+		lookAround(piece, kWhichLoose, -0x10, 0x10, 0, 0);
+
+		for (const Piece *other = piece->near; other; other = other->near) {
+			if (other->type == kPartCat)
+				piece->run = 1;
+		}
+	}
+
+	turnBelt(piece, piece->run);
+
+	if (piece->run) {
+		piece->picture ^= 1;
+
+		if (!--piece->counter)
+			piece->run = 0;
+	}
+}
+
+void Simulation::workCat(Piece *piece) {
+	const int stride = piece->turned ? 0x20 : -0x20;
+
+	if (piece->upsideDown) {
+		if (piece->metFixed) {
+			piece->upsideDown = false;
+			piece->picture = 0;
+			place(piece);
+		}
+
+		return;
+	}
+
+	if (ABS(piece->y - piece->earlierY) > 1 && piece->picture < 2) {
+		if (piece->counter > 4) {
+			piece->upsideDown = true;
+			piece->picture = 1;
+			piece->counter = 0;
+			place(piece);
+		} else {
+			piece->counter++;
+		}
+
+		return;
+	}
+
+	if (piece->picture == 1) {
+		if (++piece->counter > 12) {
+			piece->counter = 0;
+			piece->x += stride;
+
+			if (!roomFor(piece)) {
+				piece->x -= 2 * stride;
+
+				if (!roomFor(piece)) {
+					piece->x += stride;
+					piece->picture = 0;
+				} else {
+					piece->picture = 2;
+					piece->turned = !piece->turned;
+					buildOutline(piece);
+				}
+			} else {
+				piece->picture = 2;
+			}
+
+			piece->fineX = piece->x * kFraction;
+		}
+	} else {
+		const bool walking = piece->picture != 0;
+
+		if (walking && ++piece->picture == 10)
+			piece->picture = 0;
+
+		if (!piece->picture) {
+			lookAround(piece, kWhichBoth, piece->turned ? 0 : -0xf0, piece->turned ? 0xf0 : 0, 0, 0);
+
+			for (Piece *seen = piece->near; seen; seen = seen->near) {
+				int range = -1;
+
+				if (seen->type == kPartMouse) {
+					const int dx = seen->x - piece->x + 0x10;
+					const int dy = seen->y - piece->y;
+
+					if (dx > 0 && dx < 0x38 && dy > 0 && dy < 0x28) {
+						seen->gone = true;
+						requestSound(kSoundMouse);
+					} else {
+						range = walking ? 0xc0 : 0x80;
+					}
+				} else if (seen->type == kPartFishbowl) {
+					range = (seen->picture >= 11) ? 0x124 : 0x60;
+				}
+
+				if (ABS(seen->nearX) >= range)
 					continue;
 
-				if (_powered[i] == _powered[other])
-					continue;
+				piece->counter = 0;
+				piece->x += stride;
 
-				_powered[i] = true;
-				_powered[other] = true;
-				changed = true;
+				if (!roomFor(piece)) {
+					piece->x -= stride;
+					piece->picture = 0;
+				} else {
+					piece->picture = 2;
+				}
+
+				piece->fineX = piece->x * kFraction;
+				break;
 			}
 		}
 	}
 
-	// A device standing against a live socket is plugged into it.
-	for (uint i = 0; i < _parts.size(); i++) {
-		const Part &part = _parts[i];
+	if (piece->picture != piece->lastPicture)
+		place(piece);
+}
 
-		if (part.type != kPartOutlet || part.placement == kPlacementBin || !_powered[i])
-			continue;
+void Simulation::punchAbove(Piece *piece, int middle) {
+	const int at = middle - piece->x;
+	const bool turned = piece->turned;
 
-		Common::Rect reach = partBox(part);
+	switch (piece->type) {
+	case kPartTeeter:
+		if (piece->picture == kTeeterLeftDown)
+			piece->run = (at < 0x24) ? 1 : piece->run;
+		else if (piece->picture == kTeeterLevel)
+			piece->run = (at < 0x28) ? 1 : -1;
+		else
+			piece->run = (at > 0x2c) ? -1 : piece->run;
+		break;
 
-		reach.grow(8);
+	case kPartMouseCage:
+		startCage(piece);
+		break;
 
-		for (uint k = 0; k < _parts.size(); k++) {
-			if (_parts[k].type != kPartFan || _parts[k].placement == kPlacementBin)
-				continue;
+	case kPartFishbowl:
+		breakBowl(piece);
+		break;
 
-			if (reach.intersects(partBox(_parts[k])))
-				_powered[k] = true;
-		}
-	}
+	case kPartBellows:
+		if (!piece->picture && (turned ? at > 0xc : at < 0x2c))
+			piece->run = 1;
+		break;
 
-	// A fan with power turns, which its appearance shows.
-	for (uint i = 0; i < _parts.size(); i++) {
-		Part &part = _parts[i];
+	case kPartOutlet:
+		if (piece->picture >= 4 && at > -2 && at < 0x14)
+			flipSwitch(piece);
+		break;
 
-		if (part.type != kPartFan || part.placement == kPlacementBin)
-			continue;
+	case kPartScissors:
+		if (!piece->picture && (turned ? at > 0x12 : at < 0x18))
+			piece->run = 1;
+		break;
 
-		const uint16 wanted = _powered[i] ? (uint16)(1 + (_spin / 4) % 4) : 0;
-
-		if (wanted != part.appearance)
-			part.appearance = wanted;
+	default:
+		break;
 	}
 }
 
-void Simulation::updateBulbs() {
-	// A bulb is not wired to anything: it has a pull chain, and is lit by
-	// whatever is tied to it hauling on that.
-	for (uint i = 0; i < _parts.size(); i++) {
-		if (_parts[i].type != kPartBulb || !_tugged[i] || (_parts[i].appearance & 1))
-			continue;
+void Simulation::workJack(Piece *piece) {
+	if (piece->picture > 7) {
+		if (piece->picture != 18)
+			piece->picture++;
+	} else if (piece->run) {
+		piece->picture += piece->turned ? -piece->run : piece->run;
 
-		_parts[i].appearance |= 1;
-		requestSound(kSoundSwitch);
-		debugC(1, kDebugLevel, "Simulation: bulb %d pulled on", i);
-	}
-}
+		if (piece->picture == 8 || piece->picture == -1) {
+			piece->picture = (piece->picture == 8) ? 0 : 7;
 
-void Simulation::checkGoal() {
-	if (_won)
-		return;
-
-	if (_goal.kind == kGoalBallOffBottom) {
-		// Every one of them has to go, not just the first: one puzzle wants
-		// all of its mice off the bottom.
-		bool any = false;
-
-		for (uint i = 0; i < _bodies.size(); i++) {
-			const Body &body = _bodies[i];
-
-			if (body.type != _goal.subject)
-				continue;
-
-			any = true;
-
-			if (body.active || !body.fellOut)
-				return;
-		}
-
-		if (any) {
-			_won = true;
-			requestSound(kSoundWhew);
-		}
-
-		return;
-	}
-
-	if (_goal.kind == kGoalShootout) {
-		if (_startled)
-			return;
-
-		for (uint i = 0; i < _parts.size(); i++) {
-			if (_parts[i].type == kPartPistol && _parts[i].placement != kPlacementBin
-				&& _parts[i].appearance < kPistolSpent)
-				return;
-
-			if (_parts[i].type == kPartFishbowl && hasFired(i))
-				return;
-		}
-
-		// Every shot has to have come to nothing first.
-		for (uint i = 0; i < _bodies.size(); i++) {
-			if (_bodies[i].type == kPartBullet && _bodies[i].active)
-				return;
-		}
-
-		_won = true;
-		requestSound(kSoundWhew);
-		return;
-	}
-
-	if (_goal.kind == kGoalAllFired) {
-		bool any = false;
-
-		for (uint i = 0; i < _parts.size(); i++) {
-			if (_parts[i].type != _goal.subject || _parts[i].placement == kPlacementBin)
-				continue;
-
-			any = true;
-
-			if (!hasFired(i))
-				return;
-		}
-
-		if (any) {
-			_won = true;
-			requestSound(kSoundWhew);
-		}
-
-		return;
-	}
-
-	if (_goal.kind == kGoalBalloonsPopped || _goal.kind == kGoalNonePopped) {
-		bool any = false;
-		bool allGone = true;
-
-		for (uint i = 0; i < _bodies.size(); i++) {
-			if (_bodies[i].type != kPartBalloon)
-				continue;
-
-			any = true;
-
-			if (!_bodies[i].popped)
-				allGone = false;
-			else if (_goal.kind == kGoalNonePopped)
-				return; // one has burst, so the puzzle is lost rather than won
-		}
-
-		if (!any)
-			return;
-
-		// Keeping them all whole is only settled once nothing is moving.
-		if (_goal.kind == kGoalNonePopped ? hasSettled() : allGone) {
-			_won = true;
-			requestSound(kSoundWhew);
-		}
-
-		return;
-	}
-
-	if (_goal.kind == kGoalContained) {
-		bool any = false;
-
-		for (uint i = 0; i < _bodies.size(); i++) {
-			const Body &body = _bodies[i];
-
-			if (body.type != _goal.subject)
-				continue;
-
-			any = true;
-
-			if (!body.active || !isBoxedIn(body))
-				return;
-		}
-
-		if (any) {
-			_won = true;
-			requestSound(kSoundWhew);
-		}
-
-		return;
-	}
-
-	if (_goal.kind == kGoalBulbsLit) {
-		bool any = false;
-
-		for (uint i = 0; i < _parts.size(); i++) {
-			if (_parts[i].type != kPartBulb || _parts[i].placement == kPlacementBin)
-				continue;
-
-			any = true;
-
-			if (!(_parts[i].appearance & 1))
-				return;
-		}
-
-		if (any) {
-			_won = true;
-			requestSound(kSoundWhew);
-		}
-
-		return;
-	}
-
-	if (_goal.kind == kGoalCreatureCaged) {
-		// The cage comes down over the animal, so the animal ends up inside
-		// the space the cage takes up.
-		for (uint i = 0; i < _bodies.size(); i++) {
-			const Body &cage = _bodies[i];
-
-			if (cage.type != kPartBirdcage || !cage.active)
-				continue;
-
-			const Common::Rect inside((int)cage.x - cage.halfW, (int)cage.y - cage.halfH,
-									  (int)cage.x + cage.halfW, (int)cage.y + cage.halfH);
-
-			for (uint k = 0; k < _bodies.size(); k++) {
-				const Body &animal = _bodies[k];
-
-				if (animal.type != _goal.subject || !animal.active)
-					continue;
-
-				if (!inside.contains((int)animal.x, (int)animal.y))
-					continue;
-
-				_won = true;
-				requestSound(kSoundWhew);
-				return;
+			// It only takes so much winding.
+			if (++piece->counter == 6) {
+				requestSound(kSoundSpring);
+				piece->picture = 8;
 			}
 		}
-
-		return;
 	}
 
-	if (_goal.kind == kGoalGearsTurning) {
-		const Common::Array<int8> &drive = _drive;
-		bool any = false;
+	if (piece->picture != piece->lastPicture)
+		place(piece);
 
-		for (uint i = 0; i < _parts.size(); i++) {
-			if (_parts[i].type != kPartGear || _parts[i].placement == kPlacementBin)
-				continue;
-
-			any = true;
-
-			if (!drive[i])
-				return;
-		}
-
-		if (any) {
-			_won = true;
-			requestSound(kSoundWhew);
-		}
-
+	if (piece->picture < 8 || piece->picture > 10)
 		return;
+
+	static const int reach[3] = {-21, -34, -59};
+	const int middle = piece->middleX();
+
+	lookInBox(piece, kWhichBoth, 0, 0x1f, reach[piece->picture - 8], 0);
+
+	for (Piece *other = piece->near; other; other = other->near) {
+		if (other->loose) {
+			const int speed = throwFor(kBlastThrows, other->type);
+
+			other->vx = piece->turned ? speed : -speed;
+			other->vy = -speed;
+		} else {
+			punchAbove(other, middle);
+		}
+	}
+}
+
+bool Simulation::turnGears(Piece *from, Piece *piece, bool same, bool jammed) {
+	if (piece->run) {
+		if ((piece->run == from->run) != same)
+			jammed = true;
+	} else {
+		piece->run = same ? from->run : -from->run;
 	}
 
-	if (_goal.kind == kGoalFansOn) {
-		bool any = false;
+	if (piece->type != kPartGear || piece->done)
+		return jammed;
 
-		for (uint i = 0; i < _parts.size(); i++) {
-			if (_parts[i].type != kPartFan || _parts[i].placement == kPlacementBin)
-				continue;
+	piece->done = true;
 
-			any = true;
+	for (int i = 0; i < 5; i++) {
+		Piece *const next = (i < 4) ? piece->link[i] : piece->belt;
 
-			if (!isPowered(i))
-				return;
-		}
-
-		if (any) {
-			_won = true;
-			requestSound(kSoundWhew);
-		}
-
-		return;
+		if (next && !next->drives)
+			jammed = turnGears(piece, next, i == 4, jammed);
 	}
 
-	if (_goal.kind == kGoalCandlesLit) {
-		bool any = false;
+	return jammed;
+}
 
-		for (uint i = 0; i < _parts.size(); i++) {
-			if (_parts[i].type != kPartCandle || _parts[i].placement == kPlacementBin)
-				continue;
+void Simulation::moveGears(Piece *piece, bool jammed) {
+	piece->picture += piece->run;
 
-			any = true;
+	if (piece->picture == -1)
+		piece->picture = 3;
+	else if (piece->picture == 4)
+		piece->picture = 0;
 
-			if (_parts[i].appearance == 0)
-				return;
-		}
+	piece->run = 0;
 
-		if (any) {
-			_won = true;
-			requestSound(kSoundWhew);
-		}
+	for (int i = 0; i < 5; i++) {
+		Piece *const next = (i < 4) ? piece->link[i] : piece->belt;
 
-		return;
-	}
-
-	if (_goal.kind != kGoalBucketsLowered)
-		return;
-
-	bool any = false;
-
-	for (uint i = 0; i < _bodies.size(); i++) {
-		const Body &body = _bodies[i];
-
-		if (body.type != kPartBucket)
+		if (!next || !next->run || next->drives)
 			continue;
 
-		any = true;
+		if (jammed)
+			next->run = 0;
 
-		if (!body.active || _movers[i].y != (int)_goal.subject)
-			return;
+		if (next->type == kPartGear)
+			moveGears(next, jammed);
 	}
+}
 
-	if (!any)
+void Simulation::workGear(Piece *piece) {
+	bool jammed = false;
+
+	if (!piece->run)
 		return;
 
-	_won = true;
-	requestSound(kSoundWhew);
+	piece->done = true;
+
+	for (int i = 0; i < 4; i++) {
+		if (piece->link[i])
+			jammed = turnGears(piece, piece->link[i], false, jammed);
+	}
+
+	if (jammed)
+		piece->run = 0;
+
+	moveGears(piece, jammed);
+}
+
+void Simulation::workFishbowl(Piece *piece) {
+	// The fish goes round and round, and then flaps about.
+	if (piece->heat < 20)
+		piece->picture++;
+
+	if (piece->picture > 22) {
+		piece->picture = 14;
+		piece->heat++;
+	} else if (piece->picture == 11) {
+		piece->picture = 0;
+	}
+
+	if (piece->picture != piece->lastPicture)
+		place(piece);
+}
+
+void Simulation::workBellows(Piece *piece) {
+	piece->done = true;
+
+	if (piece->run == 1) {
+		if (piece->picture != 2) {
+			piece->picture++;
+			blow(piece, piece->turned ? -0x800 : 0x800);
+		}
+	} else if (piece->run == -1 && piece->picture) {
+		piece->picture--;
+	}
+
+	if (piece->picture == piece->lastPicture)
+		return;
+
+	buildOutline(piece);
+
+	if (piece->lastPicture != 1)
+		requestSound(kSoundTeeter);
+
+	place(piece);
+}
+
+void Simulation::shoot(Piece *from, uint16 type, int x, int y, int backX, int backY, int vy) {
+	Piece *const shot = newPiece(type);
+
+	shot->turned = type == kPartBullet && from->turned;
+	setAcross(shot, x);
+	shot->lastX = shot->earlierX = x + backX;
+	shot->y = y;
+	shot->lastY = shot->earlierY = y + backY;
+	setDown(shot, shot->y);
+	shot->vx = from->turned ? -kShotSpeed : kShotSpeed;
+	shot->vy = vy;
+	limitSpeed(shot);
+	addPart(shot);
+}
+
+void Simulation::workCannon(Piece *piece) {
+	if (!piece->run && piece->heat > kCatchesFire)
+		piece->run = 1;
+
+	if (!piece->run || piece->picture == 11)
+		return;
+
+	if (piece->picture == 7) {
+		if (++piece->heat > 3)
+			piece->picture++;
+	} else {
+		piece->picture++;
+	}
+
+	if (piece->picture == 8 && piece->lastPicture != 8)
+		requestSound(kSoundCannon);
+
+	if (piece->picture == 9) {
+		if (piece->turned)
+			shoot(piece, kPartCannonball, piece->x - 0x30, piece->y - 7, 0x18, 8, -0x1000);
+		else
+			shoot(piece, kPartCannonball, piece->x + 0x61, piece->y - 7, -0x18, 8, -0x1000);
+	}
+
+	place(piece);
+}
+
+void Simulation::workDynamite(Piece *piece) {
+	if (piece->heat > kCatchesFire)
+		piece->run = 1;
+
+	if (!piece->run)
+		return;
+
+	if (piece->picture == 5) {
+		explode(piece);
+		return;
+	}
+
+	piece->picture++;
+	place(piece);
+}
+
+void Simulation::workBullet(Piece *piece) {
+	if (piece->picture == 2) {
+		piece->gone = true;
+	} else if (piece->picture == 1) {
+		piece->picture = 2;
+		place(piece);
+	} else if (ABS(piece->vx) != kShotSpeed) {
+		piece->corners = 0;
+		piece->picture = 1;
+		requestSound(kSoundGunshot);
+		place(piece);
+	}
+}
+
+void Simulation::workPlunger(Piece *piece) {
+	if (!piece->run)
+		return;
+
+	if (piece->picture == 1)
+		addExplosion(piece->x - 0x10 + (piece->turned ? 0x60 : 0), piece->y);
+
+	if (piece->picture < 2) {
+		piece->picture++;
+		place(piece);
+		buildOutline(piece);
+	}
+}
+
+void Simulation::workFan(Piece *piece) {
+	if (!piece->run)
+		return;
+
+	if (piece->picture == piece->lastPicture)
+		requestSound(kSoundFan);
+
+	piece->picture = (piece->picture + 1) & 3;
+	blow(piece, piece->turned ? -0x1000 : 0x1000);
+}
+
+void Simulation::workFlashlight(Piece *piece) {
+	if (!piece->run || piece->picture)
+		return;
+
+	piece->picture = 1;
+	place(piece);
+	requestSound(kSoundSwitch);
+}
+
+void Simulation::workGenerator(Piece *piece) {
+	if (piece->run && geared(piece))
+		piece->run = 0;
+
+	if (piece->run) {
+		if (piece->run > 0)
+			piece->picture += ((piece->picture & 3) == 3) ? -3 : 1;
+		else
+			piece->picture += (piece->picture & 3) ? -1 : 3;
+
+		requestSound(kSoundMotor);
+		place(piece);
+	}
+
+	power(piece);
+}
+
+void Simulation::workPistol(Piece *piece) {
+	if (!piece->run || piece->picture == 6)
+		return;
+
+	piece->picture++;
+	place(piece);
+
+	if (piece->picture == 2)
+		requestSound(kSoundGunshot);
+
+	if (piece->picture == 3) {
+		if (piece->turned)
+			shoot(piece, kPartBullet, piece->x - 0x20, piece->y + 3, 0x18, 0, 0);
+		else
+			shoot(piece, kPartBullet, piece->x + 0x24, piece->y + 3, -0x18, 0, 0);
+	}
+}
+
+void Simulation::workBulb(Piece *piece) {
+	if (!piece->run || (piece->picture & 1))
+		return;
+
+	piece->picture++;
+	place(piece);
+}
+
+void Simulation::workMagnifier(Piece *piece) {
+	const int edge = piece->x + (piece->turned ? 0 : piece->width);
+	const int middle = piece->y + kGlassMiddle;
+	int nearest = kNowhereNear;
+	Piece *target = nullptr;
+	bool lit = false;
+	bool kept = false;
+
+	lookAround(piece, kWhichBoth, -kGlassReach, kGlassReach, 0, 0);
+
+	for (Piece *other = piece->near; other && !(lit && kept); other = other->near) {
+		const bool ahead = piece->turned ? (other->nearX < 0) : (other->nearX > 0);
+		const bool light = other->type == kPartBulb || other->type == kPartFlashlight
+			|| other->type == kPartCandle;
+
+		if (light && other->picture && !ahead) {
+			lit = !(other->type == kPartFlashlight && other->turned != piece->turned)
+				&& !(other->type == kPartBulb && other->picture == 2);
+		} else if (other->burns && !other->picture && !kept && ahead) {
+			int x, y;
+
+			fusePoint(other, x, y);
+
+			const int across = ABS(edge - x);
+
+			if (across >= kGlassFocus || ABS(middle - y) > across)
+				continue;
+
+			// It stays on what it was already heating.
+			kept = other == piece->target;
+
+			if (kept || ABS(other->nearX) < nearest) {
+				target = other;
+				nearest = ABS(other->nearX);
+			}
+		}
+	}
+
+	piece->target = lit ? target : nullptr;
+
+	if (piece->target) {
+		int x, y;
+
+		fusePoint(target, x, y);
+		target->heat++;
+		_beams.push_back(Beam(x + _originX, y + _originY,
+							  piece->x + (piece->turned ? -1 : 15) + _originX,
+							  piece->y + 6 + _originY, piece->y + 16 + _originY));
+	}
+}
+
+void Simulation::workMonkey(Piece *piece) {
+	turnBelt(piece, piece->run);
+
+	if (piece->counter) {
+		if (!--piece->counter) {
+			if (piece->picture > 8) {
+				startMonkey(piece);
+				piece->picture = 1;
+			} else {
+				piece->picture = 0;
+			}
+		} else {
+			// Knocked silly for a while.
+			piece->picture++;
+
+			if (piece->picture == 9)
+				piece->picture = 5;
+			else if (piece->picture == 13)
+				piece->picture = 9;
+		}
+
+		place(piece);
+	} else if (piece->run) {
+		piece->picture = (piece->picture >= 4) ? 1 : piece->picture + 1;
+		place(piece);
+	}
+}
+
+void Simulation::workGlove(Piece *piece) {
+	if (!piece->run || piece->picture >= 9)
+		return;
+
+	if (!piece->picture)
+		requestSound(kSoundSpring);
+
+	piece->picture++;
+	buildOutline(piece);
+	place(piece);
+
+	if (piece->picture != 2 && piece->picture != 3)
+		return;
+
+	static const int reach[2][2] = {{-32, -82}, {80, 130}};
+	const int far = reach[piece->turned ? 1 : 0][piece->picture - 2];
+
+	lookInBox(piece, kWhichBoth, piece->turned ? 0x30 : far, piece->turned ? far : 0, 0, 0x1f);
+
+	for (Piece *other = piece->near; other; other = other->near) {
+		if (other->loose) {
+			const int speed = throwFor(kPunchThrows, other->type);
+
+			other->vx = piece->turned ? speed : -speed;
+		} else if (other->type == kPartFishbowl) {
+			breakBowl(other);
+		} else if (other->type == kPartMouseCage) {
+			startCage(other);
+		}
+	}
+}
+
+void Simulation::workRocket(Piece *piece) {
+	piece->hit = nullptr;
+
+	if (!piece->run && piece->heat > kCatchesFire)
+		piece->run = 1;
+
+	if (!piece->run)
+		return;
+
+	if (++piece->picture == 10)
+		piece->picture = 7;
+
+	if (piece->picture == 6)
+		requestSound(kSoundRocket);
+
+	if (piece->picture >= 7) {
+		piece->vy -= 0x400;
+		limitSpeed(piece);
+	}
+
+	place(piece);
+
+	if (piece->picture >= 7)
+		singe(piece, -4, 0x12, 0x30, 0x51);
+}
+
+void Simulation::workCandle(Piece *piece) {
+	if (!piece->run && piece->heat > kCatchesFire)
+		piece->run = 1;
+
+	if (!piece->run)
+		return;
+
+	piece->picture = (piece->picture == 5) ? 1 : piece->picture + 1;
+	place(piece);
+	singe(piece, 9, 0x12, -10, 5);
+}
+
+void Simulation::cutRopes(Piece *scissors) {
+	const Line blade = {scissors->turned ? 0 : 22, 15, scissors->turned ? 16 : 39, 15};
+
+	for (uint i = 0, count = _ropes.size(); i < count; i++) {
+		RunningRope *const rope = _ropes[i];
+		Piece *const start = rope->end[0];
+		Piece *from = start;
+		Piece *to = start->link[rope->slot[0]];
+		int fromX = start->drawX + start->tieX[rope->slot[0]] - scissors->x;
+		int fromY = start->drawY + start->tieY[rope->slot[0]] - scissors->y;
+
+		// Along the rope, from pulley to pulley, until it runs between the blades.
+		for (uint guard = 0; to && guard < _pieces.size(); guard++) {
+			const bool last = to == rope->end[1];
+			const int side = last ? rope->slot[1] : 0;
+			const Line run = {fromX, fromY, to->drawX + to->tieX[side] - scissors->x,
+							  to->drawY + to->tieY[side] - scissors->y};
+			int x, y;
+
+			if (cross(run, blade, x, y)) {
+				RunningRope *const rest = new RunningRope();
+				Piece *const ends[2] = {newPiece(kPartLooseEnd), newPiece(kPartLooseEnd)};
+				Piece *const beyond = rope->end[1];
+
+				_ropes.push_back(rest);
+
+				for (int k = 0; k < 2; k++) {
+					ends[k]->x = ends[k]->lastX = ends[k]->earlierX = x + scissors->x;
+					ends[k]->y = ends[k]->lastY = ends[k]->earlierY = y + scissors->y;
+					setAcross(ends[k], ends[k]->x);
+					setDown(ends[k], ends[k]->y);
+					addPart(ends[k]);
+				}
+
+				ends[0]->rope[0] = rope;
+				ends[0]->link[0] = from;
+				ends[1]->rope[0] = rest;
+				ends[1]->link[0] = to;
+
+				rest->end[0] = ends[1];
+				rest->end[1] = beyond;
+				rest->slot[1] = rope->slot[1];
+				beyond->rope[rope->slot[1]] = rest;
+
+				// Pulleys name what is before them second and after them first.
+				from->link[from == start ? rope->slot[0] : 0] = ends[0];
+				to->link[last ? rope->slot[1] : 1] = ends[1];
+				rope->end[1] = ends[0];
+				rope->slot[1] = 0;
+
+				for (Piece *pulley = to; pulley && pulley != beyond && pulley->type == kPartPulley;
+					 pulley = pulley->link[0])
+					pulley->rope[0] = rest;
+
+				tieLengths(rope);
+				tieLengths(rest);
+
+				for (int end = 0; end < 2; end++) {
+					rope->lastX[end] = rope->earlierX[end] = rope->x[end];
+					rope->lastY[end] = rope->earlierY[end] = rope->y[end];
+					rest->lastX[end] = rest->earlierX[end] = rest->x[end];
+					rest->lastY[end] = rest->earlierY[end] = rest->y[end];
+				}
+
+				break;
+			}
+
+			if (last)
+				break;
+
+			fromX = to->drawX + to->tieX[1] - scissors->x;
+			fromY = to->drawY + to->tieY[1] - scissors->y;
+			from = to;
+			to = to->link[0];
+		}
+	}
+}
+
+void Simulation::workScissors(Piece *piece) {
+	if (!piece->run || piece->picture)
+		return;
+
+	cutRopes(piece);
+	piece->picture++;
+	buildOutline(piece);
+	place(piece);
+	requestSound(kSoundShears);
+}
+
+void Simulation::workSolarPanel(Piece *piece) {
+	piece->done = true;
+
+	// It only looks up every so often.
+	if ((_steps & 7) == 4) {
+		piece->run = 0;
+		lookAround(piece, kWhichBoth, -0x1a, 0x1a, -0x1a, 0x1a);
+
+		for (const Piece *other = piece->near; other; other = other->near) {
+			if (!other->run)
+				continue;
+
+			if (other->type == kPartBulb || other->type == kPartCandle || other->type == kPartExplosion
+				|| (other->type == kPartFlashlight && other->turned == (other->nearX >= 0)))
+				piece->run = 1;
+		}
+	}
+
+	power(piece);
+}
+
+void Simulation::workTrampoline(Piece *piece) {
+	if (!piece->run)
+		return;
+
+	piece->picture++;
+
+	if (piece->picture == 3)
+		requestSound(kSoundSpring);
+
+	if (piece->picture == 5)
+		piece->picture = piece->run = 0;
+
+	place(piece);
+}
+
+void Simulation::workWindmill(Piece *piece) {
+	piece->run = 0;
+
+	if (piece->heat && --piece->heat)
+		piece->run = 1;
+
+	turnBelt(piece, piece->run ? (piece->turned ? -1 : 1) : 0);
+
+	if (piece->run) {
+		piece->picture = (piece->picture == 3) ? 0 : piece->picture + 1;
+		place(piece);
+	}
+}
+
+void Simulation::cutWall(Piece *wall, const Piece *explosion) {
+	const bool across = wall->width > wall->height;
+	const int middle = across ? explosion->middleX() : explosion->middleY();
+
+	// Whole tiles are blown out of it.
+	const int from = ((middle - 0x20) & ~15) + 8;
+	const int to = ((middle + 0x18) & ~15) + 8;
+	int &start = across ? wall->x : wall->y;
+	int &span = across ? wall->solidWidth : wall->solidHeight;
+	const int end = start + span;
+
+	if (start < from) {
+		if (end > to) {
+			Piece *const rest = newPiece(wall->type);
+
+			rest->own = wall->own;
+			rest->picture = wall->picture;
+			rest->x = across ? to : wall->x;
+			rest->y = across ? wall->y : to;
+			rest->solidWidth = across ? end - to : wall->solidWidth;
+			rest->solidHeight = across ? wall->solidHeight : end - to;
+			rest->lastX = rest->earlierX = rest->x;
+			rest->lastY = rest->earlierY = rest->y;
+			addPart(rest);
+			span = from - start;
+		} else if (end > from) {
+			span = from - start;
+		}
+	} else if (end > to) {
+		if (start < to) {
+			span = end - to;
+			start = to;
+		}
+	} else if (start < to && end > from) {
+		wall->gone = true;
+	}
+
+	place(wall);
+	buildOutline(wall);
+}
+
+void Simulation::workExplosion(Piece *piece) {
+	if (piece->picture == 5) {
+		piece->gone = true;
+		return;
+	}
+
+	piece->picture++;
+	place(piece);
+
+	if (piece->picture != 2)
+		return;
+
+	lookAround(piece, kWhichBoth, -0x14, 0x14, -0x18, 0x18);
+
+	for (Piece *other = piece->near; other; other = other->near) {
+		if (other->loose) {
+			if (other->type == kPartBalloon)
+				other->run = 1;
+			else if (other->type == kPartDynamite)
+				explode(other);
+			else
+				throwOff(other, angleBetween(piece, other), throwFor(kBlastThrows, other->type));
+		} else if (other->type == kPartBrickWall || other->type == kPartWoodWall) {
+			cutWall(other, piece);
+		} else if (other->type == kPartMouseCage) {
+			startCage(other);
+		} else if (other->type == kPartFishbowl) {
+			breakBowl(other);
+		}
+	}
+}
+
+void Simulation::workMouse(Piece *piece) {
+	if (piece->counter) {
+		piece->counter--;
+		piece->picture ^= 1;
+
+		const int stride = piece->picture ? 4 : 3;
+
+		piece->x += piece->turned ? stride : -stride;
+	} else if (piece->resting) {
+		int nearest = kNowhereNear;
+
+		lookAround(piece, kWhichLoose, -0x80, 0x80, -8, 8);
+
+		for (const Piece *cat = piece->near; cat; cat = cat->near) {
+			if (cat->type != kPartCat || ABS(cat->nearX) >= ABS(nearest))
+				continue;
+
+			nearest = cat->nearX;
+			piece->picture = 1;
+			piece->counter = 5;
+		}
+
+		if (piece->counter) {
+			piece->turned = nearest <= 0;
+			piece->x += piece->turned ? 3 : -3;
+		}
+	}
+
+	if (piece->picture != piece->lastPicture) {
+		piece->fineX = piece->x * kFraction;
+		place(piece);
+	}
+}
+
+void Simulation::workMotor(Piece *piece) {
+	turnBelt(piece, piece->run ? (piece->turned ? 1 : -1) : 0);
+
+	if (!piece->run)
+		return;
+
+	if (piece->picture == piece->lastPicture)
+		requestSound(kSoundMotor);
+
+	if (--piece->picture < 0)
+		piece->picture = 2;
 }
 
 } // End of namespace Tim

@@ -18,7 +18,7 @@ index 1c39fba3..e65b20ac 100644
  
  #include "common/file.h"
  #include "image/bmp.h"
-@@ -2361,6 +2363,51 @@ Common::Error TimEngine::run() {
+@@ -2361,6 +2363,52 @@ Common::Error TimEngine::run() {
  
  	showLevel(0);
  
@@ -43,7 +43,7 @@ index 1c39fba3..e65b20ac 100644
 +		snap("before");
 +		startMachine();
 +
-+		const Common::Array<Body> &bodies = _simulation.bodies();
++		const Common::Array<Part> &parts = _simulation.parts();
 +		int wonAt = -1;
 +
 +		for (int t = 0; t < ticks; t++) {
@@ -57,10 +57,11 @@ index 1c39fba3..e65b20ac 100644
 +				snap(Common::String::format("f%04d", t));
 +			}
 +
-+			for (uint b = 0; b < bodies.size(); b++)
-+				fprintf(stderr, "BODY %d %d type %d %.1f %.1f %.2f %.2f %s\n", t, bodies[b].part,
-+						bodies[b].type, bodies[b].x, bodies[b].y, bodies[b].vx, bodies[b].vy,
-+						bodies[b].active ? "" : "gone");
++			for (uint i = 0; i < parts.size(); i++) {
++				if (parts[i].isMovable())
++					fprintf(stderr, "BODY %d %d type %d %d %d %s\n", t, i, parts[i].type,
++							parts[i].x, parts[i].y, parts[i].placement == kPlacementBin ? "gone" : "");
++			}
 +		}
 +
 +		fprintf(stderr, "WON %d\n", wonAt);

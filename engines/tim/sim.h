@@ -23,89 +23,130 @@
 #define TIM_SIM_H
 
 #include "common/array.h"
-#include "common/array.h"
-#include "common/rect.h"
 #include "common/scummsys.h"
+
+#include "tim/level.h"
+#include "tim/shapes.h"
 
 namespace Tim {
 
-/** How long everything must stand still before the machine is called done. */
-static const uint32 kSettleTicks = 120;
-
-class Level;
 class Renderer;
-struct Part;
-
-/** How a moving part answers to gravity, and what shape it collides as. */
-enum BodyKind {
-	kBodyBall = 0, ///< a circle that falls, bounces and rolls
-	kBodyHanging,  ///< a box that falls, such as a bucket
-	kBodyFloating, ///< a box that rises, such as a balloon
-	kBodyRocket    ///< a box that stays put until lit, then climbs
-};
-
-/** A part the simulation moves, in screen coordinates. */
-struct Body {
-	uint part;    ///< which entry of the board this is
-	BodyKind kind;
-	uint16 type;
-	uint16 appearance;
-	float x, y;   ///< centre
-	float vx, vy; ///< pixels per tick
-	int radius;   ///< for a ball
-	int halfW;    ///< for a box
-	int halfH;
-	bool active;  ///< cleared once it leaves the playfield
-	bool fellOut; ///< and it went out by the bottom rather than the side
-	bool loaded;  ///< a bucket that has had something dropped into it
-	bool popped;  ///< a balloon that has burst
-
-	int contact;      ///< the part it last ran into, or -1
-	int contactAngle; ///< which way the surface it met faces
-	uint contactSide; ///< which side of the other part's outline that was
-	bool resting;     ///< lying against it rather than having just hit it
-	bool heldLeft;    ///< held up to the left of its middle
-	bool heldRight;   ///< and to the right
-
-	Body() : part(0), kind(kBodyBall), type(0), appearance(0), x(0), y(0),
-			 vx(0), vy(0), radius(0), halfW(0), halfH(0),
-			 active(true), fellOut(false), loaded(false), popped(false),
-			 contact(-1), contactAngle(0), contactSide(0), resting(false),
-			 heldLeft(false), heldRight(false) {}
-};
+struct RunningRope;
 
 /**
  * Light brought to a point by a glass, from the point back to the glass.
  *
  * The game draws it as a wedge rather than a line, narrow at the fuse it is
- * heating, so the spread is half how wide it is at the glass.
+ * heating and as tall as the glass at the other end.
  */
 struct Beam {
-	int x1, y1, x2, y2;
-	int spread;
+	int x, y;                           ///< the fuse it falls on
+	int glassX, glassTop, glassBottom;  ///< the glass it comes from
 
-	Beam() : x1(0), y1(0), x2(0), y2(0), spread(0) {}
-	Beam(int a, int b, int c, int d, int s) :
-			x1(a), y1(b), x2(c), y2(d), spread(s) {}
+	Beam() : x(0), y(0), glassX(0), glassTop(0), glassBottom(0) {}
+	Beam(int a, int b, int c, int d, int e) :
+			x(a), y(b), glassX(c), glassTop(d), glassBottom(e) {}
+};
+
+/** A stretch of rope between two points, in screen coordinates. */
+struct RopeRun {
+	int x1, y1, x2, y2;
+	int sag;         ///< how much longer the rope is than the way it has to go
+	bool knot1, knot2; ///< whether it is tied at either end, not over a pulley
+
+	RopeRun() : x1(0), y1(0), x2(0), y2(0), sag(0), knot1(false), knot2(false) {}
+	RopeRun(int a, int b, int c, int d) :
+			x1(a), y1(b), x2(c), y2(d), sag(0), knot1(false), knot2(false) {}
+};
+
+/** A part of the machine while it runs, in the coordinates of the puzzle. */
+struct Piece {
+	uint part;       ///< its entry on the board
+	uint16 type;
+	bool own;        ///< came with the puzzle rather than out of the parts bin
+	bool loose;      ///< moves, rather than being fixed down
+	bool drags;      ///< does not roll
+	bool drives;     ///< turns on its own, whatever its belt does
+	bool burns;      ///< has a fuse
+	bool firm;       ///< is hit as if it were fixed down, and hits so
+	bool turned, upsideDown;
+
+	bool gone;       ///< used up, burst or eaten
+	bool done;       ///< has already had its go this step
+	bool held;       ///< a see-saw its ropes will not let tip
+	bool freed;      ///< and one they are already known to let
+	bool asked;      ///< and one whose ropes are being tried right now
+
+	Piece *next;     ///< in the list it is on
+	Piece *near;     ///< in whatever was last looked for
+	int nearX, nearY; ///< and how far off it was
+
+	int picture, lastPicture, earlierPicture;
+	int restPicture; ///< what it showed before anything ran
+	int run;         ///< whether it is going, and which way
+	int counter;
+	int heat;
+
+	int x, y, lastX, lastY, earlierX, earlierY;
+	int startX, startY;
+	int fineX, fineY; ///< in fractions of a pixel
+	int drawX, drawY; ///< where its picture goes
+	int vx, vy;       ///< in fractions of a pixel a step
+	int width, height;
+	int fullWidth, fullHeight;   ///< of its picture at rest
+	int solidWidth, solidHeight; ///< of the room it takes up
+	int mass;        ///< with whatever is riding in it
+	int force;       ///< how hard it hits
+
+	bool resting;    ///< lying against something rather than having just hit it
+	bool metFixed, metLoose;
+	bool knocked;    ///< has already been hit by something else this step
+	bool riding;     ///< being carried in a bucket
+
+	Piece *hit;      ///< what it last ran into
+	int hitAngle;    ///< which way the surface it met faces
+	int hitSide;     ///< and which side of the outline that is
+	bool heldLeft, heldRight; ///< on which sides of its middle it is held up
+
+	/** A corner of its outline, and which way the side after it faces. */
+	struct Corner {
+		int x, y;
+		int angle;
+	};
+
+	bool solid;      ///< whether it has an outline at all
+	uint corners;
+	Corner outline[kMaxCorners];
+
+	Piece *link[4];  ///< what its ropes go to first, or the gears it meshes with
+	Piece *plug[2];
+	Piece *belt;     ///< what is at the other end of its belt
+	RunningRope *rope[2];
+	int tieX[2], tieY[2]; ///< where a rope is tied, from its picture
+
+	Piece *target;   ///< what a glass is heating
+
+	Piece();
+	int middleX() const { return x + width / 2; }
+	int middleY() const { return y + height / 2; }
 };
 
 /** A rope tying two parts together, which can pull but never push. */
-struct Rope {
-	uint part;                 ///< the rope's own entry on the board
-	Common::Array<uint> path;  ///< from one end, over any pulleys, to the other
-	uint slots[2];             ///< which end of a see-saw either end is on
+struct RunningRope {
+	Piece *end[2];
+	int slot[2];     ///< which end of a see-saw either end is on
+	int x[2], y[2];  ///< where the ends were when the last step was over
+	int lastX[2], lastY[2], earlierX[2], earlierY[2];
+	bool noted;      ///< whether that has been brought up to date this step
 
 	/**
 	 * How much rope there is between either end and what it goes to first.
 	 * What one end takes the other gives up, the rest never changing.
 	 */
 	int allowed[2];
-	int slack;                 ///< steps of a see-saw it has been let out by
+	int slack;       ///< steps of a see-saw it has been let out by
 
-	Rope() : part(0), slack(0) {
-		slots[0] = slots[1] = 0;
-		allowed[0] = allowed[1] = -1;
-	}
+	RunningRope();
 };
 
 /**
@@ -113,9 +154,8 @@ struct Rope {
  *
  * Things move the way they do in the original game: in whole steps thirty or
  * so times a second, in fractions of a pixel, and against an outline drawn
- * round each part rather than against its picture. What the parts then do to
- * one another, such as light and whatever goes off, is still worked
- * out from how the game behaves and is only close to it.
+ * round each part rather than against its picture. The order everything has
+ * its go in is the game's too, as a puzzle can hang on it.
  */
 class Simulation {
 public:
@@ -123,302 +163,253 @@ public:
 	~Simulation();
 
 	/**
-	 * Take a snapshot of the board and put every ball back at its start.
+	 * Take a copy of the board and set everything on it to its start.
 	 *
-	 * @param renderer  used to rasterise the scenery
-	 * @param level     supplies gravity, air pressure and the playfield origin
+	 * @param renderer  knows how big the pictures are
+	 * @param level     supplies gravity and air pressure
 	 * @param parts     everything on the board, including parts the player placed
+	 * @param puzzle    which puzzle it is, for telling when it is solved
+	 * @param leftOver  whether there are pistols the player has not put out
 	 */
-	void build(Renderer &renderer, const Level &level, const Common::Array<Part> &parts,
-			   int width, int height, const Goal &goal);
+	void build(Renderer &renderer, const Level &level, const Common::Array<Part> &parts, uint puzzle,
+			   bool leftOver);
 
 	/**
-	 * The board as the simulation currently has it.
-	 *
-	 * Some parts change as the machine runs, a teeter-totter most visibly, so
-	 * this is what should be drawn rather than the board the player built.
+	 * Whether the last of some parts has room among the others. What things
+	 * are built from takes up its box, and anything loose its outline.
+	 */
+	static bool lastFits(Renderer &renderer, const Level &level, const Common::Array<Part> &parts);
+
+	/**
+	 * The board as the simulation currently has it, which is what should be
+	 * drawn rather than the board the player built. Things come and go as the
+	 * machine runs, so there can be more on it.
 	 */
 	const Common::Array<Part> &parts() const { return _parts; }
 
-	/** Advance one frame. */
+	/** Advance one frame, which is half a step of the machine. */
 	void tick();
-
-	const Common::Array<Body> &bodies() const { return _bodies; }
-
-	/** Whether the given part has gone off. */
-	bool hasFired(uint part) const {
-		return part < _firedAt.size() && _firedAt[part] != 0;
-	}
-
-	/** Whether the given body has come to rest walled in on both sides. */
-	bool isBoxedIn(const Body &body) const;
-
-	/** Which way the given part is being turned, if at all. */
-	int8 driveOf(uint part) const {
-		return part < _drive.size() ? _drive[part] : 0;
-	}
-
-	/** Whether the given part has power. */
-	bool isPowered(uint part) const {
-		return part < _powered.size() && _powered[part];
-	}
 
 	/** Where light is falling, for drawing. */
 	const Common::Array<Beam> &beams() const { return _beams; }
 
-	/** The ropes on the board, with the length each was tied at. */
-	const Common::Array<Rope> &ropes() const { return _ropes; }
-
-	/** The gaps balls have to drop through, in screen coordinates. */
-	const Common::Array<Common::Rect> &hoops() const { return _hoops; }
+	/** Where the ropes run, for drawing. */
+	void ropeRuns(Common::Array<RopeRun> &runs) const;
 
 	bool won() const { return _won; }
-
-	/** Whether the machine has stopped doing anything. */
-	bool hasSettled() const { return _stillFor > kSettleTicks; }
 
 	/** Sounds the machine has asked for since the last time they were taken. */
 	const Common::Array<uint16> &pendingSounds() const { return _pendingSounds; }
 	void clearPendingSounds() { _pendingSounds.clear(); }
 
-	/**
-	 * Work out which parts are being turned, and which way.
-	 *
-	 * A mouse cage is the only thing that turns under its own power, though
-	 * a windmill does while something is blowing on it. Every
-	 * belt passes that motion on to the part at its other end, so a conveyor
-	 * only runs once a chain of belts joins it to a cage. The result is one
-	 * entry per part: 1 or -1 for the direction it turns, 0 for stopped.
-	 */
-	void computeDrive(const Common::Array<Part> &parts, Common::Array<int8> &drive) const;
-
 private:
-	void freeMasks();
-
-	/** Rasterise the scenery, for telling what is in the way of light. */
-	void rebuildMasks();
-
-	/** Step every part that is being turned through its pictures. */
-	void updateAnimations();
-
-	/** Bring whatever light a glass stands by to a point on the fuse beyond it. */
-	void updateLight();
-
-	/** The box a part occupies on screen. */
-	Common::Rect partBox(const Part &part) const;
-
-
-	/** Snip any rope lying in a pair of scissors that has been set off. */
-	void updateScissors();
-	Common::Rect gloveButton(const Part &part) const;
-
-	/** Whether a rope runs across a level line. */
-	bool ropeCrosses(const Rope &rope, int left, int right, int y) const;
-
-	/** Take away a rope that has been cut or has nothing to hold. */
-	void loseRope(uint index);
-
-	/** The body standing for a part, or -1 if the part does not move. */
-	int bodyForPart(uint part) const;
-
-	/** Write each body's position back so the board matches what is drawn. */
-	void syncParts();
-
-	bool solidAt(int x, int y) const;
-	/** Score a ball that has just dropped through a hoop. */
-	void checkHoops(Body &body, float previousY);
-
-	/** See whether what the puzzle asks for has happened. */
-	void checkGoal();
-
-	/** Note a ball that has just dropped into a bucket, and score it if asked. */
-	void checkBuckets(Body &body, float previousY);
-
-	/** Light any bulb whose pull chain has been tugged. */
-	void updateBulbs();
-
-	/** Work out what has power, and set the fans turning. */
-	void updatePower();
-
-	/** Set off anything that has been knocked, lit or pulled. */
-	void updateTriggers();
-
-	/** Push whatever is close in front of a part that has just gone off. */
-	void shove(uint index);
-
-	/** Burst any balloon that has drifted onto something sharp or turning. */
-	void updateBalloons();
-	void burst(uint body, uint on);
-
-	/** A corner of an outline, and which way the side after it faces. */
-	struct Corner {
-		int x, y;
-		int angle;
-
-		Corner() : x(0), y(0), angle(0) {}
-		Corner(int cx, int cy) : x(cx), y(cy), angle(0) {}
+	/** What to look through for something. */
+	enum Which {
+		kWhichFixed = 1,
+		kWhichLoose = 2,
+		kWhichBoth = 3
 	};
 
-	/** The shape of a part, clockwise from its top left. */
-	struct Outline {
-		bool built;
-		int picture;  ///< what it was drawn round, to tell when it is stale
-		bool flipped;
-		int width, height;
-		Common::Array<Corner> corners;
-
-		Outline() : built(false), picture(0), flipped(false), width(0), height(0) {}
+	/** What moving one end of a rope does to the other. */
+	enum RopeEffect {
+		kRopeSlack = 1,
+		kRopeUp = 2,
+		kRopeDown = 4,
+		kRopeLeft = 8,
+		kRopeRight = 0x10,
+		kRopeTrying = 0x8000 ///< only asking, so nothing is to change
 	};
 
-	/** A body over the course of one step, measured from its top left. */
-	struct Mover {
-		int x, y;         ///< in pixels
-		int fromX, fromY; ///< and where the step started
-		int fineX, fineY; ///< in fractions of a pixel
-		int vx, vy;       ///< in fractions of a pixel a step
-		int pull;         ///< what gravity adds each step, negative for up
-		int top;          ///< the fastest it can go
-		float shownX;     ///< where the last step left it to be seen
-		float shownY;
-		bool placed;      ///< and whether there has been one
-		int64 force;      ///< how hard it hits
-		int mass;         ///< with whatever is riding in it
-		int bucket;       ///< the body it is being carried in, or -1
-		bool still;       ///< takes no part in this step
-		bool dealt;       ///< has already been knocked by another
-		bool meetsFixed, meetsLoose;
+	/** A see-saw that has been knocked, waiting for its turn to tip. */
+	struct Tipping {
+		Piece *piece;
+		int force;
 
-		Mover() : x(0), y(0), fromX(0), fromY(0), fineX(0), fineY(0), vx(0), vy(0),
-				  pull(0), top(0), shownX(0), shownY(0), placed(false), force(0), mass(0), bucket(-1), still(false), dealt(false),
-				  meetsFixed(false), meetsLoose(false) {}
+		Tipping() : piece(nullptr), force(0) {}
+		Tipping(Piece *p, int f) : piece(p), force(f) {}
 	};
 
-	// Everything from here to answerHit() is in physics.cpp.
-	void setUpPhysics();
+	/** Something moving, against what it may be running into. */
+	struct Meeting;
 
-	/** Move everything on by one step. */
-	void moveBodies();
-	void moveBody(uint index);
-
-	/** Bring the outline of a part up to date with its picture. */
-	void buildOutline(uint index);
-	void partPlace(uint index, int &x, int &y) const;
-
-	/** Stop a body at whatever it has run into on the way. */
-	void findContact(uint index, int except);
-	bool meet(uint index, uint other, bool hadContact, int hadAngle);
-	bool meetSides(uint index, uint other, int move, bool hadContact, int hadAngle);
-	bool meetCorners(uint index, uint other, int move, bool hadContact, int hadAngle);
-	void noteContact(uint index, uint other, int angle, uint side);
-
-	void settlePlace(Mover &mover, bool across, bool down);
-	void limitSpeed(Mover &mover) const;
-	int contactSlope(const Body &body) const;
-
-	/** What becomes of a body lying on, hitting, or knocking another. */
-	void rest(uint index);
-	void bounce(uint index);
-	void knock(uint index);
-
-	/** How a rope runs from one of its ends to what it goes to first. */
-	int ropeRun(const Rope &rope, uint end, int &dx, int &dy) const;
-
-	/** Where a rope is tied on, or passes over a pulley. */
-	void ropePixel(const Rope &rope, uint at, uint slot, int &x, int &y) const;
-
-	/** What moving one end of a rope, up or down, does to the other. */
-	int ropeEffect(const Rope &rope, uint end, bool down) const;
-
-	/** Hold a body to its rope, drawing on what is at the other end. */
-	bool pullRope(uint index);
-
-	/**
-	 * Have a rope haul on what it is tied to.
-	 *
-	 * @param trying  only ask, changing nothing
-	 * @return true if it will not give
-	 */
-	bool tug(uint from, Rope &rope, uint end, int effect, bool trying, int64 force);
-
-	/** Whether the ropes on a see-saw keep it from tipping. */
-	bool teeterHeld(uint teeter, int except, bool trying);
-
-	/** Take the pistols and what they have fired a step further. */
-	void updateBullets();
-
-	/** Mark what is riding in a bucket, which goes where the bucket goes. */
-	void loadBucket(uint index);
-
-	/** Blow on whatever is in front of a part. */
-	void blow(uint from, int strength, int reach, int windmillReach);
-
-	/** Have the fans blow, and any bellows that has been landed on. */
-	void blowWinds();
-
-	/** Tip the see-saws that were hit, throwing what is on them. */
-	void swingTeeters();
-
-	/** Let a part answer being hit; false if that is all there is to it. */
-	bool answerHit(uint index);
-
-
-	Renderer *_renderer;
-	const Level *_level;
-
-	/** The board, with the changes the running machine has made to it. */
-	Common::Array<Part> _parts;
-
-	/** Set when a part has moved and the masks no longer match the board. */
-	int _animTick;
-	bool _masksDirty;
-
-	Common::Array<int> _aimed;       ///< what each glass is heating, or -1
-	Common::Array<int> _heated;      ///< how long each fuse has been heated
-
-	byte *_solid;
-	int _width;
-	int _height;
-
-	/** Ask for a sound, unless the same one is already waiting. */
+	void clear();
 	void requestSound(uint16 id);
 
-	Common::Array<Beam> _beams;
+	// Building the machine, in sim.cpp.
+	Piece *newPiece(uint16 type);
+	void addFixed(Piece *piece);
+	void addLoose(Piece *piece);
+	void addPart(Piece *piece);
+	void joinRopes(const Common::Array<Piece *> &pieces);
+	void joinGears();
+	void syncParts();
+	void noteMoves();
+	/** Bring where the ropes on a part are tied up to date with its picture. */
+	void tie(Piece *piece) const;
 
-	/** Which parts have power, one entry per part on the board. */
-	Common::Array<bool> _powered;
+	/** The first of everything, and the one after another. */
+	Piece *first(int which) const;
+	Piece *after(const Piece *piece, int which) const;
 
-	/** Which way each part is being turned, worked out once a tick. */
-	Common::Array<int8> _drive;
+	/** Bring the size of a part and where it is drawn up to date. */
+	void place(Piece *piece) const;
+	void buildOutline(Piece *piece) const;
+	void boxOutline(Piece *piece, int right, int bottom) const;
+	static void setAngles(Piece *piece, uint count);
+	void setAcross(Piece *piece, int x) const;
+	void setDown(Piece *piece, int y) const;
 
-	/** Which parts have gone off, and how long ago. */
-	Common::Array<uint32> _firedAt;
+	/** Look for things near a part, measured from its edges. */
+	void lookAround(Piece *from, int which, int left, int right, int above, int below);
+	/** Or in a box, measured from its corner. */
+	void lookInBox(Piece *from, int which, int left, int right, int top, int bottom);
+	/** Or for fuses in one. */
+	void lookForFuses(Piece *from, int left, int right, int top, int bottom);
+	/** Or for things lying across a line, measured from its corner. */
+	void lookAlong(Piece *from, const int line[4]);
 
-	/** Counts up while the machine runs, for turning things that spin. */
-	uint32 _spin;
+	/** One step of the machine. */
+	void step();
 
-	/** How long everything has been still, so a machine can be called done. */
-	uint32 _stillFor;
-	Common::Array<uint16> _pendingSounds;
-	Common::Array<Body> _bodies;
-	Common::Array<Mover> _movers;
-	Common::Array<Rope> _ropes;
+	/** Let a part do whatever it does by itself. */
+	void work(Piece *piece);
 
-	// One entry per part on the board.
-	Common::Array<Outline> _outlines;
-	Common::Array<int> _bodyOf;      ///< the body that stands for it, or -1
-	Common::Array<float> _struck;    ///< how fast something has just hit it
-	Common::Array<int> _tilts;       ///< which way a see-saw was just knocked
-	Common::Array<int64> _tiltForce; ///< and how hard
-	Common::Array<bool> _stuck;      ///< a see-saw its ropes would not let tip
-	Common::Array<bool> _freed;      ///< and one they are already known to let
-	bool _startled;                  ///< something has run into a cat
-	Common::Array<bool> _tugged;     ///< something with a rope hauling on it
-	Common::Array<int> _blown;       ///< how much longer a windmill will turn
-	Common::Array<int> _springs;     ///< how far a trampoline has got in its throw
-	Common::Array<Common::Rect> _hoops;
+	/** Let a part answer being hit; false if that is all there is to it. */
+	bool answerHit(Piece *mover);
 
-	Goal _goal;
+	// How the parts work, in sim.cpp.
+	void workTeeter(Piece *piece);
+	void tipTeeter(Piece *piece);
+	void workBalloon(Piece *piece);
+	void workConveyor(Piece *piece);
+	void workMouseCage(Piece *piece);
+	void workCat(Piece *piece);
+	void workJack(Piece *piece);
+	void workGear(Piece *piece);
+	void workFishbowl(Piece *piece);
+	void workBellows(Piece *piece);
+	void workCannon(Piece *piece);
+	void workDynamite(Piece *piece);
+	void workBullet(Piece *piece);
+	void workPlunger(Piece *piece);
+	void workFan(Piece *piece);
+	void workFlashlight(Piece *piece);
+	void workGenerator(Piece *piece);
+	void workPistol(Piece *piece);
+	void workBulb(Piece *piece);
+	void workMagnifier(Piece *piece);
+	void workMonkey(Piece *piece);
+	void workGlove(Piece *piece);
+	void workRocket(Piece *piece);
+	void workScissors(Piece *piece);
+	void workSolarPanel(Piece *piece);
+	void workTrampoline(Piece *piece);
+	void workWindmill(Piece *piece);
+	void workExplosion(Piece *piece);
+	void workMouse(Piece *piece);
+	void workCandle(Piece *piece);
+	void workMotor(Piece *piece);
+
+	bool hitTeeter(Piece *mover, Piece *teeter);
+	bool hitGear(Piece *mover, Piece *gear);
+	bool hitOutlet(Piece *mover, Piece *outlet);
+	bool hitTrampoline(Piece *mover, Piece *trampoline);
+
+	void power(Piece *piece);
+	void turnBelt(Piece *piece, int run);
+	bool geared(const Piece *piece) const;
+	void startCage(Piece *cage);
+	void startMonkey(Piece *monkey);
+	void breakBowl(Piece *bowl);
+	void explode(Piece *dynamite);
+	Piece *addExplosion(int x, int y);
+	void cutWall(Piece *wall, const Piece *explosion);
+	void scareCat(Piece *cat);
+	void singe(Piece *from, int left, int right, int top, int bottom);
+	void blow(Piece *from, int strength);
+	void tripUnder(Piece *teeter, bool down, int across);
+	void punchAbove(Piece *piece, int middle);
+	bool roomFor(const Piece *piece);
+	bool turnGears(Piece *from, Piece *piece, bool same, bool jammed);
+	void moveGears(Piece *piece, bool jammed);
+	void cutRopes(Piece *scissors);
+	void shoot(Piece *from, uint16 type, int x, int y, int backX, int backY, int vy);
+	void flipSwitch(Piece *outlet);
+
+	// Everything from here to pullRope() is in physics.cpp.
+	void setGravity(const Level &level);
+	int pullOn(const Piece *piece) const { return _pull[piece->type]; }
+	void limitSpeed(Piece *piece) const;
+	void fall(Piece *piece);
+	void move(Piece *piece);
+
+	/** Stop something at whatever it has run into on the way. */
+	bool findContact(Piece *piece);
+	bool meetSides(Meeting &meeting);
+	bool meetCorners(Meeting &meeting);
+
+	/** What becomes of something lying on, hitting, or knocking another. */
+	void rest(Piece *piece);
+	void bounce(Piece *piece);
+	void knock(Piece *piece);
+	void thud(const Piece *piece);
+	int contactSlope(const Piece *piece) const;
+	static int angleBetween(const Piece *a, const Piece *b);
+	void throwOff(Piece *piece, int angle, int speed) const;
+
+	/** What is riding in a bucket, which goes where the bucket goes. */
+	void findRiders(Piece *bucket);
+	void loadBucket(Piece *bucket) const;
+	void carryRiders(Piece *bucket);
+
+	/** Where the ends of a rope are, kept from one step to the next. */
+	void noteEnds(RunningRope *rope) const;
+	void tieLengths(RunningRope *rope) const;
+
+	/** How a rope runs from one of its ends to what it goes to first. */
+	int ropeRun(const RunningRope *rope, int end, int &dx, int &dy) const;
+	int notedRun(const RunningRope *rope, int end) const;
+	int ropeEffect(const RunningRope *rope, int end, bool down) const;
+
+	/** Have a rope haul on what it is tied to; true if it will not give. */
+	bool tug(Piece *from, Piece *piece, int slot, int effect, int mass, int force);
+	bool tugTeeter(Piece *from, Piece *teeter, int slot, int effect, int mass, int force);
+	/** Whether the ropes on a see-saw keep it from tipping. */
+	bool teeterHeld(Piece *from, Piece *teeter, int trying, int mass, int force);
+	/** Have a see-saw wait its turn to tip; false if something harder hit it. */
+	bool queueTipping(Piece *teeter, int force);
+	/** Hold something to its rope, drawing on what is at the other end. */
+	bool pullRope(Piece *piece);
+	void slipOffPulley(RunningRope *rope, int end, int &missing);
+
+	/** Whether what the puzzle asks for has happened, in goals.cpp. */
+	bool solved();
+	bool solvedSpecially(bool holds, bool listed);
+
+	Renderer *_renderer;
+	int _originX, _originY;
+
+	Common::Array<Part> _parts;
+	Common::Array<Piece *> _pieces;       ///< everything there is, to be let go of
+	Common::Array<RunningRope *> _ropes;
+	Piece *_fixed;
+	Piece *_loose;
+	Common::Array<Tipping> _tipping;      ///< the hardest hit first
+
+	enum { kTypeCount = 128 };
+	int _pull[kTypeCount];                ///< what gravity adds each step, negative for up
+	int _top[kTypeCount];                 ///< and the fastest it can go
+
+	bool _betweenSteps;
+	uint32 _steps;
+	int _goalCount;                       ///< for goals that have to last
+	Common::Array<bool> _hasRun;
+	uint _puzzle;
+	bool _leftOver;                       ///< whether there are pistols still in the bin
 	bool _won;
+
+	Common::Array<Beam> _beams;
+	Common::Array<uint16> _pendingSounds;
 };
 
 } // End of namespace Tim

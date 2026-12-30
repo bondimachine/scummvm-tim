@@ -30,11 +30,25 @@
 #include "tim/image.h"
 #include "tim/level.h"
 #include "tim/resource.h"
+#include "tim/shapes.h"
+#include "tim/sim.h"
 
 namespace Tim {
 
 /** Walls are built out of 16x16 tiles and are one tile thick. */
 static const int kWallTileSize = 16;
+
+/** Belts and ropes are lines, in these colours of the game's. */
+static const byte kBeltColor = 0;
+static const byte kRopeColor = 6;
+
+/** From a knot's top left to the point the rope is tied to. */
+static const int kKnotX = 5;
+static const int kKnotY = 2;
+
+/** Rope is drawn straight if it has no more than this to spare. */
+static const int kTightRope = 4;
+static const int kRopePieces = 16;
 
 Renderer::Renderer(TimArchive &archive, byte transparentColor) :
 		_archive(archive), _transparentColor(transparentColor), _originX(8), _originY(8) {
@@ -86,23 +100,9 @@ const Graphics::Surface *Renderer::spriteForPart(const Part &part) {
 	if (!bitmap)
 		return nullptr;
 
-	const uint16 phases = animationPhases(part.type);
+	const uint count = bitmap->frameCount();
 
-	// A part that goes round and round has its pictures in a set, and the one
-	// it is resting on may be any of them: Mort stands on the second of his
-	// two. So the cycle is counted from the start of the set it belongs to,
-	// or it would run off the end of the artwork after one step.
-	if (phases > 1) {
-		const uint base = part.appearance - (part.appearance % phases);
-
-		return bitmap->frame(base + (part.animation % phases));
-	}
-
-	// One that runs through its pictures once goes on from where it rests.
-	const uint frame = MIN<uint>(part.appearance + part.animation,
-								 bitmap->frameCount() ? bitmap->frameCount() - 1 : 0);
-
-	return bitmap->frame(frame);
+	return bitmap->frame(MIN<uint>(part.appearance, count ? count - 1 : 0));
 }
 
 void Renderer::blit(Graphics::Surface &dest, const Graphics::Surface &src, int x, int y,
@@ -136,6 +136,8 @@ void Renderer::drawWall(Graphics::Surface &dest, const Part &part) {
 
 	// A wall is a run of tiles: one end cap, a body of alternating tiles, and
 	// a second end cap. Horizontal and vertical walls use separate tile sets.
+	// A few of the puzzles have walls that are shorter than nothing, and those
+	// do not show.
 	int length, stepX, stepY, firstFrame, phase;
 
 	if (part.height1 == kWallTileSize) {
@@ -186,171 +188,177 @@ void Renderer::drawWall(Graphics::Surface &dest, const Part &part) {
 	}
 }
 
-void Renderer::drawPart(Graphics::Surface &dest, const Part &part) {
+void Renderer::drawPicture(Graphics::Surface &dest, const Part &part, const Graphics::Surface &picture,
+						   int x, int y) const {
+	// Turning a part about mirrors where its pictures go, and not only them.
+	if (part.flipHoriz())
+		x = part.width1 - x - picture.w;
+
+	if (part.flipVert())
+		y = part.height1 - y - picture.h;
+
+	blit(dest, picture, part.x + _originX + x, part.y + _originY + y, part.flipHoriz(), part.flipVert());
+}
+
+void Renderer::drawPart(Graphics::Surface &dest, const Part &part, int layer) {
+	if (layer >= 0 && !drawnInLayer(part.type, layer))
+		return;
+
 	if (part.isWall()) {
 		drawWall(dest, part);
 		return;
 	}
 
-	const Graphics::Surface *sprite = spriteForPart(part);
+	const Bitmap *bitmap = bitmapForPart(part.type);
 
-	if (!sprite) {
-		// A few parts ask for an appearance their artwork does not hold,
-		// because the number is a state rather than a frame. Showing the
-		// first frame beats showing nothing.
-		const Bitmap *bitmap = bitmapForPart(part.type);
+	if (!bitmap)
+		return;
 
-		sprite = bitmap ? bitmap->frame(0) : nullptr;
+	uint count = 0;
+	const PictureStack *stacks = (part.flags2 & kPartStacked)
+		? pictureStacks(part.type, part.appearance, count) : nullptr;
 
-		debugC(1, kDebugGraphics, "Renderer: part type %d has no appearance %d, using the first",
-			   part.type, part.appearance);
+	if (stacks) {
+		for (uint i = 0; i < count; i++) {
+			if (layer >= 0 && stacks[i].layer != layer)
+				continue;
 
-		if (!sprite)
-			return;
-	}
+			for (uint k = 0; k < stacks[i].count; k++) {
+				const Picture &picture = stacks[i].pictures[k];
 
-	int drawX = part.x + _originX;
-	int drawY = part.y + _originY;
-
-	// A part in the middle of reaching out is drawn wider than it rests. The
-	// end it reaches from stays where it is, so the extra hangs off the way
-	// it is pointing: a fist goes out to the left of its button.
-	if (oneShotFrames(part.type) > 1 && sprite->w > part.width1 && !part.flipHoriz())
-		drawX -= sprite->w - part.width1;
-
-	// A bellows shuts on to its nozzle, which stays where it is.
-	if (part.type == kPartBellows && part.appearance) {
-		if (!part.flipHoriz())
-			drawX -= (part.appearance == 1) ? 8 : 11;
-
-		drawY += (part.appearance == 1) ? 8 : 12;
-	}
-
-	// The light of a flashlight stands taller than the flashlight.
-	if (part.type == kPartFlashlight && part.appearance) {
-		if (part.flipHoriz())
-			drawX += (int)part.width1 - sprite->w;
-
-		drawY -= 10;
-	}
-
-	// A pistol going off kicks, and its smoke spreads ahead of it.
-	if (part.type == kPartPistol && part.appearance && part.appearance < 6) {
-		static const int kick[5][2] = {{-1, -5}, {-2, -3}, {-15, -6}, {-11, -3}, {-2, -12}};
-		const int aside = kick[part.appearance - 1][0];
-
-		drawX += part.flipHoriz() ? (int)part.width1 - sprite->w - aside : aside;
-		drawY += kick[part.appearance - 1][1];
-	}
-
-	// A pair of scissors is longer and lower shut than it is open.
-	if (part.type == kPartScissors && part.appearance == kScissorsShut) {
-		if (part.flipHoriz())
-			drawX -= 6;
-
-		drawY += 4;
-	}
-
-	blit(dest, *sprite, drawX, drawY, part.flipHoriz(), part.flipVert());
-
-	// Open scissors are two pieces of artwork: the pair of handles with one
-	// blade on them, and the second blade on its own. Drawn by itself the
-	// first is a pair of scissors with a leg missing.
-	if (part.type == kPartScissors && part.appearance == kScissorsOpen) {
-		const Bitmap *bitmap = bitmapForPart(part.type);
-		const Graphics::Surface *blade = bitmap ? bitmap->frame(kScissorsSecondBlade) : nullptr;
-
-		if (blade) {
-			// Where the second blade sits on the pair, measured from the top
-			// left of the artwork so that turning the scissors over carries
-			// it along.
-			int ox = kScissorsBladeX;
-
-			if (part.flipHoriz())
-				ox = sprite->w - kScissorsBladeX - blade->w;
-
-			int oy = kScissorsBladeY;
-
-			if (part.flipVert())
-				oy = sprite->h - kScissorsBladeY - blade->h;
-
-			blit(dest, *blade, part.x + _originX + ox, part.y + _originY + oy,
-				 part.flipHoriz(), part.flipVert());
+				if (const Graphics::Surface *sprite = bitmap->frame(picture.frame))
+					drawPicture(dest, part, *sprite, picture.x, picture.y);
+			}
 		}
-	}
-}
 
-void Renderer::partSpan(const Part &part, int &w, int &h) {
-	const Graphics::Surface *sprite = spriteForPart(part);
-
-	w = sprite ? sprite->w : MAX<int>(part.width1, 1);
-	h = sprite ? sprite->h : MAX<int>(part.height1, 1);
-}
-
-/**
- * Where on a part a belt or a rope is fastened.
- *
- * Turning a part about or over mirrors its picture, so the pulley on it and
- * the point a rope is tied to travel with the picture rather than staying
- * where they were drawn. The picture is mirrored within its own width and
- * height, so that is what the offset is measured against.
- */
-void Renderer::beltAnchor(const Part &part, int &x, int &y) {
-	int w, h;
-
-	partSpan(part, w, h);
-
-	int ox = part.beltCentreX();
-	int oy = part.beltCentreY();
-
-	if (part.flipHoriz())
-		ox = w - 1 - ox;
-
-	if (part.flipVert())
-		oy = h - 1 - oy;
-
-	x = part.x + _originX + ox;
-	y = part.y + _originY + oy;
-}
-
-void Renderer::ropeAnchorOffset(const Part &part, int &ox, int &oy, uint slot) {
-	// The ends of a see-saw go up and down with its plank.
-	if (part.type == kPartTeeter) {
-		static const byte ends[2][3][2] = {{{5, 27}, {4, 2}, {6, 3}}, {{73, 3}, {75, 2}, {74, 27}}};
-		const uint side = MIN<uint>(teeterSide(part, part.appearance), kTeeterRightDown);
-
-		ox = ends[slot & 1][side][0];
-		oy = ends[slot & 1][side][1];
 		return;
 	}
 
-	int w, h;
+	// Not all the pictures of a part are the same size, and some go to one
+	// side of where it stands: a fist reaches out to the left of its button.
+	const Graphics::Surface *sprite = spriteForPart(part);
+	int x, y;
 
-	const bool farSide = part.isPulley() && slot;
+	pictureOffset(part.type, part.appearance, x, y);
 
-	partSpan(part, w, h);
+	if (sprite)
+		drawPicture(dest, part, *sprite, x, y);
+}
 
-	ox = farSide ? part.ropeAnchorX2 : part.ropeAnchorX;
-	oy = farSide ? part.ropeAnchorY2 : part.ropeAnchorY;
+void Renderer::beltCorner(const Part &part, int &x, int &y) {
+	static const byte conveyors[] = {9, 23, 38, 44, 59};
 
-	if (part.flipHoriz())
-		ox = w - 1 - ox;
+	x = part.beltAnchorX;
+	y = part.beltAnchorY;
 
-	if (part.flipVert())
-		oy = h - 1 - oy;
+	// These have it to one side, so it moves when they are turned about, and
+	// a conveyor can be stretched.
+	if (part.type == kPartMouseCage)
+		x = part.flipHoriz() ? 3 : 30;
+	else if (part.type == kPartMotor)
+		x = part.flipHoriz() ? 37 : 0;
+	else if (part.type == kPartMonkey)
+		x = part.flipHoriz() ? 36 : 47;
+	else if (part.type == kPartConveyor)
+		x = conveyors[MIN<uint>(part.appearance / 7, ARRAYSIZE(conveyors) - 1)];
+
+	x += part.x + _originX;
+	y += part.y + _originY;
+}
+
+void Renderer::beltAnchor(const Part &part, int &x, int &y) {
+	beltCorner(part, x, y);
+	x += part.beltAnchorSize / 2;
+	y += part.beltAnchorSize / 2;
 }
 
 void Renderer::ropeAnchor(const Part &part, int &x, int &y, uint slot) {
-	int ox, oy;
+	if (!ropePoint(part.type, part.appearance, part.flipHoriz(), part.flipVert(), slot, x, y)) {
+		const bool farSide = part.isPulley() && slot;
 
-	ropeAnchorOffset(part, ox, oy, slot);
+		x = farSide ? part.ropeAnchorX2 : part.ropeAnchorX;
+		y = farSide ? part.ropeAnchorY2 : part.ropeAnchorY;
+	}
 
-	x = part.x + _originX + ox;
-	y = part.y + _originY + oy;
+	x += part.x + _originX;
+	y += part.y + _originY;
 }
 
-void Renderer::drawLinks(Graphics::Surface &dest, const Common::Array<Part> &parts, byte color,
-						 int skip) {
+/**
+ * Draw a line the way the game does.
+ *
+ * It is made of stretches across, or down if it is steep, that each begin
+ * where the one before ended, so that it never goes from corner to corner.
+ */
+static void drawLine(Graphics::Surface &dest, int x1, int y1, int x2, int y2, byte color) {
+	if (x1 > x2) {
+		SWAP(x1, x2);
+		SWAP(y1, y2);
+	}
+
+	const int across = x2 - x1;
+	const int down = ABS(y2 - y1);
+
+	if (!across || !down) {
+		dest.drawLine(x1, y1, x2, y2, color);
+		return;
+	}
+
+	const bool steep = down > across;
+	const int length = steep ? down : across;
+	const int count = (steep ? across : down) + 1;
+	const int way = y2 > y1 ? 1 : -1;
+
+	// How long each stretch is, in fixed point as the game has it: how it
+	// rounds shows. The first is a pixel longer.
+	const int step = across == down ? 1 << 16 : (length << 16) / count;
+	const int first = across == down ? 1 : length / count + 1;
+	int from = 0;
+
+	for (int i = 0; i < count; i++) {
+		const int to = i == count - 1 ? length : MIN(length, first + ((i * step) >> 16));
+
+		if (steep)
+			dest.drawLine(x1 + i, y1 + from * way, x1 + i, y1 + to * way, color);
+		else
+			dest.drawLine(x1 + from, y1 + i * way, x1 + to, y1 + i * way, color);
+
+		from = to;
+	}
+}
+
+void Renderer::drawRope(Graphics::Surface &dest, const RopeRun &run, const Graphics::Surface *knot) const {
+	int x = run.x1;
+	int y = run.y1;
+
+	if (run.sag > kTightRope) {
+		// It hangs in a curve, drawn towards a point below the middle.
+		const int middleX = (run.x1 + run.x2) >> 1;
+		const int middleY = ((run.y1 + run.y2) >> 1) + run.sag;
+
+		for (int i = 1; i < kRopePieces; i++) {
+			const int left = kRopePieces - i;
+			const int all = kRopePieces * kRopePieces;
+			const int nextX = (run.x1 * left * left + 2 * middleX * left * i + run.x2 * i * i) / all;
+			const int nextY = (run.y1 * left * left + 2 * middleY * left * i + run.y2 * i * i) / all;
+
+			drawLine(dest, x, y, nextX, nextY, kRopeColor);
+			x = nextX;
+			y = nextY;
+		}
+	}
+
+	drawLine(dest, x, y, run.x2, run.y2, kRopeColor);
+
+	if (knot && run.knot1)
+		blit(dest, *knot, run.x1 - kKnotX, run.y1 - kKnotY);
+
+	if (knot && run.knot2)
+		blit(dest, *knot, run.x2 - kKnotX, run.y2 - kKnotY);
+}
+
+void Renderer::drawLinks(Graphics::Surface &dest, const Common::Array<Part> &parts,
+						 const Graphics::Surface *knot, int skip, const Common::Array<RopeRun> *ropes) {
 	for (uint i = 0; i < parts.size(); i++) {
 		const Part &link = parts[i];
 
@@ -367,10 +375,10 @@ void Renderer::drawLinks(Graphics::Surface &dest, const Common::Array<Part> &par
 			continue;
 		}
 
-		const Part &from = parts[link.linkA];
-		const Part &to = parts[link.linkB];
-
 		if (!link.drivesLink()) {
+			if (ropes)
+				continue;
+
 			// A rope is drawn along its path, which runs over any pulleys
 			// between the two things it is tied to.
 			Common::Array<uint> path;
@@ -380,103 +388,68 @@ void Renderer::drawLinks(Graphics::Surface &dest, const Common::Array<Part> &par
 			for (uint k = 0; k + 1 < path.size(); k++) {
 				const Part &a = parts[path[k]];
 				const Part &b = parts[path[k + 1]];
+				RopeRun run;
 
-				int ax, ay, bx, by;
-
-				ropeAnchor(a, ax, ay, k ? a.ropeSide(path[k + 1]) : link.ropeSlotA);
-				ropeAnchor(b, bx, by, (k + 2 < path.size()) ? b.ropeSide(path[k]) : link.ropeSlotB);
-
-				dest.drawLine(ax, ay, bx, by, color);
+				run.knot1 = k == 0;
+				run.knot2 = k + 2 == path.size();
+				ropeAnchor(a, run.x1, run.y1, k ? a.ropeSide(path[k + 1]) : link.ropeSlotA);
+				ropeAnchor(b, run.x2, run.y2, run.knot2 ? link.ropeSlotB : b.ropeSide(path[k]));
+				drawRope(dest, run, knot);
 			}
 
 			continue;
 		}
 
+		const Part &from = parts[link.linkA];
+		const Part &to = parts[link.linkB];
 		int x1, y1, x2, y2;
 
-		beltAnchor(from, x1, y1);
-		beltAnchor(to, x2, y2);
+		beltCorner(from, x1, y1);
+		beltCorner(to, x2, y2);
 
-		const int r1 = MAX(from.beltRadius(), 1);
-		const int r2 = MAX(to.beltRadius(), 1);
+		const int size1 = from.beltAnchorSize;
+		const int size2 = to.beltAnchorSize;
 
-		// The two runs of the belt are the outer tangents of the pulleys,
-		// which for wheels of a similar size are the centre line shifted out
-		// by each radius in turn.
-		const float dx = (float)(x2 - x1);
-		const float dy = (float)(y2 - y1);
-		const float length = sqrt(dx * dx + dy * dy);
-
-		if (length < 1.0f)
-			continue;
-
-		const float px = -dy / length;
-		const float py = dx / length;
-
-		for (int side = -1; side <= 1; side += 2) {
-			dest.drawThickLine((int)(x1 + px * r1 * side), (int)(y1 + py * r1 * side),
-							   (int)(x2 + px * r2 * side), (int)(y2 + py * r2 * side),
-							   kBeltWidth, kBeltWidth, color);
+		// Either run goes from one side of a wheel to the same side of the
+		// other: the left and right ones if the belt goes mostly up, or else
+		// the top and bottom ones.
+		if (ABS(x1 - x2) < ABS(y1 - y2)) {
+			drawLine(dest, x1, y1 + size1 / 2, x2, y2 + size2 / 2, kBeltColor);
+			drawLine(dest, x1 + size1, y1 + size1 / 2, x2 + size2, y2 + size2 / 2, kBeltColor);
+		} else {
+			drawLine(dest, x1 + size1 / 2, y1, x2 + size2 / 2, y2, kBeltColor);
+			drawLine(dest, x1 + size1 / 2, y1 + size1, x2 + size2 / 2, y2 + size2, kBeltColor);
 		}
-
-		// Close the loop around each pulley.
-		dest.drawEllipse(x1 - r1, y1 - r1, x1 + r1, y1 + r1, color, false);
-		dest.drawEllipse(x2 - r2, y2 - r2, x2 + r2, y2 + r2, color, false);
 	}
+
+	for (uint i = 0; ropes && i < ropes->size(); i++)
+		drawRope(dest, (*ropes)[i], knot);
 }
 
-void Renderer::drawParts(Graphics::Surface &dest, const Common::Array<Part> &parts, DrawFilter filter) {
+void Renderer::drawParts(Graphics::Surface &dest, const Common::Array<Part> &parts, int from, int to) {
+	// What moves is behind what does not, and the lightest of it in front.
+	Common::Array<uint> loose;
+
 	for (uint i = 0; i < parts.size(); i++) {
-		const Part &part = parts[i];
-
-		// Belts, ropes and cables are drawn from the positions of the parts
-		// they join rather than from artwork of their own, which is not
-		// handled yet.
-		if (part.isLink())
+		if (!parts[i].isMovable() || parts[i].placement == kPlacementBin)
 			continue;
 
-		switch (filter) {
-		case kDrawScenery:
-			if (part.isMovable())
-				continue;
-			break;
+		uint at = 0;
 
-		case kDrawConveyors:
-			if (part.type != kPartConveyor)
-				continue;
-			break;
+		while (at < loose.size() && materialOf(parts[loose[at]].type).mass > materialOf(parts[i].type).mass)
+			at++;
 
-		case kDrawMovable:
-			if (!part.isMovable())
-				continue;
-			break;
-
-		default:
-			break;
-		}
-
-		// One in the middle of reaching out grows past the place it rests in,
-		// so it is left for a second pass and drawn over everything else. A
-		// fist that has punched through a wall belongs in front of it.
-		if (oneShotFrames(part.type) > 1 && part.animation)
-			continue;
-
-		drawPart(dest, part);
+		loose.insert_at(at, i);
 	}
 
-	for (uint i = 0; i < parts.size(); i++) {
-		const Part &part = parts[i];
+	for (int layer = from; layer >= to; layer--) {
+		for (uint i = 0; i < loose.size(); i++)
+			drawPart(dest, parts[loose[i]], layer);
 
-		if (part.isLink() || part.placement == kPlacementBin)
-			continue;
-
-		if (oneShotFrames(part.type) < 2 || !part.animation)
-			continue;
-
-		if (filter == kDrawConveyors || filter == kDrawMovable)
-			continue;
-
-		drawPart(dest, part);
+		for (uint i = 0; i < parts.size(); i++) {
+			if (!parts[i].isMovable() && !parts[i].isLink() && parts[i].placement != kPlacementBin)
+				drawPart(dest, parts[i], layer);
+		}
 	}
 }
 

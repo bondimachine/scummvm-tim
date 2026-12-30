@@ -95,8 +95,7 @@ enough that the patch no longer applies, update the patch in the same commit. Al
 its own `-c` file: runs at the same time that share your normal settings can wipe
 them, and without the warning turned off a run waits for a click for ever.
 
-The log has a `BODY` line per moving part per tick (tick, part, type, x, y, vx,
-vy), and `WON` with the tick it was solved, or -1.
+The log has a `BODY` line per moving part per tick (tick, part, type, x, y), and `WON` with the tick it was solved, or -1.
 
 ## How it works
 
@@ -119,14 +118,23 @@ vy), and `WON` with the tick it was solved, or -1.
 
 These addresses belong to this version of the game.
 
-## Measured so far
+## Where the engine stands
 
-The original runs at about 30 ticks a second; the engine at about 60.
+The engine moves things by the original's own integer sums, one step for every
+two of its ticks: the original takes about 30 steps a second and the engine runs
+at about 60 ticks. An answer to each of the 87 puzzles was run in both. Every
+part had the same place, speed and picture at every step, and the puzzle was
+solved at the same one. So any difference is now a fault to look for, not
+something to tune.
 
-| | Original | Engine |
-|---|---|---|
-| Gravity | 0.5 px/tick², about 450 px/s² | 0.12 px/tick², about 460 px/s² |
-| Conveyor | 7.5 px/tick, about 230 px/s | was 1.6 px/tick, now 3.8 |
-| Level 3, bellows under the balloon by the cog | reaches it raised 12 px from the recorded spot, not 6 | about 12, from the code |
-| Level 3, balloon and cog | bursts after moving at least 8 px | after about 4 px: too soon |
-| Bellows going off | nozzle stays put, handles move back | nozzle moves forward: wrong |
+- **What to compare.** Two runs that part company do so at one step and in one
+  part, and all that follows is only a result of it. Look for the first.
+- **The order pieces are put down in counts.** Both games deal with the fixed
+  parts from the last one put down to the first, which can move something by a
+  step.
+- **Pieces that go anywhere.** Flag `0x8` in the third word of flags marks them.
+  The rest are kept to a grid of 16, 8 in from the corner in the file's
+  coordinates. An answer with a piece off the grid, or further right than 552
+  (557 for those that go anywhere), cannot be put together by a player.
+- **`--flip` only turns the picture.** The belt of a mouse cage stays on the side
+  that the file gives, where the game would have moved it.

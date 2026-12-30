@@ -186,12 +186,22 @@ private:
 	uint pointerFrame() const;
 	void refreshPointer();
 	bool partHasBelt(int index, int ignoreLink) const;
-	int partTakingBeltAt(int x, int y, bool forBelt = false, int ignoreLink = -1) const;
+	int partTakingBeltAt(int x, int y, int ignoreLink) const;
+
+	/** Likewise for a rope, which can go over pulleys on its way. */
+	int partTakingRopeAt(int x, int y, int ignoreLink) const;
+	int partTakingLinkAt(int x, int y, bool rope, int ignoreLink) const;
+
+	/** Where a part is on the screen. */
+	Common::Rect partRect(const Part &part) const;
+
+	/** See to what a part is joined to, once it has been moved or turned. */
+	void settlePart(int index);
 
 	// Whether what is being carried will fit where the pointer is
-	void rebuildOccupied(int ignore);
+	void keepOnBoard(const Part &part, int &x, int &y) const;
 	bool placementFits(const Part &part, int x, int y);
-	int placementOverlap(const Part &part, int x, int y, int *loose = nullptr);
+	void dropLongBelts();
 	void heldPartPosition(const Part &part, int &x, int &y) const;
 	void drawPlacementHint();
 
@@ -264,6 +274,7 @@ private:
 	Bitmap *_scoreDigits;
 	Bitmap *_controlPanel;
 	Bitmap *_pointerArt;
+	Bitmap *_boardArt;
 	Graphics::Palette _palette;
 	byte _transparentColor;
 	byte _backgroundColor;
@@ -283,9 +294,7 @@ private:
 	/** While stringing a belt, the part its first end is hooked to. */
 	int _beltFrom;
 	byte _beltFromSlot; ///< which end of a see-saw a rope was started on
-	Graphics::Surface _occupied; ///< where the scenery on the board is
-	Graphics::Surface _loose;    ///< where the balls and the like are
-	Graphics::Surface _probe;    ///< scratch for the one being put down
+	Common::Array<uint> _ropePulleys; ///< what a rope goes over so far
 	int _dragFromX;  ///< where a part being carried was picked up from
 	int _dragFromY;
 	int _linkPart;   ///< the belt or rope whose end is being moved, or -1

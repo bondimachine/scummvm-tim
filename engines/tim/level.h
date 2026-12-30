@@ -50,8 +50,9 @@ enum PartPlacement {
 
 /** Part types that need special handling when drawing or parsing. */
 enum PartType {
+	kPartBowlingBall = 0,
 	kPartBrickWall = 1,
-	kPartHoop = 2,       ///< also the incline, told apart by Part::isHoopHalf()
+	kPartHoop = 2,       ///< the incline; its shortest one makes a hoop
 	kPartTeeter = 3,
 	kPartBalloon = 4,
 	kPartConveyor = 5,
@@ -66,6 +67,7 @@ enum PartType {
 	kPartBucket = 17,
 	kPartCandle = 45,
 	kPartHook = 23,
+	kPartBaseball = 28,
 	kPartFlashlight = 25,
 	kPartFan = 24,
 	kPartCannon = 18,
@@ -75,20 +77,26 @@ enum PartType {
 	kPartPlunger = 22,
 	kPartPistol = 27,
 	kPartBulb = 29,
-	kPartGenerator = 50,
+	kPartGenerator = 26,
+	kPartMotor = 50,
 	kPartMagnifier = 30,
 	kPartMonkey = 31,
 	kPartBoxingGlove = 35,
 	kPartRocket = 36,
 	kPartWindmill = 40,
+	kPartExplosion = 41, ///< likewise, but out of dynamite
 	kPartMouse = 42,
+	kPartCannonball = 43,
+	kPartTennisBall = 44,
 	kPartScissors = 37,
+	kPartSolarPanel = 38,
 	kPartTrampoline = 39,
 	kPartPulley = 7,
 	kPartBelt = 8,
 	kPartRope = 10,
 	kPartPipeWall = 46,
 	kPartWoodWall = 48,
+	kPartLooseEnd = 49,   ///< of a rope that has been cut
 	kPartDirtWall = 60,
 	kPartSteelCable = 76,
 	kPartProgrammableBall = 87
@@ -110,63 +118,26 @@ enum PartAppearanceFlags {
  * lamp, which are the ones it makes sense to turn upside down, and the hook
  * is the only one any puzzle actually does it to.
  */
-/**
- * Where the second blade sits on a pair of open scissors.
- *
- * The artwork has no placement of its own, so this is measured from the top
- * left of the pair to put the blade on the rivet the way the game does.
- */
-enum ScissorsBlade {
-	kScissorsBladeX = 20,
-	kScissorsBladeY = 16
-};
-
 enum PartFlipFlags {
 	kMayFlipHoriz = 0x0400,
 	kMayFlipVert = 0x0200
 };
 
-/**
- * What a puzzle asks for.
- *
- * The goal is not written down anywhere in the level file: the original
- * keeps it in its own code, so each puzzle's is named in a table here.
- */
-enum GoalKind {
-	kGoalUnknown = 0,      ///< nothing to check, so the puzzle cannot be won
-	kGoalBallThroughHoop,  ///< a ball drops between a pair of hoop posts
-	kGoalBucketsLowered,   ///< every bucket comes to stand at a given height
-	kGoalBallOffBottom,    ///< a ball of the named type leaves by the bottom
-	kGoalBallInBucket,     ///< a ball of the named type drops into a bucket
-	kGoalCandlesLit,       ///< every candle on the board is burning
-	kGoalFansOn,           ///< every fan on the board is turning
-	kGoalAllFired,         ///< every one of the named part has gone off
-	kGoalGearsTurning,     ///< every gear on the board is being driven
-	kGoalCreatureCaged,    ///< the named animal is underneath the cage
-	kGoalBalloonsPopped,   ///< every balloon on the board has burst
-	kGoalNonePopped,       ///< no balloon has burst by the time it all settles
-	kGoalContained,        ///< the named part comes to rest boxed in by scenery
-	kGoalShootout,         ///< every pistol fired, sparing the cat and the fish
-	kGoalBulbsLit          ///< every bulb on the board is alight
-};
-
-/** What a puzzle asks for, and which part it asks it of. */
-struct Goal {
-	GoalKind kind;
-	uint16 subject; ///< the part type the goal is about, where it needs one
-
-	Goal() : kind(kGoalUnknown), subject(0) {}
-	Goal(GoalKind k, uint16 s = 0) : kind(k), subject(s) {}
-};
-
-/** The goal of the named puzzle, or an unknown one if it is not worked out. */
-Goal goalForLevel(const Common::String &name);
-
-/** Scissors rest open and stay shut once they have snipped. */
-enum ScissorsState {
-	kScissorsOpen = 0,
-	kScissorsSecondBlade = 1, ///< drawn on top of the open pair, not a state
-	kScissorsShut = 2
+/** What the flags of a part say about how it behaves. */
+enum PartBehaviorFlags {
+	kPartOwn = 0x8000,   ///< in flags1: came with the puzzle, not out of the parts bin
+	kPartDrags = 0x20,   ///< in flags1: does not roll
+	kPartTies = 4,       ///< in flags2: a rope can be tied to it
+	kPartTiesTwo = 8,    ///< in flags2: and another to its other end
+	kPartFirm = 0x8000,  ///< in flags2: is hit as if it were fixed down, and hits so
+	kPartStacked = 0x1000, ///< in flags2: put together from several pictures
+	kPartWider = 0x80,   ///< in flags2: comes in more than one width
+	kPartTaller = 0x100, ///< in flags2: and in more than one height
+	kPartDrives = 0x800, ///< in flags2: turns on its own, whatever its belt does
+	kPartNeedsPower = 1, ///< in flags3: runs off a socket
+	kPartGivesPower = 2, ///< in flags3: has a pair of sockets
+	kPartBurns = 4,      ///< in flags3: has a fuse
+	kPartGoesAnywhere = 8 ///< in flags3: is not kept to the grid the others are built on
 };
 
 /**
@@ -190,37 +161,16 @@ uint16 teeterSide(const Part &part, uint16 side);
 /** Loose round parts that the simulation moves around. */
 bool isBallType(uint16 type);
 
-/** Parts that go off once, when something sets them off. */
-bool isTriggerType(uint16 type);
-
 /**
  * Parts the simulation moves rather than leaving as scenery.
  *
  * Balls roll, a bucket hangs and falls, and a balloon rises. Anything else
- * stays where the player put it.
+ * stays where it was put.
  */
 bool isMovableType(uint16 type);
 
 /** Belts, ropes and cables, which join two parts instead of standing alone. */
 bool isLinkType(uint16 type);
-
-/**
- * How many pictures a part cycles through while it is running, or one for a
- * part that does not move on the spot.
- *
- * The pictures follow the one the part is resting on, so a conveyor of a
- * given length has seven of them and Mort has two, one for each stride.
- */
-uint16 animationPhases(uint16 type);
-
-/**
- * How many pictures a part runs through once when it goes off, or one for a
- * part that does not put on a show.
- *
- * A boxing glove throws its whole punch this way, the arm coming out and
- * going back, the way a jack in the box springs up.
- */
-uint16 oneShotFrames(uint16 type);
 
 /** One part placed on the board or waiting in the parts bin. */
 struct Part {
@@ -229,13 +179,12 @@ struct Part {
 	uint16 flags2;
 	uint16 flags3;
 	uint16 appearance;
-	uint16 animation;  ///< how far into its cycle a part that moves has got
-	uint16 width1;
-	uint16 height1;
+	int16 width1;
+	int16 height1;
 	uint16 unknownA;
 	uint16 unknownB;
-	uint16 width2;
-	uint16 height2;
+	int16 width2;
+	int16 height2;
 	int16 x;
 	int16 y;
 	uint16 behavior;
@@ -298,7 +247,6 @@ struct Part {
 	bool mayFlipHoriz() const { return (flags1 & kMayFlipHoriz) != 0; }
 	bool mayFlipVert() const { return (flags1 & kMayFlipVert) != 0; }
 
-	bool isBall() const { return isBallType(type); }
 	bool isMovable() const { return isMovableType(type); }
 	bool isPulley() const { return type == kPartPulley; }
 
@@ -313,18 +261,18 @@ struct Part {
 	/** Whether a belt can be strung around this part. */
 	bool takesBelt() const { return beltAnchorSize > 0; }
 
-	/** Centre of the pulley a belt runs on, relative to the part. */
-	int beltCentreX() const { return beltAnchorX + beltAnchorSize / 2; }
-	int beltCentreY() const { return beltAnchorY + beltAnchorSize / 2; }
-	int beltRadius() const { return beltAnchorSize / 2; }
+	/** How many ropes can be tied to it. Pulleys are another matter. */
+	uint ropeEnds() const {
+		if (isPulley() || !(flags2 & kPartTies))
+			return 0;
 
-	/**
-	 * Half of a hoop. Two of these sixteen pixel posts stand sixty four
-	 * pixels apart, the right one mirrored, and a ball scores by dropping
-	 * through the gap between them. The same part type with any other
-	 * appearance is an incline instead.
-	 */
-	bool isHoopHalf() const { return type == kPartHoop && appearance == 0 && width1 == 16; }
+		return (flags2 & kPartTiesTwo) ? 2 : 1;
+	}
+
+	/** Forget everything this part is joined to. */
+	void unjoin();
+
+	int beltRadius() const { return beltAnchorSize / 2; }
 };
 
 /**
@@ -336,6 +284,24 @@ struct Part {
  * other, with any pulleys in between.
  */
 void followRope(const Common::Array<Part> &parts, const Part &rope, Common::Array<uint> &path);
+
+/** Tie the ends its rope names to each other, over some pulleys in turn. */
+void tieRope(Common::Array<Part> &parts, const Part &rope, const Common::Array<uint> &pulleys);
+
+/** Undo that, leaving the rope with the ends it had. */
+void untieRope(Common::Array<Part> &parts, const Part &rope);
+
+/** Turn the pulleys a rope goes over to face the way it pulls on them. */
+void turnPulleys(Common::Array<Part> &parts, const Part &rope);
+
+/**
+ * Plug a part that runs off a socket into the one it is standing next to,
+ * if there is one free, and out of any that it has been taken away from.
+ */
+void plugIn(Common::Array<Part> &parts, uint index);
+
+/** Take out whatever is plugged into a part, or unplug it. */
+void unplug(Common::Array<Part> &parts, uint index);
 
 /** One of the pop-up hints attached to a TIM2 puzzle. */
 struct Hint {

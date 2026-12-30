@@ -3,12 +3,14 @@ MODULE := engines/tim
 MODULE_OBJS = \
 	console.o \
 	gfx.o \
+	goals.o \
 	image.o \
 	level.o \
 	decompress.o \
 	metaengine.o \
 	physics.o \
 	resource.o \
+	shapes.o \
 	sim.o \
 	sound.o \
 	tim.o
