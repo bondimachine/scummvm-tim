@@ -10,6 +10,7 @@ MODULE_OBJS := \
 	iff.o \
 	jpeg.o \
 	neo.o \
+	pal.o \
 	pcx.o \
 	pict.o \
 	png.o \
