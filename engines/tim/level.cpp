@@ -362,7 +362,7 @@ void plugIn(Common::Array<Part> &parts, uint index) {
 
 Level::Level() :
 		_format(kFormatUnknown), _bonus1(0), _bonus2(0), _airPressure(0), _gravity(0),
-		_originX(0), _originY(0), _music(0) {
+		_originX(0), _originY(0), _music(0), _ownBin(false) {
 }
 
 bool Level::readPart(Common::SeekableReadStream &stream, PartPlacement placement, bool demo) {

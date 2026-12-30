@@ -250,6 +250,9 @@ private:
 	 */
 	bool goesAhead(const Piece *piece, const Piece *other) const;
 	void addFixed(Piece *piece);
+
+	/** Where a part goes among the ones that stand still, in the later release. */
+	uint placeAmong(const Common::Array<uint> &standing, uint index) const;
 	void addLoose(Piece *piece);
 	void addPart(Piece *piece);
 	void joinRopes(const Common::Array<Piece *> &pieces);

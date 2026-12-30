@@ -58,6 +58,28 @@ enum ControlPicture {
 	kControlPaper = 43
 };
 
+/** What there is to put in the bin of a machine of one's own, as the game has it. */
+static const uint16 kAdjustParts[] = {
+	kPartBowlingBall, kPartBasketball, kPartCannonball, kPartBaseball, kPartTennisBall, kPartBalloon, kPartTeeter,
+	kPartBellows, kPartBoxingGlove, kPartTrampoline, kPartRope, kPartHook, kPartPulley, kPartPistol,
+	kPartScissors, kPartOutlet, kPartGenerator, kPartSolarPanel, kPartFan, kPartMotor, kPartBrickWall,
+	kPartPipeWall, 47, kPartWoodWall, kPartHoop, kPartBelt, kPartGear, kPartConveyor,
+	kPartJackInTheBox, kPartWindmill, kPartMagnifier, kPartFlashlight, kPartBulb, kPartCannon, kPartDynamite,
+	kPartRocket, kPartCandle, kPartPlunger, kPartBucket, kPartBirdcage, kPartCat, kPartMouse,
+	kPartMouseCage, kPartFishbowl, kPartMonkey, kPartVacuum, kPartCheese, kPartNail, kPartMel,
+	kPartMelHouse, kPartSuperBall, kPartDirtWall, kPartAlligator, kPartTeapot, kPartEightBall, kPartBumper
+};
+
+/** They go in rows, each in a place of its own. */
+static const uint kAdjustColumns = 7;
+static const uint kAdjustRows = 4;
+static const uint kAdjustCells = kAdjustColumns * kAdjustRows;
+static const int kAdjustLeft = 64;
+static const int kAdjustTop = 64;
+static const int kAdjustWidth = 64;
+static const int kAdjustHeight = 50;
+static const int kAdjustPicture = 48;
+
 /** The column down the side of the board. */
 static const int kColumnX = 568;
 static const int kBinX = 576;
@@ -110,6 +132,7 @@ void Bonus::step() {
 // --- going from one to another ----------------------------------------------
 
 void TimEngine::setView(View view) {
+	finishGoal();
 	_view = view;
 	_heldButton = kButtonNone;
 	_dialog = Dialog();
@@ -118,6 +141,19 @@ void TimEngine::setView(View view) {
 void TimEngine::emptyHands() {
 	while (_drag != kDragNothing || _linkPart >= 0 || _beltFrom >= 0 || _heldSlot >= 0)
 		dropHeldPart();
+}
+
+void TimEngine::showKeyboard(bool show) {
+	if (!_touch || show == _keyboard)
+		return;
+
+	g_system->setFeatureState(OSystem::kFeatureVirtualKeyboard, show);
+	_keyboard = show;
+}
+
+void TimEngine::finishGoal() {
+	_typingGoal = false;
+	showKeyboard(false);
 }
 
 void TimEngine::openPanel() {
@@ -290,6 +326,9 @@ void TimEngine::answer(bool first) {
 		break;
 
 	case kAskRestart:
+		if (_freeform)
+			_level->setGoal("");
+
 		layOutLevel();
 		setView(kViewBoard);
 		break;
@@ -300,6 +339,10 @@ void TimEngine::answer(bool first) {
 
 	case kAskOverwrite:
 		saveMachineFile(_typed);
+		break;
+
+	case kAskClearBin:
+		clearBin();
 		break;
 
 	default:
@@ -319,7 +362,8 @@ Common::Rect TimEngine::buttonRect(Button button) const {
 		return Common::Rect(608, 67, 640, 91);
 
 	case kButtonPlay:
-		return _view == kViewSelect ? Common::Rect(496, 300, 536, 340) : Common::Rect(58, 91, 80, 127);
+		return _view == kViewSelect ? Common::Rect(496, 300, 536, 340)
+			: _view == kViewAdjust ? Common::Rect(400, 292, 424, 328) : Common::Rect(58, 91, 80, 127);
 	case kButtonVolumeUp:
 		return Common::Rect(88, 93, 110, 110);
 	case kButtonVolumeDown:
@@ -350,6 +394,15 @@ Common::Rect TimEngine::buttonRect(Button button) const {
 	case kButtonCancel:
 		return Common::Rect(182, 297, 262, 329);
 
+	case kButtonGoal:
+		return Common::Rect(272, 255, 528, 331);
+	case kButtonAdjust:
+		return Common::Rect(kBinX, 93, kBinX + kBinWidth, 360);
+	case kButtonMore:
+		return Common::Rect(436, 300, 460, 320);
+	case kButtonClear:
+		return Common::Rect(476, 292, 500, 324);
+
 	case kButtonFirst:
 		return _panels->buttonRect(_dialog.first, 200, 212);
 	case kButtonSecond:
@@ -375,6 +428,8 @@ bool TimEngine::buttonShows(Button button) const {
 			return !_freeform;
 		if (button == kButtonLoad || button == kButtonSave)
 			return _freeform;
+		if (button == kButtonGoal || button == kButtonAdjust)
+			return _freeform && _evenMore;
 
 		return button >= kButtonPlay && button <= kButtonAir;
 
@@ -384,15 +439,48 @@ bool TimEngine::buttonShows(Button button) const {
 	case kViewFiles:
 		return button >= kButtonListUp && button <= kButtonCancel;
 
+	case kViewAdjust:
+		return button == kButtonPlay || button == kButtonMore || button == kButtonClear
+			|| button == kButtonBinBack || button == kButtonBinForward;
+
 	default:
 		return false;
 	}
 }
 
+/** How far from a button a finger may be. */
+static const int kButtonSlack = 6;
+
 Button TimEngine::buttonAt(int x, int y) const {
 	for (int i = kButtonNone + 1; i < kButtonCount; i++) {
 		if (buttonShows((Button)i) && buttonRect((Button)i).contains(x, y))
 			return (Button)i;
+	}
+
+	// A finger does not have to be right on one of them.
+	if (_touch && (_view != kViewBoard || _dialog.kind != kDialogNone) && x < kPlayfieldWidth) {
+		Button nearest = kButtonNone;
+		int distance = 0;
+
+		for (int i = kButtonNone + 1; i < kButtonCount; i++) {
+			Common::Rect box = buttonRect((Button)i);
+
+			if (!buttonShows((Button)i))
+				continue;
+
+			const int dx = MAX(MAX(box.left - x, x - box.right), 0);
+			const int dy = MAX(MAX(box.top - y, y - box.bottom), 0);
+
+			box.grow(kButtonSlack);
+
+			if (box.contains(x, y) && (nearest == kButtonNone || dx * dx + dy * dy < distance)) {
+				nearest = (Button)i;
+				distance = dx * dx + dy * dy;
+			}
+		}
+
+		if (nearest != kButtonNone)
+			return nearest;
 	}
 
 	// The machine on the control panel is as good as the button.
@@ -456,6 +544,24 @@ void TimEngine::pressButton(Button button) {
 
 	case kButtonCancel:
 		setView(kViewPanel);
+		break;
+
+	case kButtonGoal:
+		_typingGoal = true;
+		showKeyboard(true);
+		break;
+
+	case kButtonAdjust:
+		_adjustTop = 0;
+		setView(kViewAdjust);
+		break;
+
+	case kButtonMore:
+		_adjustTop = _adjustTop + kAdjustCells < ARRAYSIZE(kAdjustParts) ? _adjustTop + kAdjustCells : 0;
+		break;
+
+	case kButtonClear:
+		ask(kAskClearBin, "CLEAR PARTS BIN", "Are you sure you want to clear the parts bin?");
 		break;
 
 	default:
@@ -536,7 +642,18 @@ void TimEngine::setVolume(int volume) {
 }
 
 void TimEngine::handlePanelClick() {
-	if (_view == kViewSelect) {
+	// Anywhere else is as good as saying that is all.
+	finishGoal();
+
+	// Where what is typed goes is where to ask for a keyboard.
+	const int typedTop = _view == kViewSelect ? 310 : 262;
+
+	if ((_view == kViewSelect || _view == kViewFiles) && Common::Rect(140, typedTop, 264, typedTop + 30).contains(_mouse))
+		showKeyboard(true);
+
+	if (_view == kViewAdjust) {
+		handleAdjustClick();
+	} else if (_view == kViewSelect) {
 		const int row = (_mouse.y - 76) / 10;
 		const uint index = _listTop + row;
 
@@ -561,6 +678,18 @@ void TimEngine::typeKey(const Common::KeyState &key, Common::String &typed, uint
 			typed.deleteLastChar();
 	} else if (key.ascii >= 32 && key.ascii < 127 && typed.size() < most) {
 		typed += (char)toupper(key.ascii);
+	}
+}
+
+/** The most there is room for of what a machine is to do. */
+static const uint kLongestGoal = 392;
+
+static void typeGoal(const Common::KeyState &key, Common::String &goal) {
+	if (key.keycode == Common::KEYCODE_BACKSPACE) {
+		if (!goal.empty())
+			goal.deleteLastChar();
+	} else if (key.ascii >= 32 && key.ascii < 127 && goal.size() < kLongestGoal) {
+		goal += (char)key.ascii;
 	}
 }
 
@@ -591,11 +720,20 @@ void TimEngine::handleKey(const Common::KeyState &key) {
 
 	switch (_view) {
 	case kViewPanel:
-		if (enter || escape || key.keycode == Common::KEYCODE_SPACE) {
+		if (_typingGoal) {
+			if (enter || escape) {
+				finishGoal();
+			} else {
+				Common::String goal = _level->goal();
+
+				typeGoal(key, goal);
+				_level->setGoal(goal);
+			}
+		} else if (enter || escape || key.keycode == Common::KEYCODE_SPACE) {
 			setView(kViewBoard);
 		} else if (_freeform && key.ascii) {
 			// The tunes go by these, in the order the game has them.
-			static const char tunes[] = "123456789abcdefg";
+			const char *const tunes = _evenMore ? "123456789abcdefghijkl" : "123456789abcdefg";
 			const char *const tune = strchr(tunes, tolower(key.ascii));
 
 			if (tune) {
@@ -603,6 +741,13 @@ void TimEngine::handleKey(const Common::KeyState &key) {
 				playLevelMusic();
 			}
 		}
+		break;
+
+	case kViewAdjust:
+		if (escape)
+			setView(kViewPanel);
+		else if (enter)
+			setView(kViewBoard);
 		break;
 
 	case kViewSelect:
@@ -642,7 +787,7 @@ void TimEngine::binKinds(Common::Array<uint> &kinds) const {
 uint TimEngine::binCount(uint slot) const {
 	// There is no end to them when building something of one's own. What is
 	// in hand is not in the bin.
-	if (_freeform)
+	if (_freeform && !_ownBin)
 		return 1;
 
 	return _bin[slot].count - ((int)slot == _heldSlot ? 1 : 0);
@@ -687,6 +832,11 @@ void TimEngine::drawRunPicture() {
 
 	_screen.fillRect(box, kColorBin);
 	put(0, 0, 0);
+
+	// The later release has it all in one picture.
+	if (_evenMore)
+		return;
+
 	put(1, -kBinWidth, 16);
 	put(2, -kBinWidth, 22);
 	put(3, 24, 9);
@@ -787,18 +937,12 @@ void TimEngine::drawScores() {
 // --- the screens ------------------------------------------------------------
 
 void TimEngine::drawPreview() {
-	// The whole of the board, a bit under half as big.
-	static const int kWidth = 256, kHeight = 160, kFull = 552;
+	Graphics::Surface area = _screen.getSubArea(Common::Rect(272, 72, 528, 232));
 
-	drawPlayfield();
-
-	for (int y = 0; y < kHeight; y++) {
-		const byte *const from = (const byte *)_playfield.getBasePtr(0, 8 + y * kFull / kWidth);
-		byte *const to = (byte *)_screen.getBasePtr(272, 72 + y);
-
-		for (int x = 0; x < kWidth; x++)
-			to[x] = from[8 + x * kFull / kWidth];
-	}
+	area.fillRect(Common::Rect(area.w, area.h), _backgroundColor);
+	_renderer->setShrunk(true);
+	drawBoard(area, _parts, true);
+	_renderer->setShrunk(false);
 }
 
 void TimEngine::drawPanel() {
@@ -813,8 +957,17 @@ void TimEngine::drawPanel() {
 	_panels->plate(_freeform ? Common::String(kFreeformTitle)
 				   : Common::String::format("PUZZLE %u: %s", puzzle(), _level->title().c_str()), 60, 39, 444);
 	_panels->paper(272, 255, 256, 76);
-	_panels->textBlock(_freeform ? Common::String("You can create any type of machine that you wish to in freeform mode.")
-					   : _level->goal(), 276, 260, 248, 68);
+
+	Common::String goal = _level->goal();
+
+	if (_freeform && !_evenMore)
+		goal = "You can create any type of machine that you wish to in freeform mode.";
+	else if (_typingGoal)
+		goal += _frame / kBlinkEvery % 2 ? "_" : " ";
+	else if (_freeform && goal.empty())
+		goal = "(Click here to enter description)";
+
+	_panels->textBlock(goal, 276, 260, 248, 68);
 
 	_panels->paper(44, 66, 208, 265);
 	button(kControlPlay, kButtonPlay, 58, 91);
@@ -873,6 +1026,61 @@ void TimEngine::drawSelect() {
 	}
 
 	_panels->text(_typed + (_frame / kBlinkEvery % 2 ? "_" : ""), 148, 320, kColorWhite);
+}
+
+void TimEngine::clearBin() {
+	for (uint i = 0; i < _bin.size(); i++)
+		_bin[i].count = 0;
+
+	_ownBin = true;
+	_binTop = 0;
+}
+
+void TimEngine::handleAdjustClick() {
+	// Out of the bin, or into it.
+	if (_mouse.x >= kPlayfieldWidth) {
+		const int slot = slotAtBinPosition(_mouse.y);
+
+		if (slot >= 0) {
+			_ownBin = true;
+			_bin[slot].count--;
+		}
+
+		return;
+	}
+
+	if (!Common::Rect(kAdjustLeft, kAdjustTop, kAdjustLeft + kAdjustColumns * kAdjustWidth,
+					  kAdjustTop + kAdjustRows * kAdjustHeight).contains(_mouse))
+		return;
+
+	const uint wanted = _adjustTop + (_mouse.y - kAdjustTop) / kAdjustHeight * kAdjustColumns
+		+ (_mouse.x - kAdjustLeft) / kAdjustWidth;
+
+	for (uint i = 0; wanted < ARRAYSIZE(kAdjustParts) && i < _kinds.size(); i++) {
+		if (_kinds[i].type == kAdjustParts[wanted]) {
+			_bin[slotFor(_kinds[i])].count++;
+			_ownBin = true;
+			return;
+		}
+	}
+}
+
+void TimEngine::drawAdjust() {
+	_panels->window(32, 32, 544, 344, true);
+	_panels->plate("ADJUST PARTS BIN", 100, 39, 364);
+	_panels->paper(56, 64, 460, 200);
+	_panels->paper(384, 284, 128, 48);
+	_panels->control(kControlPlay + (isDown(kButtonPlay) ? 1 : 0), 400, 292);
+	_panels->control(kControlDown + (isDown(kButtonMore) ? 1 : 0), 436, 304);
+	_panels->control(kControlRestart + (isDown(kButtonClear) ? 1 : 0), 476, 292);
+
+	for (uint i = 0; i < kAdjustCells && _adjustTop + i < ARRAYSIZE(kAdjustParts); i++) {
+		if (const Graphics::Surface *image = _icons->frame(kAdjustParts[_adjustTop + i])) {
+			_renderer->blit(_screen, *image,
+							kAdjustLeft + i % kAdjustColumns * kAdjustWidth + (kAdjustWidth - image->w) / 2,
+							kAdjustTop + i / kAdjustColumns * kAdjustHeight + (kAdjustPicture - image->h) / 2);
+		}
+	}
 }
 
 void TimEngine::drawFiles() {

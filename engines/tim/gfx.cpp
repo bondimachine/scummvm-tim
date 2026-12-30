@@ -50,8 +50,12 @@ static const int kKnotY = 2;
 static const int kTightRope = 4;
 static const int kRopePieces = 16;
 
+/** How wide the control panel makes the board, and what it takes that to be. */
+static const int kShrunkWidth = 256;
+static const int kShrunkFrom = 560;
+
 Renderer::Renderer(TimArchive &archive, byte transparentColor) :
-		_archive(archive), _transparentColor(transparentColor), _originX(8), _originY(8) {
+		_archive(archive), _transparentColor(transparentColor), _originX(8), _originY(8), _shrunk(false) {
 }
 
 Renderer::~Renderer() {
@@ -105,8 +109,52 @@ const Graphics::Surface *Renderer::spriteForPart(const Part &part) {
 	return bitmap->frame(MIN<uint>(part.appearance, count ? count - 1 : 0));
 }
 
+int Renderer::shownAt(int position) const {
+	if (!_shrunk)
+		return position;
+
+	// The parts are half their size there, which is a bit more than this.
+	return (position * ((kShrunkWidth << 10) / (kShrunkFrom - MIN(_originX, _originY)))) >> 10;
+}
+
+/** Which of the pixels of a picture is one of those it has when it is smaller. */
+static int pixelFrom(int position, int size, int smaller, bool flipped) {
+	const int step = smaller > 1 ? ((size - 1) << 16) / (smaller - 1) : 0;
+	const int from = (position * step) >> 16;
+
+	return flipped ? size - 1 - from : from;
+}
+
+void Renderer::blitShrunk(Graphics::Surface &dest, const Graphics::Surface &src, int x, int y,
+						  bool flipHoriz, bool flipVert) const {
+	const int width = src.w / 2;
+	const int height = src.h / 2;
+
+	x = shownAt(x);
+	y = shownAt(y);
+
+	for (int row = 0; row < height; row++) {
+		for (int column = 0; column < width; column++) {
+			if (x + column < 0 || x + column >= dest.w || y + row < 0 || y + row >= dest.h)
+				continue;
+
+			const int fromX = pixelFrom(column, src.w, width, flipHoriz);
+			const int fromY = pixelFrom(row, src.h, height, flipVert);
+			const byte color = *(const byte *)src.getBasePtr(fromX, fromY);
+
+			if (color != _transparentColor)
+				*(byte *)dest.getBasePtr(x + column, y + row) = color;
+		}
+	}
+}
+
 void Renderer::blit(Graphics::Surface &dest, const Graphics::Surface &src, int x, int y,
 					bool flipHoriz, bool flipVert) const {
+	if (_shrunk) {
+		blitShrunk(dest, src, x, y, flipHoriz, flipVert);
+		return;
+	}
+
 	for (int srcY = 0; srcY < src.h; srcY++) {
 		const int destY = y + (flipVert ? src.h - 1 - srcY : srcY);
 
@@ -332,19 +380,21 @@ static void drawLine(Graphics::Surface &dest, int x1, int y1, int x2, int y2, by
 }
 
 void Renderer::drawRope(Graphics::Surface &dest, const RopeRun &run, const Graphics::Surface *knot) const {
-	int x = run.x1;
-	int y = run.y1;
+	const int x1 = shownAt(run.x1), y1 = shownAt(run.y1);
+	const int x2 = shownAt(run.x2), y2 = shownAt(run.y2);
+	int x = x1;
+	int y = y1;
 
 	if (run.sag > kTightRope) {
 		// It hangs in a curve, drawn towards a point below the middle.
-		const int middleX = (run.x1 + run.x2) >> 1;
-		const int middleY = ((run.y1 + run.y2) >> 1) + run.sag;
+		const int middleX = (x1 + x2) >> 1;
+		const int middleY = ((y1 + y2) >> 1) + run.sag;
 
 		for (int i = 1; i < kRopePieces; i++) {
 			const int left = kRopePieces - i;
 			const int all = kRopePieces * kRopePieces;
-			const int nextX = (run.x1 * left * left + 2 * middleX * left * i + run.x2 * i * i) / all;
-			const int nextY = (run.y1 * left * left + 2 * middleY * left * i + run.y2 * i * i) / all;
+			const int nextX = (x1 * left * left + 2 * middleX * left * i + x2 * i * i) / all;
+			const int nextY = (y1 * left * left + 2 * middleY * left * i + y2 * i * i) / all;
 
 			drawLine(dest, x, y, nextX, nextY, kRopeColor);
 			x = nextX;
@@ -352,7 +402,11 @@ void Renderer::drawRope(Graphics::Surface &dest, const RopeRun &run, const Graph
 		}
 	}
 
-	drawLine(dest, x, y, run.x2, run.y2, kRopeColor);
+	drawLine(dest, x, y, x2, y2, kRopeColor);
+
+	// The knots are too small to show.
+	if (_shrunk)
+		return;
 
 	if (knot && run.knot1)
 		blit(dest, *knot, run.x1 - kKnotX, run.y1 - kKnotY);
@@ -363,6 +417,10 @@ void Renderer::drawRope(Graphics::Surface &dest, const RopeRun &run, const Graph
 
 void Renderer::drawLinks(Graphics::Surface &dest, const Common::Array<Part> &parts,
 						 const Graphics::Surface *knot, int skip, const Common::Array<RopeRun> *ropes) {
+	const auto belt = [&](int fromX, int fromY, int toX, int toY) {
+		drawLine(dest, shownAt(fromX), shownAt(fromY), shownAt(toX), shownAt(toY), kBeltColor);
+	};
+
 	for (uint i = 0; i < parts.size(); i++) {
 		const Part &link = parts[i];
 
@@ -418,11 +476,11 @@ void Renderer::drawLinks(Graphics::Surface &dest, const Common::Array<Part> &par
 		// other: the left and right ones if the belt goes mostly up, or else
 		// the top and bottom ones.
 		if (ABS(x1 - x2) < ABS(y1 - y2)) {
-			drawLine(dest, x1, y1 + size1 / 2, x2, y2 + size2 / 2, kBeltColor);
-			drawLine(dest, x1 + size1, y1 + size1 / 2, x2 + size2, y2 + size2 / 2, kBeltColor);
+			belt(x1, y1 + size1 / 2, x2, y2 + size2 / 2);
+			belt(x1 + size1, y1 + size1 / 2, x2 + size2, y2 + size2 / 2);
 		} else {
-			drawLine(dest, x1 + size1 / 2, y1, x2 + size2 / 2, y2, kBeltColor);
-			drawLine(dest, x1 + size1 / 2, y1 + size1, x2 + size2 / 2, y2 + size2, kBeltColor);
+			belt(x1 + size1 / 2, y1, x2 + size2 / 2, y2);
+			belt(x1 + size1 / 2, y1 + size1, x2 + size2 / 2, y2 + size2);
 		}
 	}
 

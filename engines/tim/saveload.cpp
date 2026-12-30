@@ -36,7 +36,7 @@
 
 namespace Tim {
 
-static const uint kSaveVersion = 1;
+static const uint kSaveVersion = 2;
 static const uint32 kSaveMagic = MKTAG('T', 'I', 'M', 'S');
 
 /** More than any board could hold. */
@@ -165,6 +165,18 @@ Common::Error TimEngine::saveGameStream(Common::WriteStream *stream, bool isAuto
 	for (uint i = 0; i < _bin.size(); i++)
 		stream->writeUint32LE(_bin[i].count);
 
+	// The bin of a machine of one's own may have anything in it.
+	if (_freeform) {
+		Common::String goal = _level->goal();
+		byte ownBin = _ownBin;
+
+		s.syncString(goal);
+		s.syncAsByte(ownBin);
+
+		for (uint i = 0; i < _bin.size(); i++)
+			syncPart(s, _bin[i].part);
+	}
+
 	return stream->err() ? Common::kWritingFailed : Common::kNoError;
 }
 
@@ -201,6 +213,23 @@ Common::Error TimEngine::loadGameStream(Common::SeekableReadStream *stream) {
 	for (uint i = 0; i < game.numKinds && !stream->eos(); i++)
 		counts.push_back(stream->readUint32LE());
 
+	Common::Array<Part> kinds;
+	Common::String goal;
+	byte ownBin = false;
+
+	if (game.freeform && s.getVersion() >= 2) {
+		s.syncString(goal);
+		s.syncAsByte(ownBin);
+
+		for (uint i = 0; i < counts.size() && !stream->eos(); i++) {
+			kinds.push_back(Part());
+			syncPart(s, kinds.back());
+
+			if (!kinds.back().makesSense(0))
+				return Common::kReadingFailed;
+		}
+	}
+
 	if (stream->err() || stream->eos())
 		return Common::kReadingFailed;
 
@@ -215,7 +244,12 @@ Common::Error TimEngine::loadGameStream(Common::SeekableReadStream *stream) {
 		_level->setAirPressure(game.airPressure);
 		_level->setGravity(game.gravity);
 		_level->setMusic(game.music);
+		_level->setGoal(goal);
+		_ownBin = ownBin != 0;
 		playLevelMusic();
+
+		for (uint i = _bin.size(); i < kinds.size(); i++)
+			slotFor(kinds[i]);
 	}
 
 	if (counts.size() != _bin.size())
@@ -350,7 +384,23 @@ void TimEngine::loadMachineFile(const Common::String &name) {
 
 	// All of it is the player's.
 	emptyHands();
-	_parts = _level->parts();
+	layOutLevel();
+	_ownBin = _level->ownBin();
+
+	if (_ownBin)
+		clearBin();
+
+	for (uint i = 0; i < _level->parts().size(); i++) {
+		const Part &part = _level->parts()[i];
+
+		if (part.placement == kPlacementBin) {
+			_bin[slotFor(part)].count++;
+		} else {
+			_parts.push_back(part);
+			_parts.back().binSlot = -1;
+		}
+	}
+
 	_placedFirst = 0;
 	playLevelMusic();
 	setView(kViewPanel);
@@ -365,7 +415,14 @@ void TimEngine::saveMachineFile(const Common::String &name) {
 		return;
 	}
 
-	_level->saveMachine(*file, _parts);
+	Common::Array<Part> bin;
+
+	for (uint i = 0; i < _bin.size(); i++) {
+		for (uint k = 0; k < _bin[i].count; k++)
+			bin.push_back(_bin[i].part);
+	}
+
+	_level->saveMachine(*file, _parts, _evenMore, _ownBin ? &bin : nullptr);
 	file->finalize();
 
 	const bool ok = !file->err();

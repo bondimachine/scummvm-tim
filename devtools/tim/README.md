@@ -138,3 +138,18 @@ something to tune.
   (557 for those that go anywhere), cannot be put together by a player.
 - **`--flip` only turns the picture.** The belt of a mouse cage stays on the side
   that the file gives, where the game would have moved it.
+- **The Even More Incredible Machine.** The same engine plays it. Its 160
+  puzzles were run in both games with the answers of their files, and moved the
+  same. Of the 73 that are new, 58 were also solved in both, at the same step; no
+  answer that wins was found for the other 15 (90, 101, 103, 104, 114, 117, 123,
+  124, 127, 138, 140, 141, 148, 155 and 156), so how they are won is untried. Ropes count there among the parts that
+  stand still: each one goes in front of all that were put down before it, and
+  nothing put down later gets past it.
+
+## Playing with a finger
+
+Where ScummVM says that there is a touch screen, the engine lets a tap be a
+little off the small tools and buttons, puts down what was dragged when the
+finger is lifted, and asks for the keyboard when there is something to type. With
+a mouse it all stays as in the original. Two fingers do for the right button,
+that goes back to the control panel.

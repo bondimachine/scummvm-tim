@@ -52,7 +52,7 @@ enum { kMaxCorners = 12 };
  * @param points  filled in with the corners, in pixels from the corner of the part
  * @return how many there are, none for a part that is a box or is not solid
  */
-uint outlineOf(uint16 type, int picture, bool turned, byte points[kMaxCorners][2]);
+uint outlineOf(uint16 type, int picture, bool turned, bool evenMore, byte points[kMaxCorners][2]);
 
 /**
  * How big one of the pictures of a part is, where the game goes by a size of

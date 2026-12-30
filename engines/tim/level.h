@@ -152,7 +152,8 @@ enum PartBehaviorFlags {
 	kPartNeedsPower = 1, ///< in flags3: runs off a socket
 	kPartGivesPower = 2, ///< in flags3: has a pair of sockets
 	kPartBurns = 4,      ///< in flags3: has a fuse
-	kPartGoesAnywhere = 8 ///< in flags3: is not kept to the grid the others are built on
+	kPartGoesAnywhere = 8, ///< in flags3: is not kept to the grid the others are built on
+	kPartLocked = 0x40    ///< in flags3: stays where it is until it is let go of
 };
 
 /**
@@ -348,15 +349,25 @@ public:
 	bool load(Common::SeekableReadStream &stream);
 
 	/** Start on an empty board, and list everything there is to put on it. */
-	void startFreeform(Common::Array<Part> &kinds);
+	void startFreeform(Common::Array<Part> &kinds, bool evenMore);
 
-	/** Read a machine the player built, or write one that the game can read. */
+	/**
+	 * Read a machine the player built, or write one that the game can read.
+	 *
+	 * The Even More Incredible Machine keeps what it is meant to do in it, and
+	 * may have only some parts in the bin, for somebody else to solve it.
+	 */
 	bool loadMachine(Common::SeekableReadStream &stream);
-	void saveMachine(Common::WriteStream &stream, const Common::Array<Part> &parts) const;
+	void saveMachine(Common::WriteStream &stream, const Common::Array<Part> &parts, bool evenMore,
+					 const Common::Array<Part> *bin) const;
+
+	/** Whether what a machine has in its bin is all there is to use. */
+	bool ownBin() const { return _ownBin; }
 
 	void setAirPressure(int16 airPressure) { _airPressure = airPressure; }
 	void setGravity(int16 gravity) { _gravity = gravity; }
 	void setMusic(uint16 music) { _music = music; }
+	void setGoal(const Common::String &goal) { _goal = goal; }
 	void setOrigin(int16 x, int16 y) {
 		_originX = x;
 		_originY = y;
@@ -398,6 +409,7 @@ private:
 	int16 _originX;
 	int16 _originY;
 	uint16 _music;
+	bool _ownBin;
 	Common::Array<Part> _parts;
 	Common::Array<Hint> _hints;
 };

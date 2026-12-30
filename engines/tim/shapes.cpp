@@ -140,6 +140,13 @@ static const OutlineData kOutlines[] = {
 	{65, 0, 2, 5, {{0, 11}, {13, 0}, {28, 15}, {12, 28}, {8, 28}}}
 };
 
+/** The bellows, as The Even More Incredible Machine has them. */
+static const OutlineData kLaterBellows[] = {
+	{16, 1, 1, 6, {{0, 20}, {19, 18}, {63, 10}, {63, 37}, {19, 29}, {0, 27}}},
+	{16, 2, 0, 6, {{0, 14}, {44, 18}, {63, 20}, {63, 27}, {44, 29}, {0, 33}}},
+	{16, 2, 1, 6, {{0, 20}, {19, 18}, {63, 14}, {63, 33}, {19, 29}, {0, 27}}},
+};
+
 static const Material kMaterials[] = {
 	{2832, 200, 128, 16},
 	{4153, 1000, 256, 24},
@@ -463,7 +470,7 @@ int bodyWidth(uint16 type, int width) {
 	}
 }
 
-uint outlineOf(uint16 type, int picture, bool turned, byte points[kMaxCorners][2]) {
+uint outlineOf(uint16 type, int picture, bool turned, bool evenMore, byte points[kMaxCorners][2]) {
 	const OutlineData *best = nullptr;
 
 	for (uint i = 0; i < ARRAYSIZE(kOutlines); i++) {
@@ -478,6 +485,13 @@ uint outlineOf(uint16 type, int picture, bool turned, byte points[kMaxCorners][2
 
 	if (!best)
 		return 0;
+
+	for (uint i = 0; evenMore && i < ARRAYSIZE(kLaterBellows); i++) {
+		const OutlineData &data = kLaterBellows[i];
+
+		if (data.type == type && data.picture == best->picture && data.facing == best->facing)
+			best = &data;
+	}
 
 	for (uint i = 0; i < best->count; i++) {
 		points[i][0] = best->points[i][0];

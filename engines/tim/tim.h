@@ -90,7 +90,8 @@ enum View {
 	kViewBoard,     ///< the machine itself
 	kViewPanel,     ///< the control panel, with what the puzzle wants
 	kViewSelect,    ///< the list of puzzles
-	kViewFiles      ///< the list of machines the player has kept
+	kViewFiles,     ///< the list of machines the player has kept
+	kViewAdjust     ///< all there is to put in the bin of a machine
 };
 
 /** What is asked or told in a box over whatever is on the screen. */
@@ -109,7 +110,8 @@ enum Question {
 	kAskRestart,
 	kAskQuit,
 	kAskReplay,
-	kAskOverwrite
+	kAskOverwrite,
+	kAskClearBin
 };
 
 struct Dialog {
@@ -136,6 +138,7 @@ struct Bonus {
 enum GameMode {
 	kModeBuild = 0, ///< placing parts
 	kModeRun,       ///< the machine is running
+	kModePaused,    ///< it was, and will be
 	kModeSolved     ///< the machine ran and the puzzle was solved
 };
 
@@ -151,6 +154,7 @@ enum PartTool {
 	kToolDelete,
 	kToolFlipHoriz,
 	kToolFlipVert,
+	kToolLock,
 	kToolSizeLeft,
 	kToolSizeRight,
 	kToolSizeUp,
@@ -185,6 +189,10 @@ enum Button {
 	kButtonListDown,
 	kButtonAccept,
 	kButtonCancel,
+	kButtonGoal,
+	kButtonAdjust,
+	kButtonMore,
+	kButtonClear,
 	kButtonFirst,      ///< of the ones in a dialog
 	kButtonSecond,
 	kButtonCount
@@ -309,6 +317,14 @@ private:
 	void binKinds(Common::Array<uint> &kinds) const;
 	uint binCount(uint slot) const;
 	void turnBinPage(bool forward);
+
+	/** Where in the bin a part goes, which may take a new place in it. */
+	uint slotFor(const Part &part);
+
+	// Choosing what is in the bin of a machine of one's own
+	void clearBin();
+	void handleAdjustClick();
+	void drawAdjust();
 	void useHeldPart();
 	int placedPartAt(int x, int y) const;
 	int partAt(int x, int y) const;
@@ -326,6 +342,7 @@ private:
 	void updateDrag();
 	void setLength(Part &part, int wanted, PartTool by);
 	uint pointerFrame() const;
+	const Graphics::Surface *pointerArt(uint frame) const;
 	void refreshPointer();
 	bool partHasBelt(int index, int ignoreLink) const;
 	int partTakingBeltAt(int x, int y, int ignoreLink) const;
@@ -353,6 +370,15 @@ private:
 	int linkEndAt(int x, int y, int &end) const;
 	int hoveredLinkEnd(int &end) const;
 	Common::Rect linkTrashRect(const Part &link, int end) const;
+	Common::Rect linkLockRect(const Part &link, int end) const;
+
+	// Playing with a finger, that is not as fine as a mouse and is nowhere
+	// until it touches something
+	bool linkToolHit(Common::Rect box, int x, int y) const;
+	PartTool toolNear(int index, int x, int y) const;
+	void showKeyboard(bool show);
+	bool handsFull() const { return _heldSlot >= 0 || _linkPart >= 0 || _drag != kDragNothing; }
+	bool canLock() const { return _freeform && _evenMore; }
 	void drawLinkEnd();
 
 	void placeHeldPart(int x, int y);
@@ -391,6 +417,7 @@ private:
 	void drawSelect();
 	void drawFiles();
 	void drawDialog();
+	void finishGoal();
 	bool isDown(Button button) const;
 	void drawHeldPart();
 	void drawPendingBelt();
@@ -437,6 +464,15 @@ private:
 	View _view;
 	Dialog _dialog;
 	bool _freeform;      ///< building something of one's own
+	bool _ownBin;        ///< with no more parts than there are in the bin
+	bool _typingGoal;    ///< saying what it is to do
+	bool _touch;         ///< with a finger, and not with a mouse
+	bool _keyboard;      ///< the keyboard on the screen was asked for
+	bool _taken;         ///< what is in hand was taken by the press still going on
+	Common::Point _pressedAt;
+	int _toolsShown;     ///< which part had its tools up before a touch
+	int _toolsUp;        ///< and which one has them up now
+	uint _adjustTop;     ///< the first of the parts to put in the bin that show
 	bool _replaying;     ///< the points for it have been given already
 
 	uint _score;

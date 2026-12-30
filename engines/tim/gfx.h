@@ -53,6 +53,9 @@ public:
 	/** Where the playfield starts on screen. Set from the level being shown. */
 	void setOrigin(int x, int y);
 
+	/** Whether the board is drawn small, as it is on the control panel. */
+	void setShrunk(bool shrunk) { _shrunk = shrunk; }
+
 	/**
 	 * Draw the parts that show in some layers of the board, the back first.
 	 *
@@ -92,6 +95,11 @@ public:
 	int originY() const { return _originY; }
 
 private:
+	/** Where something on the board shows, across or down. */
+	int shownAt(int position) const;
+	void blitShrunk(Graphics::Surface &dest, const Graphics::Surface &src, int x, int y,
+					bool flipHoriz, bool flipVert) const;
+
 	/** The top left of a part's pulley, likewise. */
 	void beltCorner(const Part &part, int &x, int &y);
 	void drawRope(Graphics::Surface &dest, const RopeRun &run, const Graphics::Surface *knot) const;
@@ -102,6 +110,7 @@ private:
 	byte _transparentColor;
 	int _originX;
 	int _originY;
+	bool _shrunk;
 
 	Common::HashMap<uint16, Bitmap *> _bitmaps;
 };

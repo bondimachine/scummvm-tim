@@ -242,12 +242,31 @@ Piece *Simulation::newPiece(uint16 type) {
 
 void Simulation::addFixed(Piece *piece) {
 	Piece **at = &_fixed;
+	const Piece *before = nullptr;
 
-	while (_evenMore && *at && materialOf((*at)->type).mass == materialOf(piece->type).mass && !goesAhead(piece, *at))
+	while (_evenMore && *at && !(before && before->type == kPartLooseEnd)
+		   && materialOf((*at)->type).mass == materialOf(piece->type).mass && !goesAhead(piece, *at)) {
+		before = *at;
 		at = &(*at)->next;
+	}
 
 	piece->next = *at;
 	*at = piece;
+}
+
+uint Simulation::placeAmong(const Common::Array<uint> &standing, uint index) const {
+	const Part &part = _parts[index];
+
+	for (uint i = 0; i < standing.size(); i++) {
+		const Part &other = _parts[standing[i]];
+
+		if ((i && _parts[standing[i - 1]].type == kPartRope)
+			|| materialOf(other.type).mass != materialOf(part.type).mass || other.y < part.y
+			|| (other.y == part.y && other.x < part.x))
+			return i;
+	}
+
+	return standing.size();
 }
 
 void Simulation::addLoose(Piece *piece) {
@@ -311,10 +330,17 @@ void Simulation::build(Renderer &renderer, const Level &level, const Common::Arr
 	renderer.setOrigin(_originX, _originY);
 	setGravity(level);
 
+	Common::Array<uint> standing;
+
 	for (uint i = 0; i < _parts.size(); i++) {
 		Part &part = _parts[i];
 
 		pieces[i] = nullptr;
+
+		// Ropes are in among what stands still in the later release, and
+		// what is put in after one does not go any further than it.
+		if (evenMore && part.type == kPartRope && part.placement != kPlacementBin)
+			standing.insert_at(0, i);
 
 		if (part.isLink() || part.placement == kPlacementBin)
 			continue;
@@ -359,8 +385,17 @@ void Simulation::build(Renderer &renderer, const Level &level, const Common::Arr
 
 		if (piece->loose)
 			addLoose(piece);
-		else
+		else if (!evenMore)
 			addFixed(piece);
+		else
+			standing.insert_at(placeAmong(standing, i), i);
+	}
+
+	for (uint i = standing.size(); i > 0; i--) {
+		if (Piece *const piece = pieces[standing[i - 1]]) {
+			piece->next = _fixed;
+			_fixed = piece;
+		}
 	}
 
 	for (uint i = 0; i < _parts.size(); i++) {
@@ -658,7 +693,7 @@ void Simulation::buildOutline(Piece *piece) const {
 	}
 
 	byte points[kMaxCorners][2];
-	const uint count = outlineOf(piece->type, piece->picture, piece->turned, points);
+	const uint count = outlineOf(piece->type, piece->picture, piece->turned, _evenMore, points);
 
 	if (!count)
 		return;

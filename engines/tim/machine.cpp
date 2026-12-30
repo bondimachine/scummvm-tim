@@ -37,6 +37,9 @@ static const uint16 kNewMusic = 1001;
 /** These go at the head of a file. */
 static const uint16 kFileMagic = 0xaced;
 static const uint16 kMachineVersion = 0x0102;
+static const uint16 kFileMagicLater = 0xacee;
+static const uint16 kGoalVersion = 0x0104;    ///< from this one on, it says what it is to do
+static const uint16 kOwnBinVersion = 0x0105;  ///< and from this one on, it may have a bin
 
 /** Bits of flags1 that a file has set. */
 static const uint16 kStaysPut = 0x4000;
@@ -100,12 +103,26 @@ static const FreshPart kFreshParts[] = {
 	{47, 0x4e00, 0x0000, 0, 0, 32, 32, 32, 32, 0, 0, 0, 0, 0, 0, 0},
 	{kPartWoodWall, 0x4840, 0x0180, 0, 0, 32, 16, 32, 16, 0, 0, 0, 0, 0, 0, 0},
 	{kPartHoop, 0x4e00, 0x0080, 0, 1, 32, 32, 32, 32, 0, 0, 0, 0, 0, 0, 0},
+
+	// From here on only in The Even More Incredible Machine.
+	{kPartVacuum, 0x4c00, 0x1000, 9, 0, 50, 50, 50, 50, 0, 0, 0, 0, 0, 0, 0},
+	{kPartCheese, 0x0800, 0x0000, 8, 0, 32, 18, 30, 18, 0, 0, 0, 0, 0, 0, 0},
+	{kPartNail, 0x4800, 0x0000, 8, 0, 16, 17, 14, 17, 0, 0, 0, 0, 0, 0, 0},
+	{kPartMel, 0x0c00, 0x0000, 8, 0, 16, 24, 14, 24, 0, 0, 0, 0, 0, 0, 0},
+	{kPartMelHouse, 0x4800, 0x1000, 0, 0, 48, 64, 48, 64, 0, 0, 0, 0, 0, 0, 0},
+	{kPartSuperBall, 0x0800, 0x0000, 8, 0, 24, 23, 24, 23, 0, 0, 0, 0, 0, 0, 0},
+	{kPartDirtWall, 0x4840, 0x0180, 0, 0, 32, 16, 32, 16, 0, 0, 0, 0, 0, 0, 0},
+	{kPartAlligator, 0x4c00, 0x1000, 0, 0, 80, 16, 80, 16, 0, 0, 0, 0, 0, 0, 0},
+	{kPartTeapot, 0x0c20, 0x1000, 8, 0, 30, 22, 30, 22, 0, 0, 0, 0, 0, 0, 0},
+	{kPartEightBall, 0x0800, 0x0000, 8, 0, 24, 23, 24, 23, 0, 0, 0, 0, 0, 0, 0},
+	{kPartBumper, 0x4800, 0x0000, 8, 0, 40, 39, 40, 40, 0, 0, 0, 0, 0, 0, 0},
 };
 
-void Level::startFreeform(Common::Array<Part> &kinds) {
+void Level::startFreeform(Common::Array<Part> &kinds, bool evenMore) {
 	_format = kFormatTim1;
 	_title.clear();
 	_goal.clear();
+	_ownBin = false;
 	_parts.clear();
 	_hints.clear();
 	_bonus1 = 0;
@@ -121,6 +138,9 @@ void Level::startFreeform(Common::Array<Part> &kinds) {
 	for (uint i = 0; i < ARRAYSIZE(kFreshParts); i++) {
 		const FreshPart &fresh = kFreshParts[i];
 		Part part;
+
+		if (fresh.type == kPartVacuum && !evenMore)
+			break;
 
 		part.type = fresh.type;
 		part.flags1 = fresh.flags1;
@@ -145,12 +165,16 @@ void Level::startFreeform(Common::Array<Part> &kinds) {
 }
 
 bool Level::loadMachine(Common::SeekableReadStream &stream) {
-	if (stream.readUint16LE() != kFileMagic || stream.readUint16LE() != kMachineVersion)
+	const uint16 magic = stream.readUint16LE();
+	const uint16 version = stream.readUint16LE();
+
+	if (!(magic == kFileMagic && version == kMachineVersion) && !(magic == kFileMagicLater && version <= kOwnBinVersion))
 		return false;
 
 	_format = kFormatTim1;
 	_title.clear();
-	_goal.clear();
+	_goal = version >= kGoalVersion ? stream.readString() : Common::String();
+	_ownBin = false;
 	_parts.clear();
 	_hints.clear();
 	_bonus1 = 0;
@@ -164,14 +188,26 @@ bool Level::loadMachine(Common::SeekableReadStream &stream) {
 	const uint numFixed = stream.readUint16LE();
 	const uint numMoving = stream.readUint16LE();
 
-	stream.readUint16LE(); // there is never anything in the bin
+	const uint numInBin = stream.readUint16LE();
 
 	for (uint i = 0; i < numFixed + numMoving; i++) {
 		if (!readPart(stream, i < numFixed ? kPlacementFixed : kPlacementMoving, false))
 			return false;
 	}
 
-	for (uint i = 0; i < _parts.size(); i++) {
+	_ownBin = version >= kOwnBinVersion && stream.readUint16LE();
+
+	for (uint i = 0; _ownBin && i < numInBin; i++) {
+		if (!readPart(stream, kPlacementBin, false))
+			return false;
+
+		_parts.back().unjoin();
+	}
+
+	if (stream.err())
+		return false;
+
+	for (uint i = 0; i < numFixed + numMoving; i++) {
 		if (!_parts[i].makesSense(_parts.size()) || (_parts[i].isLink() && (_parts[i].linkA < 0 || _parts[i].linkB < 0)))
 			return false;
 	}
@@ -179,7 +215,8 @@ bool Level::loadMachine(Common::SeekableReadStream &stream) {
 	return true;
 }
 
-void Level::saveMachine(Common::WriteStream &stream, const Common::Array<Part> &parts) const {
+void Level::saveMachine(Common::WriteStream &stream, const Common::Array<Part> &parts, bool evenMore,
+						const Common::Array<Part> *bin) const {
 	Common::Array<uint> order;
 	Common::Array<int16> numbers;
 	uint numFixed = 0;
@@ -199,17 +236,29 @@ void Level::saveMachine(Common::WriteStream &stream, const Common::Array<Part> &
 			numFixed = order.size();
 	}
 
-	stream.writeUint16LE(kFileMagic);
-	stream.writeUint16LE(kMachineVersion);
+	stream.writeUint16LE(evenMore ? kFileMagicLater : kFileMagic);
+	stream.writeUint16LE(evenMore ? kOwnBinVersion : kMachineVersion);
+
+	if (evenMore) {
+		stream.writeString(_goal);
+		stream.writeByte(0);
+	}
+
 	stream.writeSint16LE(_airPressure);
 	stream.writeSint16LE(_gravity);
 	stream.writeUint16LE(_music);
 	stream.writeUint16LE(numFixed);
 	stream.writeUint16LE(order.size() - numFixed);
-	stream.writeUint16LE(0);
+	stream.writeUint16LE(bin ? bin->size() : 0);
 
-	for (uint i = 0; i < order.size(); i++) {
-		const Part &part = parts[order[i]];
+	const uint onBoard = order.size();
+	const uint inBin = bin ? bin->size() : 0;
+
+	for (uint i = 0; i < onBoard + inBin; i++) {
+		if (i == onBoard)
+			stream.writeUint16LE(1);
+
+		const Part &part = i < onBoard ? parts[order[i]] : (*bin)[i - onBoard];
 		const bool rope = part.isLink() && !part.drivesLink();
 		const auto number = [&](int other) {
 			return (int16)(other >= 0 && other < (int)numbers.size() ? numbers[other] : -1);
@@ -217,7 +266,7 @@ void Level::saveMachine(Common::WriteStream &stream, const Common::Array<Part> &
 
 		stream.writeUint16LE(part.type);
 		stream.writeUint16LE((part.flags1 & ~(kListedFixed | kListedMoving))
-							 | (i < numFixed ? kListedFixed : kListedMoving));
+							 | (i < numFixed ? kListedFixed : i < onBoard ? kListedMoving : 0));
 		stream.writeUint16LE(part.flags2);
 		stream.writeUint16LE(part.flags3);
 		stream.writeUint16LE(part.appearance);
@@ -264,7 +313,7 @@ void Level::saveMachine(Common::WriteStream &stream, const Common::Array<Part> &
 		if (part.isPulley()) {
 			int over = -1;
 
-			for (uint k = 0; k < parts.size() && over < 0; k++) {
+			for (uint k = 0; k < parts.size() && over < 0 && i < onBoard; k++) {
 				if (!parts[k].isLink() || parts[k].drivesLink())
 					continue;
 
@@ -281,6 +330,9 @@ void Level::saveMachine(Common::WriteStream &stream, const Common::Array<Part> &
 			stream.writeSint16LE(number(over));
 		}
 	}
+
+	if (evenMore && !inBin)
+		stream.writeUint16LE(bin ? 1 : 0);
 }
 
 } // End of namespace Tim

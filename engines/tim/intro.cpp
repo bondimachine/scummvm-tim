@@ -50,6 +50,9 @@ static const uint kCreditsSteps = 338;
 static const uint16 kTitleMusic = 1001;
 static const uint16 kFirstCreditsMusic = 1014;
 static const uint16 kLastMusic = 1016;
+static const uint16 kFirstCreditsMusicLater = 1017;
+static const uint16 kLastMusicLater = 1021;
+static const uint16 kNotInCredits = 1020;
 static const uint16 kAfterLastMusic = 1002;
 
 /** Someone comes in under the maker's name, with a shadow. */
@@ -74,6 +77,9 @@ static const int kPoseX = 448;
 static const int kPoseY = 415;
 static const int kShadowY = 47;
 static const uint kShadowFrame = 7;
+
+/** What the later release has behind them, in the palette of its picture. */
+static const byte kMakerBlue = 6;
 
 /** How long before that begins, how long each pose lasts, and what follows. */
 static const uint kMakerWait = 58;
@@ -107,9 +113,9 @@ void TimEngine::startIntro() {
 	_scene = kSceneMaker;
 	_sceneStep = 0;
 
-	Common::SeekableReadStream *const picture = _archive->createReadStreamForMember("SIERRA.SCR");
-	Common::SeekableReadStream *const palette = _archive->createReadStreamForMember("SIERRA.PAL");
-	Common::SeekableReadStream *const art = _archive->createReadStreamForMember("SIERRA.BMP");
+	Common::SeekableReadStream *const picture = _archive->createReadStreamForMember(_evenMore ? "DYNAMIX.SCR" : "SIERRA.SCR");
+	Common::SeekableReadStream *const palette = _archive->createReadStreamForMember(_evenMore ? "DYNAMIX.PAL" : "SIERRA.PAL");
+	Common::SeekableReadStream *const art = _archive->createReadStreamForMember(_evenMore ? "JTP.BMP" : "SIERRA.BMP");
 	Common::SeekableReadStream *const corners = _archive->createReadStreamForMember("CORNERS.BMP");
 	int transparentColor;
 	bool ok = false;
@@ -178,8 +184,13 @@ void TimEngine::nextIntro() {
 
 	if (_scene == kSceneTitle) {
 		// The credits have a tune of their own every time they come round.
-		_creditsMusic = !_creditsMusic ? kFirstCreditsMusic
-			: _creditsMusic == kLastMusic ? kAfterLastMusic : _creditsMusic + 1;
+		if (!_creditsMusic)
+			_creditsMusic = _evenMore ? kFirstCreditsMusicLater : kFirstCreditsMusic;
+		else if (_creditsMusic == (_evenMore ? kLastMusicLater : kLastMusic))
+			_creditsMusic = kAfterLastMusic;
+		else if (++_creditsMusic == kNotInCredits)
+			_creditsMusic++;
+
 		music = _creditsMusic;
 	}
 
@@ -245,7 +256,7 @@ void TimEngine::drawIntro() {
 		const Pose &pose = kPoses[MIN<uint>((_sceneStep - kMakerWait) / kPoseSteps, ARRAYSIZE(kPoses) - 1)];
 		const int top = kPoseY - over;
 
-		_screen.fillRect(Common::Rect(kPoseX, top, kScreenWidth, kScreenHeight), kColorBlack);
+		_screen.fillRect(Common::Rect(kPoseX, top, kScreenWidth, kScreenHeight), _evenMore ? kMakerBlue : kColorBlack);
 
 		if (const Graphics::Surface *art = _makerArt->frame(pose.frame))
 			_renderer->blit(_screen, *art, pose.x, top + pose.y);
