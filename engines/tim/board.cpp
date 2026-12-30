@@ -1,0 +1,2075 @@
+/* ScummVM - Graphic Adventure Engine
+ *
+ * ScummVM is the legal property of its developers, whose names
+ * are too numerous to list here. Please refer to the COPYRIGHT
+ * file distributed with this source distribution.
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program.  If not, see <http://www.gnu.org/licenses/>.
+ *
+ */
+
+#include "common/memstream.h"
+#include "common/system.h"
+
+#include "tim/anm.h"
+#include "tim/board.h"
+#include "tim/gfx.h"
+
+/*
+ * The board of The Incredible Machine 2, with the bin next to it.
+ */
+
+namespace Tim {
+
+/** Where the board ends, with the bin to its right. */
+static const int kBinLeft = 560;
+static const int kPanelRight = 48;
+
+/** A machine goes on for this long once it has done what it was to do. */
+static const uint kStepsAfterWinning = 30;
+
+/** What is said about the panel. */
+static const uint kPanelHelpTopic = 23100;
+
+/** What the goal may be described with. */
+static const uint kLongestGoal = 400;
+static const uint kMostHints = 8;
+static const int kHintWidth = 44;
+static const int kHintHeight = 43;
+static const int kNewHintX = 240;
+static const int kNewHintY = 160;
+
+/** A clock counts 60ths of a second. */
+static const int kFrameTicks = 3;
+
+/** The items of the bin. */
+enum {
+	kBinPrevious = 0x2af9,
+	kBinNext,
+	kBinPlay,
+	kBinPanel,
+	kBinPuzzle,
+	kBinWorkshop = 0x2aff,
+	kBinTwoPlayers,
+	kBinShowScenery,
+	kBinEndTurn,
+	kBinHideScenery,
+	kBinBuilder,
+	kBinTour,
+	kBinWindow,
+	kBinList
+};
+
+/** And those of the panel. */
+enum {
+	kPanelDisk = 0x2712,
+	kPanelMusic,
+	kPanelGravity,
+	kPanelClear,
+	kPanelHelp,
+	kPanelLock = 0x2718,
+	kPanelBuilder,
+	kPanelHint,
+	kPanelTest,
+	kPanelSolution
+};
+
+/** Of the goal bar. */
+enum {
+	kGoalBar = 0x2328,
+	kGoalBox = 0x2329,
+	kGoalPlayers = 0x232a,
+	kGoalTwoBox = 0x232b,
+	kGoalFirstScore = 0x232d,
+	kGoalSecondScore,
+	kGoalTensOfSeconds,
+	kGoalSeconds,
+	kGoalTenths,
+	kGoalFirstName,
+	kGoalSecondName,
+	kGoalSecondWins,
+	kGoalFirstWins
+};
+
+/** Lines of the messages. */
+enum {
+	kTextWins = 102,
+	kTextOk = 107,
+	kTextNoHints = 112,
+	kTextPlayOn = 119,
+	kTextTurn = 116,
+	kTextNoMoreRounds = 118,
+	kTextRoundWon = 117,
+	kTextMatchWon = 120,
+	kTextRematch = 121,
+	kTextShowSolution = 125,
+	kTextAllLocked = 132,
+	kTextAllUnlocked = 133,
+	kTextLoseChanges = 134,
+	kTextClear = 135,
+	kTextLeaveUnsaved = 136,
+	kTextGravityElsewhere = 137,
+	kTextTestDrive = 143,
+	kTextLeave = 146,
+	kTextAlreadyMoved = 152,
+	kTextWorkshopSolved = 178,
+	kTextNothingToSave = 209,
+	kTextNoMoreHints = 265
+};
+
+BoardScreen::BoardScreen(LaterEngine &engine, BoardMode mode) : _engine(engine), _toolkit(engine.toolkit()),
+	_renderer(engine.renderer()), _mode(mode), _bench(engine.renderer(), engine.kinds()),
+	_hands(_bench, engine.toolkit().touch()), _leaving(false),
+	_binUi(engine.toolkit(), "PARTSBIN"), _panelUi(engine.toolkit(), "CNTRLPNL"),
+	_goalUi(engine.toolkit(), mode == kModeTwoPlayers ? "GOALHBAR" : "GOALBAR"), _panelOpen(false), _puzzle(0),
+	_homeMade(false), _changed(false), _testing(false), _page(0), _sceneryPage(false),
+	_ticks(0), _button(0), _buttonHeld(false), _hintsShown(false),
+	_heldHint(-1), _chosenHint(-1), _turn(0), _turnStarted(false), _games(3), _clock(0), _turnPart(-1),
+	_step(0), _tried(false), _saved(false), _advanced(false), _steps(0), _asking(false) {
+	_wins[0] = _wins[1] = 0;
+	_times[0] = _times[1] = 0;
+
+	// Where what the puzzle is about was on a window of its own, put it where
+	// it is for two players.
+	if (mode != kModeTwoPlayers && !_goalUi.item(kGoalBar) && _goalUi.item(kGoalBox)) {
+		_goalUi.item(kGoalBox)->box = Common::Rect(22, 7, 591, 56);
+		_goalUi.add(kGoalBar, InterfaceItem::kPicture, Common::Rect(639, 64), true, 1, true);
+	}
+
+	_goalUi.move(0, LaterEngine::kGoalTop);
+	openPanel(isBuilding());
+}
+
+BoardScreen::~BoardScreen() {
+	_engine.setPlainPointer(kPointerPlain);
+	_engine.setMachine(nullptr);
+}
+
+void showBoard(LaterEngine &engine, BoardMode mode, uint tour) {
+	if (mode == kModeTour) {
+		engine.playTour(tour);
+		return;
+	}
+
+	BoardScreen(engine, mode).run();
+}
+
+// Getting a puzzle on the board
+
+void BoardScreen::open(const Level &level, bool workshop) {
+	_level = level;
+	_engine.kinds().setGravity(level.gravity(), level.airPressure());
+	_bench.open(level, workshop);
+	_hands.forget();
+	_turnPart = -1;
+	_page = 0;
+	_changed = false;
+	_heldHint = _chosenHint = -1;
+	setUpBin();
+	layOutBin();
+}
+
+void BoardScreen::openPuzzle(uint puzzle) {
+	Level level;
+
+	if (!_engine.loadPuzzle(puzzle, level)) {
+		warning("There is no puzzle %s", LaterEngine::puzzleFile(puzzle).c_str());
+		_leaving = true;
+		return;
+	}
+
+	_puzzle = puzzle;
+	_homeMade = false;
+	_hintsShown = false;
+
+	if (_mode == kModePlay)
+		_engine.player().puzzle = puzzle;
+
+	open(level, false);
+	_engine.playMusic(level.music());
+}
+
+void BoardScreen::openMachine(const Level &level) {
+	_homeMade = true;
+	_hintsShown = false;
+	open(level, isBuilding());
+	_engine.playMusic(level.music());
+}
+
+void BoardScreen::keepMachine() {
+	static Common::MemoryWriteStreamDynamic *machine = nullptr;
+
+	delete machine;
+	machine = nullptr;
+
+	if (isBuilding() && !_bench.isEmpty()) {
+		machine = new Common::MemoryWriteStreamDynamic(DisposeAfterUse::YES);
+		_bench.level().saveLater(*machine, _bench.parts(), _engine.kinds());
+	}
+
+	_engine.setMachine(machine);
+}
+
+void BoardScreen::changed() {
+	_changed = true;
+	keepMachine();
+}
+
+void BoardScreen::restart() {
+	const bool hints = _hintsShown;
+	const Level level = _level;
+
+	open(level, isBuilding());
+	_hintsShown = hints;
+}
+
+void BoardScreen::showCard() {
+	draw();
+
+	if (_homeMade)
+		showPuzzleCard(_engine, kHomeMadePuzzles, 0, _level.title());
+	else
+		showPuzzleCard(_engine, LaterEngine::categoryOf(_puzzle), _puzzle - LaterEngine::firstPuzzle(LaterEngine::categoryOf(_puzzle)) + 1, _level.title());
+}
+
+Common::String BoardScreen::goalText() const {
+	const Common::String &goal = _bench.level().goal();
+
+	return goal.empty() ? _toolkit.text("SYSTEM.RES", 2) : goal;
+}
+
+// Drawing
+
+void BoardScreen::drawBoard(const Common::Array<Part> &parts, const Common::Array<LightRun> *lights) {
+	Graphics::Surface board = _engine.screen().getSubArea(Common::Rect(0, 0, kBinLeft, LaterEngine::kGoalTop));
+
+	// Whose turn it is can be told from afar.
+	board.fillRect(Common::Rect(board.w, board.h), _turnStarted ? (_turn ? 9 : 12) : _bench.level().backgroundColor());
+
+	if (isBuilding() || _engine.prefers(kPrefersScenery)) {
+		_renderer.drawAnimatedParts(board, parts, lights);
+		return;
+	}
+
+	Common::Array<Part> shown = parts;
+
+	for (uint i = 0; i < shown.size(); i++) {
+		if (shown[i].flags3 & kPartScenery)
+			shown[i].placement = kPlacementBin;
+	}
+
+	_renderer.drawAnimatedParts(board, shown, lights);
+}
+
+void BoardScreen::draw() {
+	drawBoard(_bench.shown(), nullptr);
+	drawHints();
+	drawTools();
+	drawLinking();
+	drawBin();
+
+	if (_panelOpen)
+		_panelUi.draw(_engine.screen(), _buttonHeld ? _button : 0);
+
+	drawGoal();
+
+	// What is taken over there goes over everything.
+	if (!_hands.isEmpty() && _hands.isOutside())
+		drawIcon(_bench.parts()[_hands.held()].type, _engine.input().mouse.x, _engine.input().mouse.y);
+}
+
+void BoardScreen::drawGoal() {
+	static const uint kLightEdges = 3;
+
+	TextStyle style;
+
+	style.edges = kLightEdges;
+
+	// There is less room next to the clock.
+	if (_mode == kModeTwoPlayers)
+		style.align = TextStyle::kBlock;
+
+	_goalUi.draw(_engine.screen());
+
+	const InterfaceItem *const box = _goalUi.item(_mode == kModeTwoPlayers ? kGoalTwoBox : kGoalBox);
+
+	if (box)
+		_toolkit.drawText(_engine.screen(), goalText(), box->box, style);
+}
+
+/** Dashes go round a box, and move on. */
+void BoardScreen::drawDashes(const Common::Rect &box, uint color) {
+	static const int kUp = 3;
+	static const int kStep = 4;
+
+	const Graphics::Surface *const across = _renderer.picture("HANDLES.BMP", color);
+	const Graphics::Surface *const down = _renderer.picture("HANDLES.BMP", kUp + color);
+	Graphics::Surface board = _engine.screen().getSubArea(Common::Rect(0, 0, kBinLeft, LaterEngine::kGoalTop));
+
+	if (!across || !down)
+		return;
+
+	const auto part = [&](const Graphics::Surface &picture, int x, int y, int width, int height, int from) {
+		const Common::Rect all(x, y, x + width, y + height);
+		const Common::Rect shown = all.findIntersectingRect(Common::Rect(board.w, board.h));
+
+		if (shown.isEmpty())
+			return;
+
+		Graphics::Surface area = board.getSubArea(shown);
+		const bool flat = &picture == across;
+		const int length = flat ? picture.w - kStep : picture.h - kStep;
+
+		for (int at = 0; at < (flat ? width : height); at += length)
+			_renderer.blit(area, picture, x - shown.left + (flat ? at - from : 0), y - shown.top + (flat ? 0 : at - from));
+	};
+
+	const int step = _ticks % kStep;
+
+	part(*across, box.left, box.top - 1, box.width(), across->h, kStep - 1 - step);
+	part(*across, box.left, box.bottom - 1, box.width(), across->h, step);
+	part(*down, box.left - 1, box.top, down->w, box.height(), step);
+	part(*down, box.right - 1, box.top, down->w, box.height(), kStep - 1 - step);
+}
+
+void BoardScreen::drawTool(const BoardTool &tool, bool over) {
+	static const byte kSequences[][2] = {
+		// How it is, and what it goes through while it is pointed at.
+		{25, 25}, {24, 24}, {23, 23}, {22, 22}, {8, 20}, {14, 14}, {13, 13}, {2, 2}, {16, 16}, {18, 18}, {21, 21}, {26, 26}, {27, 27}
+	};
+
+	const Animation *const art = _toolkit.animation("HANDLES.ANM");
+	Graphics::Surface board = _engine.screen().getSubArea(Common::Rect(0, 0, kBinLeft, LaterEngine::kGoalTop));
+
+	if (!art)
+		return;
+
+	const int start = art->startOf(kSequences[tool.kind][over]);
+	uint length = 1;
+
+	while (start + length < art->length() && !art->sequenceAt(start + length))
+		length++;
+
+	const uint frame = start + (over ? _ticks / 2 % length : 0);
+
+	_renderer.drawAnimation(board, *art, art->frameFor(frame), tool.box.left, tool.box.top);
+}
+
+void BoardScreen::drawTools() {
+	static const uint kFits = 1;
+	static const uint kBlocked = 2;
+
+	for (uint i = 0; _chosenHint >= 0 && isBuilding() && i < _hintTools.size(); i++)
+		drawTool(_hintTools[i], _hintTools[i].box.contains(_engine.input().mouse));
+
+	if (_hands.chosen() < 0 || _hands.isOutside() || _hands.holding() == Hands::kLink)
+		return;
+
+	const Common::Rect box = _bench.boxOf(_hands.chosen());
+
+	if (_hands.holding() == Hands::kPart || _hands.holding() == Hands::kSide) {
+		drawDashes(box, _hands.fits() ? kFits : kBlocked);
+
+		if (!_hands.fits()) {
+			Graphics::Surface board = _engine.screen().getSubArea(Common::Rect(0, 0, kBinLeft, LaterEngine::kGoalTop));
+
+			board.drawLine(box.left + 1, box.top, box.right, box.bottom - 1, 0);
+			board.drawLine(box.right, box.top, box.left + 1, box.bottom - 1, 0);
+			board.drawLine(box.left, box.top, box.right - 1, box.bottom - 1, 12);
+			board.drawLine(box.right - 1, box.top, box.left, box.bottom - 1, 12);
+		}
+
+		return;
+	}
+
+	drawDashes(box, 0);
+
+	const BoardTool *const over = _hands.toolAt(_engine.input().mouse.x, _engine.input().mouse.y);
+
+	for (uint i = 0; i < _hands.tools().size(); i++)
+		drawTool(_hands.tools()[i], &_hands.tools()[i] == over);
+}
+
+void BoardScreen::drawLinking() {
+	static const byte kCanColor = 0x88;
+	static const byte kFromColor = 0x87;
+
+	if (_hands.holding() != Hands::kLink || _hands.isOutside())
+		return;
+
+	const Part &link = _bench.parts()[_hands.held()];
+	const Common::Point mouse = _engine.input().mouse;
+	Graphics::Surface board = _engine.screen().getSubArea(Common::Rect(0, 0, kBinLeft, LaterEngine::kGoalTop));
+	uint slot;
+	const int over = _bench.linkable(link, mouse.x, mouse.y, slot);
+
+	const auto mark = [&](uint part, uint at, byte color) {
+		static const int kAround = 8;
+		const Common::Point point = _bench.anchorOf(link, part, at);
+		Common::Rect box(point.x - kAround, point.y - kAround, point.x + kAround, point.y + kAround);
+
+		if (Common::Rect(board.w, board.h).contains(box))
+			board.frameRect(box, color);
+	};
+
+	if (over >= 0 && over != _hands.linkFrom())
+		mark(over, slot, kCanColor);
+
+	if (_hands.linkFrom() < 0)
+		return;
+
+	mark(_hands.linkFrom(), _hands.linkSlot(), kFromColor);
+
+	Common::Point from = _bench.anchorOf(link, _hands.linkFrom(), _hands.linkSlot());
+
+	const auto stretch = [&](const Common::Point &to) {
+		static const byte kDark = 0;
+		static const byte kRope = 6;
+
+		board.drawLine(from.x, from.y - 1, to.x, to.y - 1, kDark);
+		board.drawLine(from.x, from.y + 1, to.x, to.y + 1, kDark);
+		board.drawLine(from.x, from.y, to.x, to.y, link.drivesLink() ? kDark : kRope);
+		from = to;
+	};
+
+	for (uint i = 0; i < _hands.linkPulleys().size(); i++)
+		stretch(_bench.anchorOf(link, _hands.linkPulleys()[i], 0));
+
+	stretch(Common::Point(CLIP<int>(mouse.x, 1, board.w - 2), CLIP<int>(mouse.y, 1, board.h - 2)));
+}
+
+void BoardScreen::drawHints() {
+	if (!_hintsShown)
+		return;
+
+	// A hand that points down or up, and to either side.
+	static const uint kHandDown = 41, kHandUp = 42;
+	static const int kFlippedShift = 4;
+	const Common::Array<Hint> &hints = _bench.level().hints();
+	Graphics::Surface board = _engine.screen().getSubArea(Common::Rect(0, 0, kBinLeft, LaterEngine::kGoalTop));
+
+	for (uint i = 0; i < hints.size(); i++) {
+		const bool flipped = (hints[i].iconFlip & 1) != 0;
+		const Graphics::Surface *const picture = _renderer.picture("HANDLES.BMP", hints[i].iconFlip > 1 ? kHandUp : kHandDown);
+
+		if (picture && !hints[i].text.empty())
+			_renderer.blit(board, *picture, hints[i].x - (flipped ? kFlippedShift : 0), hints[i].y, flipped, false);
+	}
+}
+
+// The bin
+
+const Graphics::Surface *BoardScreen::icon(uint16 type) const {
+	static const byte kPerFile[] = {28, 27, 28, 27, 22, 32, 25, 29, 36, 27};
+	uint number = type;
+
+	for (uint i = 0; i < ARRAYSIZE(kPerFile); i++) {
+		if (number < kPerFile[i])
+			return _renderer.picture(Common::String::format("ICONS%u.BMP", i + 1), number);
+
+		number -= kPerFile[i];
+	}
+
+	return nullptr;
+}
+
+void BoardScreen::drawIcon(uint16 type, int x, int y) {
+	const Graphics::Surface *const picture = icon(type);
+
+	if (picture)
+		_renderer.blit(_engine.screen(), *picture, x - picture->w / 2, y - picture->h / 2);
+}
+
+void BoardScreen::setUpBin() {
+	static const uint16 kModes[] = {kBinPuzzle, kBinWorkshop, kBinTwoPlayers, kBinEndTurn, kBinTour, kBinBuilder};
+	static const int kTurnHeight = 30;
+
+	for (uint i = 0; i < ARRAYSIZE(kModes); i++)
+		_binUi.show(kModes[i], false);
+
+	switch (_mode) {
+	case kModePlay:
+		_binUi.show(kBinPuzzle);
+		break;
+	case kModeWorkshop:
+		_binUi.show(kBinWorkshop);
+		break;
+	case kModeTwoPlayers:
+		_binUi.show(kBinTwoPlayers);
+		_binUi.show(kBinEndTurn);
+		break;
+	default:
+		_binUi.show(kBinBuilder);
+		break;
+	}
+
+	InterfaceItem *const window = _binUi.item(kBinWindow);
+	InterfaceItem *const list = _binUi.item(kBinList);
+
+	if (_mode == kModeTwoPlayers && list && list->box.bottom > 81 + 247 - kTurnHeight) {
+		list->box.bottom -= kTurnHeight;
+
+		if (window)
+			window->box.bottom -= kTurnHeight;
+	}
+
+	// It says where the parts go, and is not to be seen.
+	_binUi.show(kBinList, false);
+
+	const bool pressed = isBuilding() ? _sceneryPage : !_engine.prefers(kPrefersScenery);
+
+	_binUi.show(kBinShowScenery, !pressed);
+	_binUi.show(kBinHideScenery, pressed);
+}
+
+void BoardScreen::layOutBin() {
+	static const uint kMostCells = 10;
+	static const int kBelow = 15;
+
+	const InterfaceItem *const list = _binUi.item(kBinList);
+
+	if (!list)
+		return;
+
+	const auto heightOf = [&](uint entry) {
+		const Graphics::Surface *const picture = icon(_entries[entry].type);
+
+		return (picture ? picture->h : 0) + kBelow;
+	};
+
+	_bench.listBin(isBuilding() && _sceneryPage, _entries);
+	_pages.clear();
+	_cells.clear();
+
+	for (uint at = 0; at < _entries.size();) {
+		int height = 0;
+		uint count = 0;
+
+		_pages.push_back(at);
+
+		while (at < _entries.size() && count < kMostCells && height + heightOf(at) <= list->box.height()) {
+			height += heightOf(at++);
+			count++;
+		}
+
+		if (!count)
+			at++;
+	}
+
+	if (_pages.empty())
+		return;
+
+	_page = MIN<uint>(_page, _pages.size() - 1);
+
+	const uint end = _page + 1 < _pages.size() ? _pages[_page + 1] : _entries.size();
+	int y = list->box.top;
+
+	for (uint i = _pages[_page]; i < end; i++) {
+		const int height = heightOf(i);
+		Cell cell;
+
+		cell.entry = _entries[i];
+		cell.box = Common::Rect(list->box.left, y, list->box.right, y + height);
+		_cells.push_back(cell);
+		y += height;
+	}
+}
+
+void BoardScreen::drawBin(bool running) {
+	Graphics::Surface &screen = _engine.screen();
+
+	_binUi.show(kBinPlay, !running);
+	_binUi.draw(screen, _buttonHeld ? _button : 0);
+
+	const Animation *const art = _toolkit.animation("PARTSBIN.ANM");
+
+	// Another flag waves while it runs.
+	if (running && art) {
+		static const uint kFlag = 34;
+		static const uint kLooks = 4;
+
+		_renderer.drawAnimation(screen, *art, kFlag + _steps % kLooks, 0, 0);
+	}
+
+	for (uint i = 0; i < _cells.size(); i++) {
+		const Cell &cell = _cells[i];
+		const Graphics::Surface *const picture = icon(cell.entry.type);
+
+		if (!picture)
+			continue;
+
+		_renderer.blit(screen, *picture, cell.box.left + (cell.box.width() - picture->w) / 2, cell.box.top);
+
+		if (cell.entry.count) {
+			TextStyle style;
+
+			style.middle = false;
+			style.font = 2;
+			_toolkit.drawText(screen, Common::String::format("%u", cell.entry.count),
+							  Common::Rect(cell.box.left, cell.box.top + picture->h, cell.box.right, cell.box.bottom), style);
+		}
+	}
+}
+
+int BoardScreen::binEntryAt(int x, int y) const {
+	for (uint i = 0; i < _cells.size(); i++) {
+		const Graphics::Surface *const picture = icon(_cells[i].entry.type);
+		const Common::Rect &box = _cells[i].box;
+
+		// Between one and the next there is nothing to take.
+		if (picture && y >= box.top && y < box.top + picture->h && ABS(2 * x - box.left - box.right) <= picture->w)
+			return i;
+	}
+
+	return -1;
+}
+
+void BoardScreen::turnPage(int by) {
+	if (_pages.empty())
+		return;
+
+	_page = (_page + _pages.size() + by) % _pages.size();
+	layOutBin();
+}
+
+// What the player does
+
+bool BoardScreen::isOverBin() const {
+	return _engine.input().mouse.x >= kBinLeft;
+}
+
+void BoardScreen::choose(int part) {
+	_hands.setWithInfo(!_engine.prefers(kPrefersNoInfo));
+	_hands.choose(part);
+}
+
+bool BoardScreen::mayMove(uint part) {
+	if (_mode != kModeTwoPlayers || _turnPart < 0 || _turnPart == (int)part)
+		return true;
+
+	_engine.playSound(kSoundWrong);
+	ask(_engine, kTextAlreadyMoved, kTextOk);
+
+	return false;
+}
+
+void BoardScreen::pickFromBin(uint entry) {
+	takeAnother(_cells[entry].entry.type);
+}
+
+void BoardScreen::takeAnother(uint16 type, int like) {
+	if (_mode == kModeTwoPlayers && _turnPart >= 0) {
+		_engine.playSound(kSoundWrong);
+		ask(_engine, 153, kTextOk);
+		return;
+	}
+
+	_hands.setDragging(!_engine.isTouring());
+
+	const int part = _hands.take(type, like, _engine.input().mouse, isOverBin());
+
+	if (part < 0)
+		return;
+
+	_turnPart = part;
+	_engine.playSound(kSoundPick);
+	layOutBin();
+}
+
+void BoardScreen::pickUp(uint part) {
+	if (!mayMove(part))
+		return;
+
+	_engine.playSound(kSoundDrop);
+	_turnPart = part;
+	_hands.setDragging(!_engine.isTouring());
+	_hands.pickUp(part, _engine.input().mouse, isOverBin());
+}
+
+void BoardScreen::putBack(uint part) {
+	_hands.putBack(part);
+	seeTo(Hands::kGone);
+}
+
+void BoardScreen::seeTo(Hands::Outcome outcome) {
+	switch (outcome) {
+	case Hands::kDropped:
+		_engine.playSound(kSoundDrop);
+
+		// There may be something that goes along with it.
+		if (!_hands.isEmpty())
+			_turnPart = _hands.held();
+
+		break;
+
+	case Hands::kGone:
+		_engine.playSound(kSoundTrash);
+		_turnPart = -1;
+		break;
+
+	case Hands::kHooked:
+		_engine.playSound(kSoundDrop);
+		return;
+
+	case Hands::kBlocked:
+		_engine.playSound(kSoundWrong);
+		return;
+
+	default:
+		return;
+	}
+
+	layOutBin();
+	changed();
+}
+
+void BoardScreen::useTool(const BoardTool &tool) {
+	const uint part = _hands.chosen();
+
+	switch (tool.kind) {
+	case kToolLeft:
+	case kToolRight:
+	case kToolTop:
+	case kToolBottom:
+		if (!mayMove(part))
+			return;
+
+		_engine.playSound(kSoundTurn);
+		_turnPart = part;
+		_hands.setDragging(!_engine.isTouring());
+		_hands.stretch(part, tool.kind, _engine.input().mouse);
+		return;
+
+	case kToolTurn:
+		if (!mayMove(part))
+			return;
+
+		_turnPart = part;
+		_engine.playSound(_bench.turn(part) ? kSoundTurn : kSoundWrong);
+		_bench.settle(part);
+		changed();
+		break;
+
+	case kToolLock:
+	case kToolUnlock:
+		_engine.playSound(kSoundDrop);
+		_bench.setLocked(part, tool.kind == kToolLock);
+		changed();
+		break;
+
+	case kToolTrash:
+		if (!mayMove(part))
+			return;
+
+		putBack(part);
+		return;
+
+	case kToolSettings:
+		_engine.playSound(kSoundSettings);
+
+		if (showSettings(_engine, _bench, part))
+			changed();
+
+		break;
+
+	case kToolInfo:
+		_engine.playSound(kSoundDrop);
+		showInfo(_engine, _bench.parts()[part].type);
+		break;
+
+	case kToolGoal:
+		_engine.playSound(kSoundGoal);
+
+		editGoals(part);
+
+		break;
+
+	case kToolFront:
+	case kToolBack:
+		choose(_bench.reorder(part, tool.kind == kToolFront));
+		changed();
+		return;
+
+	default:
+		break;
+	}
+
+	choose(part);
+}
+
+void BoardScreen::key(const Common::KeyState &key) {
+	const auto held = [&]() { return _hands.holding() == Hands::kPart && !_hands.isOutside(); };
+
+	switch (key.keycode) {
+	case Common::KEYCODE_ESCAPE:
+		if (_hands.isEmpty())
+			press(kBinPuzzle);
+		else if (_hands.holding() != Hands::kSide)
+			putBack(_hands.held());
+		break;
+
+	case Common::KEYCODE_SPACE:
+	case Common::KEYCODE_TAB:
+	case Common::KEYCODE_f:
+		if (held() && _bench.turn(_hands.held(), true)) {
+			_engine.playSound(kSoundTurn);
+			_hands.move(_engine.input().mouse, isOverBin());
+		}
+		break;
+
+	case Common::KEYCODE_PLUS:
+	case Common::KEYCODE_KP_PLUS:
+	case Common::KEYCODE_EQUALS:
+	case Common::KEYCODE_MINUS:
+	case Common::KEYCODE_KP_MINUS:
+		if (held()) {
+			const bool less = key.keycode == Common::KEYCODE_MINUS || key.keycode == Common::KEYCODE_KP_MINUS;
+
+			_bench.resize(_hands.held(), less ? -16 : 16);
+			_hands.move(_engine.input().mouse, isOverBin());
+		}
+		break;
+
+	case Common::KEYCODE_RETURN:
+	case Common::KEYCODE_KP_ENTER:
+		if (_hands.isEmpty())
+			play();
+		break;
+
+	case Common::KEYCODE_PAGEUP:
+		turnPage(-1);
+		break;
+
+	case Common::KEYCODE_PAGEDOWN:
+		turnPage(1);
+		break;
+
+	default:
+		break;
+	}
+}
+
+void BoardScreen::updatePointer() {
+	static const byte kToolPointers[] = {
+		kPointerSize, kPointerSize, kPointerSize, kPointerSize, kPointerFlip, kPointerLock, kPointerUnlock,
+		kPointerRemove, kPointerProgram, kPointerInfo, kPointerGoal, kPointerFront, kPointerBack
+	};
+	const Common::Point mouse = _engine.input().mouse;
+	const auto linkPointer = [&](const Part &link) {
+		return link.drivesLink() ? kPointerBelt : link.type == kPartSteelCable ? kPointerCable : kPointerRope;
+	};
+	uint pointer = _mode == kModeTwoPlayers ? kPointerPlayer + _turn : kPointerPlain;
+
+	if (_asking) {
+		pointer = kPointerWhat;
+	} else if (_hands.holding() == Hands::kLink) {
+		pointer = linkPointer(_bench.parts()[_hands.held()]);
+	} else if (_hands.holding() == Hands::kPart) {
+		pointer = _hands.isOutside() ? (uint)kPointerPlain : kPointerHand;
+	} else if (_hands.holding() == Hands::kSide) {
+		pointer = kPointerSize;
+	} else {
+		const InterfaceItem *item = _panelOpen ? _panelUi.tipAt(mouse.x, mouse.y) : nullptr;
+
+		if (!item && mouse.y < LaterEngine::kGoalTop && isOverBin())
+			item = _binUi.tipAt(mouse.x, mouse.y);
+
+		uint end;
+
+		if (item) {
+			if (item->tip > 0)
+				pointer = item->tip;
+		} else if (const BoardTool *const tool = _hands.toolAt(mouse.x, mouse.y)) {
+			pointer = kToolPointers[tool->kind];
+		} else if (mouse.x < kBinLeft && mouse.y < LaterEngine::kGoalTop) {
+			const int link = _bench.linkAt(mouse.x, mouse.y, end);
+
+			if (link >= 0 && !_bench.isLocked(link))
+				pointer = linkPointer(_bench.parts()[link]);
+			else if (_hands.chosen() >= 0 && !_bench.isLocked(_hands.chosen()) && _bench.boxOf(_hands.chosen()).contains(mouse))
+				pointer = kPointerHand;
+		}
+	}
+
+	_engine.setPointer(pointer);
+}
+
+void BoardScreen::updateButtons() {
+	const Input &input = _engine.input();
+	uint16 over = _panelOpen ? _panelUi.buttonAt(input.mouse.x, input.mouse.y, input.mouse.x < kPanelRight) : 0;
+
+	if (!over && isOverBin())
+		over = _binUi.buttonAt(input.mouse.x, input.mouse.y);
+
+	if (input.pressed && over && !_button) {
+		_button = over;
+		_buttonHeld = true;
+		_repeater.start();
+		_engine.playSound(kSoundDrop);
+	} else if (_button == kBinPrevious || _button == kBinNext) {
+		const uint16 id = _button;
+		bool last;
+		const bool acts = _repeater.step(input, last);
+
+		if (last) {
+			_button = 0;
+			_buttonHeld = false;
+		}
+
+		if (acts)
+			press(id);
+	} else if (_button && input.down) {
+		_buttonHeld = over == _button;
+	} else if (_button) {
+		const uint16 id = _button;
+
+		_button = 0;
+		_buttonHeld = false;
+
+		if (over == id)
+			press(id);
+	}
+}
+
+void BoardScreen::update() {
+	const Input &input = _engine.input();
+	Common::Point mouse = input.mouse;
+
+	_ticks++;
+
+	if (_mode == kModeTwoPlayers)
+		updateClock();
+
+	if (_asking) {
+		explain();
+		return;
+	}
+
+	for (uint i = 0; i < input.keys.size() && !_leaving; i++)
+		key(input.keys[i]);
+
+	if (_leaving)
+		return;
+
+	if (_heldHint >= 0) {
+		Hint &hint = _bench.level().hints()[_heldHint];
+
+		hint.x = CLIP<int>(mouse.x - _grab.x, 0, kBinLeft - kHintWidth);
+		hint.y = CLIP<int>(mouse.y - _grab.y, 0, LaterEngine::kGoalTop - kHintHeight);
+
+		if (!input.down) {
+			const bool moved = _toolkit.touch().hasMoved(_pressedAt, mouse, kDragDistance);
+			const int which = _heldHint;
+
+			_heldHint = -1;
+
+			if (moved)
+				changed();
+			else
+				editHints(which);
+		}
+
+		return;
+	}
+
+	if (!_hands.isEmpty()) {
+		_hands.move(mouse, isOverBin());
+
+		// It may be dragged, or else taken with a click and let go of with another.
+		if (input.released ? _hands.release(mouse) : input.pressed)
+			seeTo(_hands.press(mouse));
+
+		return;
+	}
+
+	// What is behind the buttons is not to be had.
+	const bool atButtons = isOverBin() || mouse.y >= LaterEngine::kGoalTop || (_panelOpen && mouse.x < kPanelRight);
+
+	if (atButtons || _button) {
+		if (_button || !input.pressed || _binUi.buttonAt(mouse.x, mouse.y) || (_panelOpen && mouse.x < kPanelRight)) {
+			updateButtons();
+			return;
+		}
+
+		if (mouse.y >= LaterEngine::kGoalTop) {
+			if (isBuilding())
+				writeGoal();
+
+			return;
+		}
+
+		const int entry = binEntryAt(mouse.x, mouse.y);
+
+		if (entry >= 0)
+			pickFromBin(entry);
+
+		return;
+	}
+
+	// What is picked out is what the pointer is at by now.
+	if (_engine.isTouring())
+		mouse = input.after;
+
+	// Hints have some things to do to them as well.
+	for (uint i = 0; _chosenHint >= 0 && isBuilding() && i < _hintTools.size(); i++) {
+		if (_hintTools[i].box.contains(mouse)) {
+			if (input.pressed)
+				useHintTool(BoardTool(_hintTools[i]));
+
+			return;
+		}
+	}
+
+	_chosenHint = hintAt(mouse.x, mouse.y);
+
+	if (_chosenHint >= 0) {
+		const Hint &hint = _bench.level().hints()[_chosenHint];
+
+		choose(-1);
+		_hintTools.clear();
+		_hintTools.push_back(BoardTool(kToolTrash, hint.x - BoardTool::kSize, hint.y - BoardTool::kSize));
+		_hintTools.push_back(BoardTool(kToolTurn, hint.x - BoardTool::kSize, hint.y + kHintHeight));
+		_hintTools.push_back(BoardTool(kToolInfo, hint.x + kHintWidth, hint.y + kHintHeight));
+
+		if (!input.pressed)
+			return;
+
+		if (isBuilding()) {
+			_heldHint = _chosenHint;
+			_grab = Common::Point(mouse.x - hint.x, mouse.y - hint.y);
+			_pressedAt = mouse;
+			_chosenHint = -1;
+		} else {
+			draw();
+			showHint(_engine, hint.text);
+		}
+
+		return;
+	}
+
+	const BoardTool *const tool = _hands.toolAt(mouse.x, mouse.y);
+
+	if (tool) {
+		if (input.pressed)
+			useTool(BoardTool(*tool));
+
+		return;
+	}
+
+	const bool scenery = isBuilding() || _engine.prefers(kPrefersScenery);
+	bool near = false;
+	uint end;
+	const int link = _bench.linkAt(mouse.x, mouse.y, end);
+
+	if (_hands.chosen() >= 0 && link < 0) {
+		// The one that is picked out stays so while the pointer is about it,
+		// or there would be no getting to its tools.
+		static const int kAbout = 35;
+		Common::Rect about = _bench.boxOf(_hands.chosen());
+		const int other = _bench.partAt(mouse.x, mouse.y, -1, scenery);
+		const Part &chosen = _bench.parts()[_hands.chosen()];
+		const bool tied = chosen.isLink() && (other == chosen.linkA || other == chosen.linkB);
+		const bool covered = other >= 0 && other != _hands.chosen() && !tied && _bench.isOn(other, mouse.x, mouse.y);
+
+		if (!about.contains(mouse) || (covered && (chosen.isLink() || !_bench.isOn(_hands.chosen(), mouse.x, mouse.y)))) {
+			about.grow(kAbout);
+			near = about.contains(mouse);
+		}
+	}
+
+	if (link >= 0) {
+		_bench.pickEnd(end);
+		choose(link);
+	} else if (!near)
+		choose(_bench.partAt(mouse.x, mouse.y, _hands.chosen(), scenery));
+
+	if (input.copied && _hands.chosen() >= 0) {
+		takeAnother(_bench.parts()[_hands.chosen()].type, _hands.chosen());
+		return;
+	}
+
+	if (!input.pressed)
+		return;
+
+	if (link >= 0) {
+		if (_bench.isLocked(link) || !mayMove(link))
+			return;
+
+		_turnPart = link;
+		_hands.setDragging(!_engine.isTouring());
+		_hands.takeOff(link, end, mouse, isOverBin());
+		return;
+	}
+
+	if (near)
+		choose(-1);
+	else if (_hands.chosen() >= 0 && !_bench.isLocked(_hands.chosen()))
+		pickUp(_hands.chosen());
+}
+
+void BoardScreen::explain() {
+	const Input &input = _engine.input();
+	const Common::Point mouse = input.mouse;
+
+	if (!input.keys.empty())
+		_asking = false;
+
+	if (!input.pressed)
+		return;
+
+	uint topic = _panelOpen ? helpAt(_engine, _panelUi, mouse.x, mouse.y) : 0;
+
+	if (!topic)
+		topic = helpAt(_engine, _binUi, mouse.x, mouse.y);
+
+	if (!topic)
+		topic = helpAt(_engine, _goalUi, mouse.x, mouse.y);
+
+	const int entry = isOverBin() ? binEntryAt(mouse.x, mouse.y) : -1;
+	const int part = _bench.partAt(mouse.x, mouse.y, -1, true);
+
+	if (entry >= 0) {
+		showInfo(_engine, _cells[entry].entry.type);
+	} else if (topic) {
+		_asking = showHelp(_engine, topic);
+	} else if (part >= 0) {
+		showInfo(_engine, _bench.parts()[part].type);
+	} else {
+		_asking = false;
+	}
+}
+
+void BoardScreen::press(uint16 id) {
+	switch (id) {
+	case kBinPrevious:
+		turnPage(-1);
+		break;
+
+	case kBinNext:
+		turnPage(1);
+		break;
+
+	case kBinPlay:
+		play();
+		break;
+
+	case kBinPanel:
+		openPanel(!_panelOpen);
+		break;
+
+	case kBinShowScenery:
+	case kBinHideScenery:
+		if (isBuilding())
+			_sceneryPage = !_sceneryPage;
+		else
+			_engine.player().preferences ^= kPrefersScenery;
+
+		_page = 0;
+		setUpBin();
+		layOutBin();
+		break;
+
+	case kBinEndTurn:
+		endTurn();
+		break;
+
+	case kBinPuzzle:
+	case kBinWorkshop:
+	case kBinTwoPlayers:
+	case kBinBuilder:
+	case kBinTour:
+		draw();
+		_leaving = ask(_engine, _changed && !_engine.isTouring() && !_bench.parts().empty() && (_testing || isBuilding()) ? kTextLeaveUnsaved : kTextLeave, kMessageYes, kMessageNo);
+		break;
+
+	default:
+		pressPanel(id);
+		break;
+	}
+}
+
+// The panel
+
+void BoardScreen::openPanel(bool shown) {
+	_panelOpen = shown;
+
+	if (shown)
+		setUpPanel();
+}
+
+void BoardScreen::setUpPanel() {
+	static const uint kTipHide = 33, kTipShow = 26, kTipStart = 36, kTipEnd = 37, kTipDisk = 13, kTipLoad = 39;
+	static const uint kTipClear = 24, kTipRestart = 16;
+
+	const bool workshop = _mode == kModeWorkshop;
+	const bool builder = _mode == kModeBuilder;
+
+	_panelUi.show(kPanelBuilder, builder);
+	_panelUi.show(kPanelLock, workshop);
+	_panelUi.show(kPanelTest, workshop);
+	_panelUi.show(kPanelHint, !workshop && !builder);
+	_panelUi.show(kPanelDisk, !builder);
+	_panelUi.show(kPanelSolution, _mode == kModePlay && !_homeMade && _engine.player().puzzles[_puzzle] == kPuzzleSolved);
+
+	const auto tip = [&](uint16 id, uint is) {
+		if (InterfaceItem *const item = _panelUi.item(id))
+			item->tip = is;
+	};
+
+	tip(kPanelHint, _hintsShown ? kTipHide : kTipShow);
+	tip(kPanelTest, _testing ? kTipEnd : kTipStart);
+	tip(kPanelDisk, workshop ? kTipDisk : kTipLoad);
+	tip(kPanelClear, isBuilding() ? kTipClear : kTipRestart);
+
+	if (InterfaceItem *const item = _panelUi.item(kPanelTest))
+		item->on = _testing;
+
+	if (InterfaceItem *const item = _panelUi.item(kPanelSolution))
+		item->on = false;
+}
+
+void BoardScreen::pressPanel(uint16 id) {
+	draw();
+
+	switch (id) {
+	case kPanelDisk:
+		if (_testing)
+			endTest();
+
+		load();
+		break;
+
+	case kPanelMusic: {
+		bool other = false;
+
+		if (_testing)
+			endTest();
+
+		showMusic(_engine, &_bench.level(), other);
+
+		if (other && isBuilding())
+			changed();
+
+		break;
+	}
+
+	case kPanelGravity: {
+		bool other = false;
+
+		if (_testing)
+			endTest();
+
+		if (!isBuilding()) {
+			ask(_engine, kTextGravityElsewhere, kTextOk);
+			break;
+		}
+
+		showGravity(_engine, _bench.level(), other);
+
+		if (other) {
+			_bench.refresh();
+			changed();
+		}
+
+		break;
+	}
+
+	case kPanelClear:
+		if (_testing)
+			endTest();
+
+		if (!isBuilding()) {
+			restart();
+		} else if (!_changed || ask(_engine, kTextLoseChanges, kMessageYes, kMessageNo, kTextClear)) {
+			Level level;
+
+			level.startLater();
+			openMachine(level);
+			keepMachine();
+		}
+
+		break;
+
+	case kPanelHelp:
+		_asking = showHelp(_engine, kPanelHelpTopic);
+		break;
+
+	case kPanelLock:
+		if (_testing)
+			endTest();
+
+		lockOrHint();
+		break;
+
+	case kPanelBuilder:
+		guide();
+		break;
+
+	case kPanelHint:
+		showHintsNow(!_hintsShown);
+		break;
+
+	case kPanelTest:
+		if (_testing)
+			endTest();
+		else
+			startTest();
+
+		break;
+
+	case kPanelSolution:
+		showSolution();
+		break;
+
+	default:
+		break;
+	}
+
+	if (_panelOpen)
+		setUpPanel();
+}
+
+void BoardScreen::load() {
+	if (_mode == kModeWorkshop) {
+		const uint choice = showDisk(_engine);
+
+		if (choice == kDiskSave) {
+			save();
+			return;
+		}
+
+		if (choice != kDiskLoad || (_changed && !ask(_engine, kTextLoseChanges, kMessageYes, kMessageNo)))
+			return;
+	}
+
+	PuzzleChoice choice;
+
+	if (!choosePuzzle(_engine, choice, _mode == kModeWorkshop ? (uint)kHomeMadePuzzles : _mode == kModeTwoPlayers ? (uint)kTwoPlayerPuzzles : _homeMade ? (uint)kHomeMadePuzzles : LaterEngine::categoryOf(_puzzle)))
+		return;
+
+	if (choice.category == kHomeMadePuzzles) {
+		Level level;
+
+		if (!_engine.loadMachine(choice.puzzle, level))
+			return;
+
+		openMachine(level);
+	} else {
+		// One of the professor's can be looked into once it is solved.
+		static const uint kSolveItFirst = 210;
+
+		if (_mode == kModeWorkshop && _engine.player().puzzles[choice.puzzle] != kPuzzleSolved) {
+			ask(_engine, kSolveItFirst, kTextOk);
+			return;
+		}
+
+		if (_mode == kModePlay && !_homeMade && _engine.player().puzzles[_puzzle] == kPuzzleNew && choice.puzzle != (int)_puzzle)
+			_engine.player().puzzles[_puzzle] = kPuzzleSkipped;
+
+		openPuzzle(choice.puzzle);
+
+		if (_mode == kModeWorkshop)
+			openMachine(_level);
+
+		_engine.savePlayers();
+	}
+
+	showCard();
+}
+
+void BoardScreen::lockOrHint() {
+	const LockChoice choice = showLock(_engine);
+
+	if (choice == kLockAll || choice == kUnlockAll) {
+		if (_bench.lockAll(choice == kLockAll))
+			changed();
+
+		draw();
+		ask(_engine, choice == kLockAll ? kTextAllLocked : kTextAllUnlocked, kTextOk);
+	} else if (choice == kShowHints) {
+		editHints();
+	}
+}
+
+bool BoardScreen::save() {
+	if (_bench.isEmpty()) {
+		ask(_engine, kTextNothingToSave, kTextOk);
+		return false;
+	}
+
+	keepMachine();
+
+	if (!(_engine.isTouring() ? showSave(_engine) : _engine.saveGameDialog()))
+		return false;
+
+	_changed = false;
+	_saved = true;
+
+	return true;
+}
+
+void BoardScreen::showHintsNow(bool shown) {
+	bool any = isBuilding();
+
+	for (uint i = 0; i < _bench.level().hints().size(); i++)
+		any = any || !_bench.level().hints()[i].text.empty();
+
+	_hintsShown = shown && any;
+
+	if (shown && !any)
+		ask(_engine, kTextNoHints, kTextOk);
+}
+
+void BoardScreen::editHints(int which) {
+	Common::Array<Hint> &hints = _bench.level().hints();
+
+	for (;;) {
+		draw();
+
+		const HintChoice choice = writeHint(_engine, which >= 0 ? &hints[which].text : nullptr, !hints.empty());
+
+		if (which >= 0) {
+			if (hints[which].text.empty())
+				hints.remove_at(which);
+
+			changed();
+		}
+
+		which = -1;
+		_hintsShown = choice != kHintHide;
+
+		if (choice != kHintNew || _engine.isOver())
+			return;
+
+		if (hints.size() >= kMostHints) {
+			ask(_engine, kTextNoMoreHints, kTextOk);
+			continue;
+		}
+
+		Hint hint;
+
+		hint.x = kNewHintX;
+		hint.y = kNewHintY;
+		hints.push_back(hint);
+		which = hints.size() - 1;
+	}
+}
+
+int BoardScreen::hintAt(int x, int y) const {
+	const Common::Array<Hint> &hints = _bench.level().hints();
+
+	for (uint i = 0; _hintsShown && i < hints.size(); i++) {
+		if (!hints[i].text.empty() && Common::Rect(hints[i].x, hints[i].y, hints[i].x + kHintWidth, hints[i].y + kHintHeight).contains(x, y))
+			return i;
+	}
+
+	return -1;
+}
+
+void BoardScreen::useHintTool(const BoardTool &tool) {
+	Common::Array<Hint> &hints = _bench.level().hints();
+
+	switch (tool.kind) {
+	case kToolTrash:
+		_engine.playSound(kSoundTrash);
+		hints.remove_at(_chosenHint);
+		changed();
+		_chosenHint = -1;
+		break;
+	case kToolTurn:
+		_engine.playSound(kSoundTurn);
+		hints[_chosenHint].iconFlip = (hints[_chosenHint].iconFlip + 1) % 4;
+		changed();
+		break;
+	default:
+		editHints(_chosenHint);
+		_chosenHint = -1;
+		break;
+	}
+}
+
+/** Have the player draw a box, from one corner to the other. */
+Common::Rect BoardScreen::drawBox() {
+	Common::Point from;
+	bool begun = false;
+
+	choose(-1);
+
+	for (;;) {
+		const Common::Point mouse(CLIP<int>(_engine.input().mouse.x, 1, kBinLeft - 2), CLIP<int>(_engine.input().mouse.y, 1, LaterEngine::kGoalTop - 2));
+
+		draw();
+
+		const Common::Rect box(MIN(from.x, mouse.x), MIN(from.y, mouse.y), MAX(from.x, mouse.x), MAX(from.y, mouse.y));
+
+		if (begun)
+			drawDashes(box, 0);
+
+		if (!_engine.frame())
+			return Common::Rect();
+
+		_ticks++;
+
+		if (_engine.input().pressed) {
+			from = _engine.input().mouse;
+			begun = true;
+		} else if (begun && _engine.input().released) {
+			return box;
+		}
+	}
+}
+
+void BoardScreen::editGoals(uint part) {
+	bool other = false;
+
+	for (;;) {
+		draw();
+
+		const GoalsChoice choice = showGoals(_engine, _bench, part, _advanced, other);
+
+		if (choice == kGoalsRun) {
+			runMachine(true);
+			_bench.level().setGoalHold(MIN<uint>(_steps, 0x7fff));
+			other = true;
+		} else if (choice == kGoalsPlace) {
+			other = placeGoal(_bench, part, drawBox()) || other;
+		} else {
+			break;
+		}
+	}
+
+	if (other)
+		changed();
+}
+
+// The professor
+
+/** What there is to do to a puzzle, one after the other. */
+enum GuideStep {
+	kGuideHello,
+	kGuideParts,
+	kGuideMusic,
+	kGuideGoal,
+	kGuideTitle,
+	kGuideSolution,
+	kGuideHints,
+	kGuideLock,
+	kGuideUnlock,
+	kGuideSave,
+	kGuideOver
+};
+
+bool BoardScreen::isStepDone(uint step) const {
+	static const uint kEnoughParts = 5;
+
+	uint count = 0;
+
+	switch (step) {
+	case kGuideParts:
+		for (uint i = 0; i < _bench.parts().size(); i++)
+			count += _bench.parts()[i].placement != kPlacementBin;
+
+		return count >= kEnoughParts;
+	case kGuideGoal:
+		return !_bench.level().goal().empty();
+	case kGuideTitle:
+		return !_bench.level().title().empty();
+	case kGuideSolution:
+		return !_bench.level().goals().empty();
+	case kGuideHints:
+		return !_bench.level().hints().empty();
+	case kGuideSave:
+		return _saved;
+	default:
+		return true;
+	}
+}
+
+void BoardScreen::guide() {
+	/** What is said first, also if there is something already, and once it has been tried without and with success. */
+	static const byte kLines[][4] = {
+		{1, 2, 2, 2},
+		{3, 4, 5, 6},
+		{7, 7, 9, 9},
+		{10, 11, 12, 13},
+		{14, 15, 16, 17},
+		{22, 23, 24, 25},
+		{18, 19, 20, 21},
+		{26, 26, 26, 26},
+		{28, 28, 29, 29},
+		{30, 30, 31, 32},
+		{33, 33, 33, 33}
+	};
+
+	openPanel(true);
+
+	while (!_leaving && !_engine.isOver()) {
+		const bool done = isStepDone(_step);
+		const bool optional = _step == kGuideSolution || _step == kGuideHints;
+
+		draw();
+
+		const GuideChoice choice = showGuide(_engine, kLines[_step][(_tried ? 2 : 0) + done], _tried && (done || optional) && _step != kGuideSave, _step == kGuideOver);
+
+		if (choice == kGuideBye) {
+			press(kBinBuilder);
+			return;
+		}
+
+		const bool over = _tried && (done || optional) && choice == kGuideGoOn;
+
+		if (over || _step == kGuideHello || _step == kGuideLock || _step == kGuideOver) {
+			if (_step == kGuideOver) {
+				_step = kGuideHello;
+				return;
+			}
+
+			if (_step == kGuideLock) {
+				_bench.lockAll(true);
+				changed();
+			}
+
+			_step++;
+			_tried = false;
+			continue;
+		}
+
+		_tried = true;
+
+		switch (_step) {
+		case kGuideMusic: {
+			bool other = false;
+
+			showMusic(_engine, &_bench.level(), other);
+			break;
+		}
+		case kGuideGoal:
+			writeGoal();
+			break;
+		case kGuideTitle:
+			_bench.level().setTitle(askForName(_engine, _bench.level().title()));
+			changed();
+			break;
+		case kGuideHints:
+			editHints();
+			break;
+		case kGuideSave:
+			save();
+			break;
+		default:
+			// That is done on the board, and then they are asked for again.
+			return;
+		}
+	}
+}
+
+void BoardScreen::writeGoal() {
+	Common::String text = _bench.level().goal();
+	const InterfaceItem *const box = _goalUi.item(kGoalBox);
+	bool writing = true;
+
+	_toolkit.touch().showKeyboard(true);
+
+	while (box && writing) {
+		draw();
+
+		TextStyle style;
+		Graphics::Surface &screen = _engine.screen();
+
+		style.writing = _ticks / 8 % 2;
+		screen.fillRect(box->box, 15);
+		_toolkit.drawText(screen, text, box->box, style);
+		_engine.setPointer(kPointerPlain);
+
+		if (!_engine.frame())
+			break;
+
+		_ticks++;
+
+		const Input &input = _engine.input();
+
+		if (input.pressed)
+			writing = box->box.contains(input.mouse);
+
+		for (uint i = 0; i < input.keys.size(); i++) {
+			const Common::KeyState &key = input.keys[i];
+
+			if (key.keycode == Common::KEYCODE_RETURN || key.keycode == Common::KEYCODE_KP_ENTER || key.keycode == Common::KEYCODE_ESCAPE)
+				writing = false;
+			else if (key.keycode == Common::KEYCODE_BACKSPACE && !text.empty())
+				text.deleteLastChar();
+			else if (key.ascii >= 32 && key.ascii < 127 && text.size() < kLongestGoal)
+				text += (char)key.ascii;
+		}
+	}
+
+	_toolkit.touch().showKeyboard(false);
+
+	if (text != _bench.level().goal()) {
+		_bench.level().setGoal(text);
+		changed();
+	}
+}
+
+// Running it
+
+BoardScreen::Outcome BoardScreen::runMachine(bool untilPressed) {
+	static const uint kStepTicks = 2;
+
+	uint after = 0;
+	Outcome outcome = kStopped;
+	Common::Array<LightRun> lights;
+
+	_bench.start(_machine);
+	_steps = 0;
+	_engine.setPointer(_mode == kModeTwoPlayers ? kPointerPlayer + _turn : (uint)kPointerPlain);
+
+	for (;;) {
+		_machine.lightRuns(lights);
+		drawBoard(_machine.parts(), &lights);
+		drawBin(true);
+		drawGoal();
+
+		if (!_engine.frame(kStepTicks))
+			return kQuit;
+
+		_machine.step();
+		_steps++;
+
+		for (uint i = 0; i < _machine.pendingSounds().size(); i++)
+			_engine.playSound(_machine.pendingSounds()[i]);
+
+		_machine.clearPendingSounds();
+
+		if (!untilPressed && outcome != kWon && _machine.won() && !_bench.level().goals().empty()) {
+			outcome = kWon;
+			_engine.playSound(kSoundWon);
+		}
+
+		if (outcome == kWon && ++after > kStepsAfterWinning) {
+			drawBin();
+			return outcome;
+		}
+
+		if (outcome != kWon && (_engine.input().pressed || !_engine.input().keys.empty()))
+			return outcome;
+	}
+}
+
+void BoardScreen::play() {
+	const bool panel = _panelOpen;
+
+	openPanel(false);
+	choose(-1);
+
+	const Outcome outcome = runMachine();
+
+	if (outcome == kQuit)
+		return;
+
+	if (outcome == kWon) {
+		if (_mode == kModeTwoPlayers) {
+			_wins[_turn]++;
+			showClock();
+			drawGoal();
+			solvedRound();
+		} else if (_mode != kModePlay) {
+			ask(_engine, kTextWorkshopSolved, kTextOk);
+		} else {
+			solved();
+		}
+	}
+
+	openPanel(panel);
+}
+
+void BoardScreen::solved() {
+	const uint category = LaterEngine::categoryOf(_puzzle);
+	Common::Array<byte> &states = _engine.player().puzzles;
+	const bool first = !_homeMade && states[_puzzle] != kPuzzleSolved;
+
+	if (first) {
+		states[_puzzle] = kPuzzleSolved;
+		_engine.savePlayers();
+	}
+
+	for (;;) {
+		const SolvedChoice choice = showSolved(_engine);
+
+		if (_engine.isOver())
+			return;
+
+		if (choice != kRunAgain) {
+			if (choice == kPlaySame)
+				return;
+
+			break;
+		}
+
+		runMachine();
+	}
+
+	if (first) {
+		bool all = true;
+		bool everything = true;
+
+		for (uint i = 0; i < LaterEngine::firstPuzzle(kTwoPlayerPuzzles); i++) {
+			const bool done = states[i] == kPuzzleSolved;
+
+			everything = everything && done;
+			all = all && (done || LaterEngine::categoryOf(i) != category);
+		}
+
+		if (all && category < kTwoPlayerPuzzles)
+			showCategorySolved(_engine, everything ? 5 : category);
+	}
+
+	playNext();
+}
+
+void BoardScreen::playNext() {
+	const uint category = LaterEngine::categoryOf(_puzzle);
+
+	openPuzzle(_engine.nextPuzzle(category, _puzzle));
+	_engine.savePlayers();
+	showCard();
+}
+
+void BoardScreen::showSolution() {
+	if (!ask(_engine, kTextShowSolution, kMessageYes, kMessageNo))
+		return;
+
+	// The answer is how the parts are on file.
+	Level level = _level;
+
+	for (uint i = 0; i < level.parts().size(); i++) {
+		Part &part = level.parts()[i];
+
+		if (part.placement == kPlacementBin && !(part.flags3 & 0x100))
+			part.placement = kPlacementFixed;
+	}
+
+	const Level puzzle = _level;
+
+	_bench.open(level, false);
+	layOutBin();
+	_level = puzzle;
+}
+
+void BoardScreen::startTest() {
+	static bool told = false;
+
+	Common::MemoryWriteStreamDynamic machine(DisposeAfterUse::YES);
+
+	_bench.level().saveLater(machine, _bench.parts(), _engine.kinds());
+
+	Common::MemoryReadStream first(machine.getData(), machine.size());
+	Common::MemoryReadStream second(machine.getData(), machine.size());
+	Level level;
+
+	if (!_tested.load(first) || !level.load(second))
+		return;
+
+	if (!told)
+		ask(_engine, kTextTestDrive, kTextOk);
+
+	told = true;
+	const bool was = _changed;
+
+	_testing = true;
+	open(level, false);
+	_changed = was;
+}
+
+void BoardScreen::endTest() {
+	const bool was = _changed;
+
+	_testing = false;
+	open(_tested, true);
+	_changed = was;
+	keepMachine();
+	draw();
+}
+
+// Two players
+
+void BoardScreen::startMatch(bool again) {
+	static const int kUsualTime = 45 * 60;
+
+	MatchRules rules;
+	TextStyle style;
+
+	// Whoever has won goes on first, and to begin with it is the second.
+	_turn = again ? _wins[1] > _wins[0] : 1;
+	_engine.setPlainPointer(kPointerPlain);
+	rules.games = 3;
+
+	for (uint i = 0; i < 2; i++) {
+		rules.times[i] = kUsualTime;
+		rules.names[i] = again ? _names[i] : Toolkit::plainText(_toolkit.message(100 + i), style);
+	}
+
+	draw();
+
+	if (!chooseMatch(_engine, rules)) {
+		_leaving = true;
+		return;
+	}
+
+	_games = rules.games;
+
+	for (uint i = 0; i < 2; i++) {
+		_times[i] = rules.times[i];
+		_names[i] = rules.names[i];
+		_wins[i] = 0;
+		_goalUi.setText(kGoalFirstName + i, rules.names[i]);
+	}
+
+	newRound(again);
+}
+
+void BoardScreen::newRound(bool another) {
+	const uint first = LaterEngine::firstPuzzle(kTwoPlayerPuzzles);
+	const uint count = LaterEngine::firstPuzzle(kTwoPlayerPuzzles + 1) - first;
+	uint puzzle = _puzzle;
+
+	while (another && puzzle == _puzzle)
+		puzzle = first + _engine.dice().getRandomNumber(count - 1);
+
+	_turnStarted = false;
+	_engine.setPlainPointer(kPointerPlain);
+	openPuzzle(puzzle);
+	_clock = _times[_turn];
+	showClock();
+	showCard();
+	startTurn();
+}
+
+void BoardScreen::endTurn() {
+	// What fits where it is held stays there.
+	if (_hands.holding() == Hands::kPart && _hands.fits() && !_hands.isOutside())
+		seeTo(_hands.press(_engine.input().mouse));
+
+	if (_hands.holding() == Hands::kPart || _hands.holding() == Hands::kLink)
+		putBack(_hands.held());
+
+	_hands.forget();
+	_turn = !_turn;
+	startTurn();
+}
+
+void BoardScreen::startTurn() {
+	_turnStarted = true;
+	_turnPart = -1;
+	_clock = _times[_turn];
+	choose(-1);
+	showClock();
+	_engine.setPlainPointer(kPointerPlayer + _turn);
+	_engine.playSound(kSoundTurnStarts);
+	draw();
+	ask(_engine, _names[_turn] + _toolkit.message(kTextTurn).substr(2), kTextOk);
+}
+
+void BoardScreen::updateClock() {
+	_clock -= kFrameTicks;
+
+	if (_clock <= 0)
+		endTurn();
+
+	showClock();
+}
+
+void BoardScreen::showClock() {
+	const auto digit = [&](uint16 id, int value) {
+		if (InterfaceItem *const item = _goalUi.item(id))
+			item->picture = value % 10;
+	};
+
+	digit(kGoalTensOfSeconds, _clock / 600);
+	digit(kGoalSeconds, _clock / 60);
+	digit(kGoalTenths, _clock / 6);
+	digit(kGoalFirstScore, _wins[0]);
+	digit(kGoalSecondScore, _wins[1]);
+
+	if (InterfaceItem *const item = _goalUi.item(kGoalPlayers))
+		item->look = 3 + _turn;
+
+	// Whose turn it is stands out.
+	for (uint i = 0; i < 2; i++) {
+		_goalUi.setText(i ? kGoalSecondWins : kGoalFirstWins, Common::String(i == _turn ? "~C14" : "~C07") + _toolkit.message(kTextWins));
+		_goalUi.setText(kGoalFirstName + i, Common::String(i == _turn ? "~C15" : "~C07") + _names[i]);
+	}
+}
+
+void BoardScreen::solvedRound() {
+	const uint enough = _games / 2 + 1;
+	const Common::String &winner = _names[_turn];
+
+	if (_wins[_turn] < enough && _wins[0] + _wins[1] < _games) {
+		Common::String text = winner + _toolkit.message(kTextRoundWon).substr(2);
+
+		if (_wins[_turn] + 1 == enough)
+			text += "\\n\\n" + winner + " " + _toolkit.message(154);
+
+		while (ask(_engine, text, kTextPlayOn, kTextNoMoreRounds) && !_engine.isOver())
+			runMachine();
+
+		newRound(true);
+		return;
+	}
+
+	const Common::String text = winner + _toolkit.message(kTextMatchWon).substr(2);
+
+	while (ask(_engine, text, kTextPlayOn, kTextRematch) && !_engine.isOver())
+		runMachine();
+
+	startMatch(true);
+}
+
+void BoardScreen::run() {
+	Level loaded;
+
+	if (_engine.takeLoaded(loaded)) {
+		openMachine(loaded);
+		keepMachine();
+	} else if (isBuilding()) {
+		loaded.startLater();
+		openMachine(loaded);
+	} else if (_mode == kModeTwoPlayers) {
+		openPuzzle(LaterEngine::firstPuzzle(kTwoPlayerPuzzles));
+		startMatch(false);
+	} else {
+		const uint last = _engine.player().puzzle;
+
+		openPuzzle(_engine.player().puzzles[last] == kPuzzleNew ? last : _engine.nextPuzzle(LaterEngine::categoryOf(last), last));
+		showCard();
+	}
+
+	if (_mode == kModeBuilder)
+		guide();
+
+	while (!_leaving) {
+		updatePointer();
+		draw();
+
+		if (!_engine.frame(kFrameTicks))
+			break;
+
+		update();
+	}
+
+	_engine.savePlayers();
+}
+
+} // End of namespace Tim

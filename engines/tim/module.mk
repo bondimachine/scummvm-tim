@@ -1,26 +1,44 @@
 MODULE := engines/tim
 
 MODULE_OBJS = \
+	anm.o \
+	board.o \
 	console.o \
 	decompress.o \
+	dialogs.o \
 	font.o \
 	gfx.o \
+	gfx2.o \
 	goals.o \
+	hands.o \
 	image.o \
+	interface.o \
 	intro.o \
+	kinds.o \
+	later.o \
 	level.o \
 	machine.o \
 	metaengine.o \
 	panels.o \
+	parts2.o \
+	parts3.o \
 	password.o \
 	physics.o \
+	physics2.o \
 	resource.o \
+	ropes2.o \
 	saveload.o \
 	screens.o \
+	setups.o \
 	shapes.o \
 	sim.o \
+	sim2.o \
 	sound.o \
-	tim.o
+	tim.o \
+	touch.o \
+	workbench.o \
+	workbench1.o \
+	workbench2.o
 
 # This module can be built as a plugin
 ifeq ($(ENABLE_TIM), DYNAMIC_PLUGIN)

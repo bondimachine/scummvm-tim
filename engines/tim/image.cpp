@@ -25,6 +25,7 @@
 #include "common/substream.h"
 #include "common/textconsole.h"
 #include "graphics/palette.h"
+#include "image/pal.h"
 
 #include "tim/decompress.h"
 #include "tim/image.h"
@@ -179,40 +180,65 @@ static void readDimensions(Common::SeekableReadStream &stream, Common::Array<uin
 		heights[i] = stream.readUint16LE();
 }
 
+/** Unpack a chunk that names how it is packed and how big it unpacks to. */
+static bool unpackChunk(Common::SeekableReadStream &stream, uint32 size, Common::Array<byte> &pixels) {
+	if (size < 5)
+		return false;
+
+	const byte method = stream.readByte();
+	const uint32 unpackedSize = stream.readUint32LE();
+	Common::Array<byte> packed;
+
+	if (method != 0 && method != 2) {
+		warning("Bitmap::load: chunk packed by method %d, which is not supported", method);
+		return false;
+	}
+
+	if (size - 5 > (uint32)stream.size())
+		return false;
+
+	packed.resize(size - 5);
+
+	if (stream.read(packed.data(), packed.size()) != packed.size())
+		return false;
+
+	if (!method) {
+		pixels = packed;
+		return pixels.size() == unpackedSize;
+	}
+
+	pixels.resize(unpackedSize);
+
+	const uint32 produced = decompressLzw(pixels.data(), unpackedSize, packed.data(), packed.size());
+
+	if (produced != unpackedSize) {
+		warning("Bitmap::load: chunk unpacked to %d bytes of the %d it claims", produced, unpackedSize);
+		return false;
+	}
+
+	return true;
+}
+
 bool Bitmap::loadBinChunk(Common::SeekableReadStream &stream, uint32 size,
 						  const Common::Array<uint16> &widths,
 						  const Common::Array<uint16> &heights, byte transparentColor) {
-	// A "BIN:" chunk names how it is packed and how big it unpacks to, and
-	// comes out as four bits a pixel with each row padded to whole bytes.
-	const byte method = stream.readByte();
-	const uint32 unpackedSize = stream.readUint32LE();
+	// It comes out as four bits a pixel with each row padded to whole bytes.
+	// Pictures of 256 colours have the other four in a "VGA:" chunk alike.
+	Common::Array<byte> pixels, high;
 
-	if (method != 2) {
-		warning("Bitmap::load: BIN chunk packed by method %d, which is not supported", method);
+	if (!unpackChunk(stream, size, pixels))
 		return false;
-	}
 
-	const uint32 packedSize = size - 5;
-	byte *packed = (byte *)malloc(packedSize);
-	byte *pixels = (byte *)malloc(unpackedSize);
+	if (stream.pos() + 8 <= stream.size()) {
+		char tag[5];
 
-	if (!packed || !pixels) {
-		free(packed);
-		free(pixels);
-		return false;
-	}
+		stream.read(tag, 4);
+		tag[4] = 0;
 
-	stream.read(packed, packedSize);
+		const uint32 highSize = stream.readUint32LE();
 
-	const uint32 produced = decompressLzw(pixels, unpackedSize, packed, packedSize);
-
-	free(packed);
-
-	if (produced != unpackedSize) {
-		warning("Bitmap::load: BIN chunk unpacked to %d bytes of the %d it claims",
-				produced, unpackedSize);
-		free(pixels);
-		return false;
+		if (!scumm_stricmp(tag, "VGA:") && !unpackChunk(stream, highSize, high))
+			return false;
 	}
 
 	uint32 at = 0;
@@ -235,17 +261,18 @@ bool Bitmap::loadBinChunk(Common::SeekableReadStream &stream, uint32 size,
 			byte *line = (byte *)surface->getBasePtr(0, y);
 
 			for (uint16 x = 0; x < widths[i]; x++) {
-				const uint32 at2 = at + x / 2;
-				const byte packedByte = (at2 < unpackedSize) ? pixels[at2] : 0;
+				const uint32 from = at + x / 2;
+				const uint shift = (x & 1) ? 0 : 4;
 
-				line[x] = (x & 1) ? (packedByte & 0x0f) : (packedByte >> 4);
+				line[x] = from < pixels.size() ? (pixels[from] >> shift) & 0x0f : 0;
+
+				if (from < high.size())
+					line[x] |= ((high[from] >> shift) & 0x0f) << 4;
 			}
 
 			at += pitch;
 		}
 	}
-
-	free(pixels);
 
 	return true;
 }
@@ -295,13 +322,60 @@ bool loadScreen(Common::SeekableReadStream &stream, Graphics::Surface &surface) 
 	return true;
 }
 
+bool Bitmap::loadPlain(Common::SeekableReadStream &stream) {
+	// Where each picture starts is counted from the start of the file, which
+	// is a chunk header and a mark back.
+	const int64 start = stream.pos() - 10;
+	Common::Array<uint32> offsets;
+
+	offsets.resize(stream.readUint16LE());
+
+	for (uint i = 0; i < offsets.size(); i++)
+		offsets[i] = stream.readUint32LE();
+
+	for (uint i = 0; i < offsets.size(); i++) {
+		stream.seek(start + offsets[i]);
+
+		const uint width = stream.readUint16LE();
+		const uint height = stream.readUint16LE();
+		const byte method = stream.readByte();
+		const uint32 size = stream.readUint32LE();
+		Graphics::Surface *const surface = new Graphics::Surface();
+
+		_frames.push_back(surface);
+
+		if (stream.err() || stream.eos() || method || size != width * height) {
+			warning("Bitmap::load: picture %d of %d is not supported", i, offsets.size());
+			return false;
+		}
+
+		if (!size)
+			continue;
+
+		surface->create(width, height, Graphics::PixelFormat::createFormatCLUT8());
+
+		for (uint y = 0; y < height; y++)
+			stream.read(surface->getBasePtr(0, y), width);
+	}
+
+	return !stream.err();
+}
+
 bool Bitmap::load(Common::SeekableReadStream &stream, byte transparentColor) {
+	// What pictures of 256 colours have in place of their first chunk.
+	static const uint16 kPlain = 1000;
+
 	clear();
 
 	uint32 bmpSize, infSize, scnSize, offSize;
 
 	if (!readChunkHeader(stream, "BMP:", bmpSize))
 		return false;
+
+	if (stream.readUint16LE() == kPlain)
+		return loadPlain(stream);
+
+	stream.seek(-2, SEEK_CUR);
 
 	if (!readChunkHeader(stream, "INF:", infSize))
 		return false;
@@ -459,31 +533,6 @@ static bool loadVgaPalette(Common::SeekableReadStream &stream, Graphics::Palette
 	return !stream.err();
 }
 
-/** TIM3: a standard RIFF "PAL data" file of 8 bit RGBA quads. */
-static bool loadRiffPalette(Common::SeekableReadStream &stream, Graphics::Palette &palette,
-							int &transparentColor) {
-	// RIFF header, "PAL data" chunk header, then version and count.
-	stream.seek(22);
-
-	const uint count = stream.readUint16LE();
-
-	palette.resize(count, false);
-
-	for (uint i = 0; i < count; i++) {
-		const byte r = stream.readByte();
-		const byte g = stream.readByte();
-		const byte b = stream.readByte();
-
-		stream.readByte(); // flags
-
-		palette.set(i, r, g, b);
-	}
-
-	transparentColor = -1;
-
-	return !stream.err();
-}
-
 bool loadPalette(Common::SeekableReadStream &stream, Graphics::Palette &palette, int &transparentColor) {
 	char magic[5];
 
@@ -491,8 +540,11 @@ bool loadPalette(Common::SeekableReadStream &stream, Graphics::Palette &palette,
 	magic[4] = 0;
 	stream.seek(0);
 
-	if (!scumm_stricmp(magic, "RIFF"))
-		return loadRiffPalette(stream, palette, transparentColor);
+	if (!scumm_stricmp(magic, "RIFF")) {
+		transparentColor = -1;
+
+		return Image::loadRiffPalette(stream, palette);
+	}
 
 	if (!scumm_stricmp(magic, "PAL:"))
 		return loadVgaPalette(stream, palette, transparentColor);

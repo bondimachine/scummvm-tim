@@ -31,6 +31,8 @@
 
 static const PlainGameDescriptor timGames[] = {
 	{"tim", "The Incredible Machine"},
+	{"tim2", "The Incredible Machine 2"},
+	{"tim3", "The Incredible Machine 3"},
 	{nullptr, nullptr}
 };
 
@@ -76,6 +78,34 @@ static const TimGameDescription gameDescriptions[] = {
 		GID_TIM
 	},
 
+	{
+		{
+			"tim2",
+			nullptr,
+			AD_ENTRY2s("RESOURCE.MAP", "aeacfb0467dac724d01769c94474fd99", 11757,
+					   "RESOURCE.001", "6208677722f580cc7e1930a8dab0d5c8", 3689142),
+			Common::EN_ANY,
+			Common::kPlatformDOS,
+			ADGF_UNSTABLE,
+			GUIO0()
+		},
+		GID_TIM2
+	},
+
+	{
+		{
+			"tim3",
+			nullptr,
+			AD_ENTRY2s("RESOURCE.MAP", "d1e487d96ab3672e50302fef2efc24d4", 12276,
+					   "RESOURCE.001", "2b50b09c50090d4a589181129107a66c", 7508126),
+			Common::EN_ANY,
+			Common::kPlatformWindows,
+			ADGF_UNSTABLE,
+			GUIO0()
+		},
+		GID_TIM3
+	},
+
 	{AD_TABLE_END_MARKER, GID_TIM}
 };
 
@@ -91,6 +121,32 @@ static TimGameDescription g_fallbackDesc = {
 		GUIO0()
 	},
 	GID_TIM
+};
+
+static TimGameDescription g_fallbackDesc2 = {
+	{
+		"tim2",
+		nullptr,
+		AD_ENTRY1(nullptr, nullptr),
+		Common::UNK_LANG,
+		Common::kPlatformDOS,
+		ADGF_UNSTABLE,
+		GUIO0()
+	},
+	GID_TIM2
+};
+
+static TimGameDescription g_fallbackDesc3 = {
+	{
+		"tim3",
+		nullptr,
+		AD_ENTRY1(nullptr, nullptr),
+		Common::UNK_LANG,
+		Common::kPlatformWindows,
+		ADGF_UNSTABLE,
+		GUIO0()
+	},
+	GID_TIM3
 };
 
 /** Size of the NUL padded name fields in the resource archive. */
@@ -213,6 +269,7 @@ ADDetectedGame TimMetaEngineDetection::fallbackDetect(const FileMap &allFiles, c
 	bool haveArtwork = false;
 	bool haveLevel = false;
 	bool isTim2 = false;
+	bool isTim3 = false;
 
 	for (uint i = 0; i < names.size(); i++) {
 		const Common::String &name = names[i];
@@ -228,17 +285,18 @@ ADDetectedGame TimMetaEngineDetection::fallbackDetect(const FileMap &allFiles, c
 			haveLevel = true;
 		else if (name.hasSuffixIgnoreCase(".ANM"))
 			isTim2 = true;
+		else if (name.hasSuffixIgnoreCase(".HMI"))
+			isTim3 = true;
 	}
 
 	if (!havePalette || !haveArtwork || !haveLevel)
 		return ADDetectedGame();
 
-	// TIM2 draws its parts from .ANM scripts, which the engine cannot do yet,
-	// so leave those installations undetected rather than start on one.
-	if (isTim2) {
-		debugC(1, kDebugGlobalDetection, "TIM: skipping what looks like a TIM2 archive");
-		return ADDetectedGame();
-	}
+	if (isTim3)
+		return ADDetectedGame(&Tim::g_fallbackDesc3.desc);
+
+	if (isTim2)
+		return ADDetectedGame(&Tim::g_fallbackDesc2.desc);
 
 	return ADDetectedGame(&Tim::g_fallbackDesc.desc);
 }

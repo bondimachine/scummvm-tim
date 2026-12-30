@@ -132,12 +132,12 @@ Common::Error TimEngine::saveGameStream(Common::WriteStream *stream, bool isAuto
 	SavedGame game;
 
 	// What is in hand is as good as back where it was.
-	Common::Array<Part> parts = _parts;
+	FirstWorkbench bench(*_bench);
 
-	if (_drag == kDragMove && _dragPart >= 0 && _dragPart < (int)parts.size()) {
-		parts[_dragPart].x = (int16)_dragFromX;
-		parts[_dragPart].y = (int16)_dragFromY;
-	}
+	_hands->giveUpOn(bench);
+
+	const Common::Array<Part> &parts = bench.parts();
+	const Common::Array<BinSlot> &bin = bench.bin();
 
 	game.puzzle = _levelNames[_levelIndex];
 	game.freeform = _freeform;
@@ -146,9 +146,9 @@ Common::Error TimEngine::saveGameStream(Common::WriteStream *stream, bool isAuto
 	game.music = _level->music();
 	game.unlocked = _unlocked;
 	game.score = _score;
-	game.placedFirst = _placedFirst;
+	game.placedFirst = bench.placedFirst();
 	game.numParts = parts.size();
-	game.numKinds = _bin.size();
+	game.numKinds = bin.size();
 
 	for (uint i = 0; i < 2; i++) {
 		game.points[i] = _bonus[i].points;
@@ -159,22 +159,28 @@ Common::Error TimEngine::saveGameStream(Common::WriteStream *stream, bool isAuto
 	s.syncVersion(kSaveVersion);
 	game.sync(s);
 
-	for (uint i = 0; i < parts.size(); i++)
-		syncPart(s, parts[i]);
+	for (uint i = 0; i < parts.size(); i++) {
+		Part part = parts[i];
 
-	for (uint i = 0; i < _bin.size(); i++)
-		stream->writeUint32LE(_bin[i].count);
+		syncPart(s, part);
+	}
+
+	for (uint i = 0; i < bin.size(); i++)
+		stream->writeUint32LE(bin[i].count);
 
 	// The bin of a machine of one's own may have anything in it.
 	if (_freeform) {
 		Common::String goal = _level->goal();
-		byte ownBin = _ownBin;
+		byte ownBin = bench.isOwnBin();
 
 		s.syncString(goal);
 		s.syncAsByte(ownBin);
 
-		for (uint i = 0; i < _bin.size(); i++)
-			syncPart(s, _bin[i].part);
+		for (uint i = 0; i < bin.size(); i++) {
+			Part part = bin[i].part;
+
+			syncPart(s, part);
+		}
 	}
 
 	return stream->err() ? Common::kWritingFailed : Common::kNoError;
@@ -245,21 +251,21 @@ Common::Error TimEngine::loadGameStream(Common::SeekableReadStream *stream) {
 		_level->setGravity(game.gravity);
 		_level->setMusic(game.music);
 		_level->setGoal(goal);
-		_ownBin = ownBin != 0;
+		_bench->setOwnBin(ownBin != 0);
 		playLevelMusic();
 
-		for (uint i = _bin.size(); i < kinds.size(); i++)
-			slotFor(kinds[i]);
+		for (uint i = _bench->bin().size(); i < kinds.size(); i++)
+			_bench->slotFor(kinds[i]);
 	}
 
-	if (counts.size() != _bin.size())
+	if (counts.size() != _bench->bin().size())
 		return Common::kReadingFailed;
 
-	for (uint i = 0; i < _bin.size(); i++)
-		_bin[i].count = counts[i];
+	for (uint i = 0; i < counts.size(); i++)
+		_bench->setCount(i, counts[i]);
 
-	_parts = parts;
-	_placedFirst = game.placedFirst;
+	_bench->setParts(parts, game.placedFirst);
+	_hands->forget();
 	_score = game.score;
 	unlock(MIN<uint>(game.unlocked, _levelNames.size() - 1));
 
@@ -378,30 +384,13 @@ void TimEngine::loadMachineFile(const Common::String &name) {
 		return;
 	}
 
+	emptyHands();
 	delete _level;
 	_level = machine;
 	_renderer->setOrigin(_level->originX(), _level->originY());
 
-	// All of it is the player's.
-	emptyHands();
 	layOutLevel();
-	_ownBin = _level->ownBin();
-
-	if (_ownBin)
-		clearBin();
-
-	for (uint i = 0; i < _level->parts().size(); i++) {
-		const Part &part = _level->parts()[i];
-
-		if (part.placement == kPlacementBin) {
-			_bin[slotFor(part)].count++;
-		} else {
-			_parts.push_back(part);
-			_parts.back().binSlot = -1;
-		}
-	}
-
-	_placedFirst = 0;
+	_bench->openMachine(*_level, _kinds);
 	playLevelMusic();
 	setView(kViewPanel);
 }
@@ -415,14 +404,15 @@ void TimEngine::saveMachineFile(const Common::String &name) {
 		return;
 	}
 
+	const Common::Array<BinSlot> &slots = _bench->bin();
 	Common::Array<Part> bin;
 
-	for (uint i = 0; i < _bin.size(); i++) {
-		for (uint k = 0; k < _bin[i].count; k++)
-			bin.push_back(_bin[i].part);
+	for (uint i = 0; i < slots.size(); i++) {
+		for (uint k = 0; k < slots[i].count; k++)
+			bin.push_back(slots[i].part);
 	}
 
-	_level->saveMachine(*file, _parts, _evenMore, _ownBin ? &bin : nullptr);
+	_level->saveMachine(*file, _bench->parts(), _evenMore, _bench->isOwnBin() ? &bin : nullptr);
 	file->finalize();
 
 	const bool ok = !file->err();

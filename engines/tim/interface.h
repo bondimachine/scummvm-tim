@@ -1,0 +1,253 @@
+/* ScummVM - Graphic Adventure Engine
+ *
+ * ScummVM is the legal property of its developers, whose names
+ * are too numerous to list here. Please refer to the COPYRIGHT
+ * file distributed with this source distribution.
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program.  If not, see <http://www.gnu.org/licenses/>.
+ *
+ */
+
+#ifndef TIM_INTERFACE_H
+#define TIM_INTERFACE_H
+
+#include "common/array.h"
+#include "common/hash-str.h"
+#include "common/hashmap.h"
+#include "common/rect.h"
+#include "common/scummsys.h"
+#include "common/str-array.h"
+#include "common/str.h"
+
+#include "tim/touch.h"
+
+namespace Common {
+class SeekableReadStream;
+}
+
+namespace Graphics {
+struct Surface;
+}
+
+namespace Tim {
+
+class Animation;
+class GameFont;
+class Renderer;
+class TimArchive;
+
+/** How a text is laid out within a box. */
+struct TextStyle {
+	enum Align {
+		kCentered, ///< each line in the middle
+		kLeft,     ///< at the left edge of the box
+		kBlock,    ///< in line at the left, but all of them in the middle
+		kRight
+	};
+
+	Align align;
+	bool middle; ///< whether it is halfway down the box, and not at the top
+	byte color;
+
+	/** From 2 up, the letters stand out, with a lighter edge from 3 up. */
+	uint edges;
+	uint font;
+	bool writing; ///< there is a line after the last letter, for more to go there
+
+	TextStyle() : align(kCentered), middle(true), color(0), edges(1), font(0), writing(false) {}
+};
+
+/** A picture to cover with what there is behind the screens without a board. */
+struct Paper {
+	const char *file;
+	uint picture;
+
+	Paper(const char *f = "SIGN_IN.BMP", uint p = 2) : file(f), picture(p) {}
+};
+
+/** What all the screens of The Incredible Machine 2 are drawn with. */
+class Toolkit {
+public:
+	Toolkit(TimArchive &archive, Renderer &renderer);
+	~Toolkit();
+
+	/** Read what has to be there for anything to show. */
+	bool load();
+
+	Renderer &renderer() { return _renderer; }
+	Touch &touch() { return _touch; }
+
+	/** A line of one of the files with what the game says, from the first. */
+	const Common::String &text(const Common::String &file, uint line);
+	const Common::StringArray &lines(const Common::String &file);
+
+	/** One of the messages that are told or asked, or that buttons bear. */
+	const Common::String &message(uint number) { return text("INTRFACE.RES", number); }
+
+	const Animation *animation(const Common::String &name);
+
+	const GameFont &font(uint index) const { return *_fonts[MIN<uint>(index, kFontCount - 1)]; }
+
+	/** Draw a text, whose first letters may say how. Lines are at most as wide as the box. */
+	void drawText(Graphics::Surface &dest, const Common::String &text, const Common::Rect &box, TextStyle style) const;
+
+	/** Break a text into the lines that it takes. */
+	void breakText(const Common::String &text, int width, uint font, Common::StringArray &lines) const;
+
+	/** Take off what a text says about how it is drawn. */
+	static Common::String plainText(const Common::String &text, TextStyle &style);
+
+	/** Draw a box with one of the frames there are for them. */
+	void drawBox(Graphics::Surface &dest, const Common::Rect &box, uint style) const;
+	void drawFramed(Graphics::Surface &dest, const Common::Rect &box, uint firstPicture, byte fill) const;
+
+	/** Cover an area with paper, which is where it would be if it went over the whole screen. */
+	void drawWallpaper(Graphics::Surface &dest, const Common::Rect &area, const Paper &paper, byte color) const;
+
+	/** Black out every other point, as is done to what is behind a question. */
+	static void dim(Graphics::Surface &dest, const Common::Rect &area);
+
+private:
+	static const uint kFontCount = 3;
+
+	TimArchive &_archive;
+	Renderer &_renderer;
+	GameFont *_fonts[kFontCount];
+	Common::HashMap<Common::String, Common::StringArray> _texts;
+	Common::HashMap<Common::String, Animation *> _animations;
+	Common::String _nothing;
+	Touch _touch;
+};
+
+/** Something on one of the screens. */
+struct InterfaceItem {
+	enum Kind {
+		kPicture = 0,
+		kButton,
+		kPictureButton,
+		kSwitch,
+		kField,
+		kRepeating
+	};
+
+	uint16 kind;
+	uint16 id;
+
+	/** What is said about it when it is pointed at, or a negative one. */
+	int16 tip;
+	Common::Rect box;
+
+	/** Whether it is drawn from an animation, and which part of it, or how else. */
+	bool isArt;
+	int16 look;
+	int16 artX;
+	int16 artY;
+
+	/** On what can be typed into, where that shows. */
+	Common::Rect textBox;
+	uint16 textFlags;
+
+	/** How far from the middle of its box what it says is. */
+	int16 textX;
+	int16 textY;
+
+	/** What it says, if not what the game's files have. */
+	Common::String text;
+	bool ownText;
+	bool writing;
+
+	bool hidden;
+	bool disabled;
+	bool on;
+
+	/** Which of the pictures of its part of the animation it shows. */
+	uint picture;
+
+	InterfaceItem() : kind(kPicture), id(0), tip(-1), isArt(false), look(0), artX(0), artY(0), textFlags(0), textX(0), textY(0),
+		ownText(false), writing(false), hidden(false), disabled(false), on(false), picture(0) {}
+
+	/** Whether it is something to press. */
+	bool isButton() const { return kind == kButton || kind == kPictureButton || kind == kSwitch || kind == kRepeating; }
+	void move(int dx, int dy);
+	void setText(const Common::String &newText) {
+		text = newText;
+		ownText = true;
+	}
+};
+
+/**
+ * An ".ITF" file, which says what there is on one of the screens of The
+ * Incredible Machine 2, and where.
+ */
+class Interface {
+public:
+	Interface(Toolkit &toolkit, const Common::String &name);
+
+	/** Whether there is any such thing. */
+	bool loaded() const { return !_items.empty(); }
+
+	InterfaceItem *item(uint16 id);
+	const InterfaceItem *item(uint16 id) const;
+	Common::Array<InterfaceItem> &items() { return _items; }
+	const Common::Array<InterfaceItem> &items() const { return _items; }
+
+	/** Hide or show something, if it is there. */
+	void show(uint16 id, bool shown = true);
+	void setText(uint16 id, const Common::String &text);
+
+	void move(int dx, int dy);
+
+	/**
+	 * Have something more, behind or in front of all the rest. The Incredible
+	 * Machine 3 leaves out what its windows had no use for.
+	 */
+	void add(uint16 id, uint16 kind, const Common::Rect &box, bool isArt, int16 look, bool behind);
+
+	/** Cover the whole screen with the paper, if there was nothing for that. */
+	void addPaper(const Common::Rect &screen);
+
+	/** What there is to press at a place, or 0. A finger need not be right on it, if it may be near. */
+	uint16 buttonAt(int x, int y, bool near = false) const;
+
+	/** What there is to say something about, or nullptr. */
+	const InterfaceItem *tipAt(int x, int y) const;
+
+	/** Everything, with one of the buttons down. */
+	void draw(Graphics::Surface &dest, uint16 pressed = 0) const;
+	void drawItem(Graphics::Surface &dest, const InterfaceItem &item, bool pressed) const;
+
+	/** The paper behind it, for those that have some. */
+	void setPaper(const Paper &paper, byte color) {
+		_paper = paper;
+		_paperColor = color;
+	}
+
+	/** The box that everything is in, which is that of the item at the back. */
+	Common::Rect bounds() const { return _items.empty() ? Common::Rect() : _items.back().box; }
+
+private:
+	bool load(Common::SeekableReadStream &stream);
+
+	Toolkit &_toolkit;
+	const Animation *_animation;
+
+	/** Those in front come first. */
+	Common::Array<InterfaceItem> _items;
+	Paper _paper;
+	byte _paperColor;
+};
+
+} // End of namespace Tim
+
+#endif

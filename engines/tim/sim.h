@@ -49,15 +49,23 @@ struct Beam {
 			x(a), y(b), glassX(c), glassTop(d), glassBottom(e) {}
 };
 
+/** Where the light of a laser goes, from one mirror to the next. */
+struct LightRun {
+	uint part;
+	byte color;
+	Common::Array<Common::Point> points;
+};
+
 /** A stretch of rope between two points, in screen coordinates. */
 struct RopeRun {
 	int x1, y1, x2, y2;
 	int sag;         ///< how much longer the rope is than the way it has to go
 	bool knot1, knot2; ///< whether it is tied at either end, not over a pulley
+	bool isCable;    ///< whether it is made of steel
 
-	RopeRun() : x1(0), y1(0), x2(0), y2(0), sag(0), knot1(false), knot2(false) {}
+	RopeRun() : x1(0), y1(0), x2(0), y2(0), sag(0), knot1(false), knot2(false), isCable(false) {}
 	RopeRun(int a, int b, int c, int d) :
-			x1(a), y1(b), x2(c), y2(d), sag(0), knot1(false), knot2(false) {}
+			x1(a), y1(b), x2(c), y2(d), sag(0), knot1(false), knot2(false), isCable(false) {}
 };
 
 /** A part of the machine while it runs, in the coordinates of the puzzle. */

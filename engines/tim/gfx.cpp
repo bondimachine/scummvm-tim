@@ -26,6 +26,7 @@
 #include "common/textconsole.h"
 #include "graphics/surface.h"
 
+#include "tim/anm.h"
 #include "tim/gfx.h"
 #include "tim/image.h"
 #include "tim/level.h"
@@ -42,9 +43,16 @@ static const int kWallTileSize = 16;
 static const byte kBeltColor = 0;
 static const byte kRopeColor = 6;
 
+/** In the later game they are three wide, in these. */
+static const byte kThickBeltColors[] = {7, 8, 0};
+static const byte kThickRopeColors[] = {6, 14, 13};
+static const byte kThickCableColors[] = {8, 7, 0};
+
 /** From a knot's top left to the point the rope is tied to. */
 static const int kKnotX = 5;
 static const int kKnotY = 2;
+static const int kBigKnotX = 8;
+static const int kBigKnotY = 7;
 
 /** Rope is drawn straight if it has no more than this to spare. */
 static const int kTightRope = 4;
@@ -55,11 +63,17 @@ static const int kShrunkWidth = 256;
 static const int kShrunkFrom = 560;
 
 Renderer::Renderer(TimArchive &archive, byte transparentColor) :
-		_archive(archive), _transparentColor(transparentColor), _originX(8), _originY(8), _shrunk(false) {
+		_archive(archive), _transparentColor(transparentColor), _originX(8), _originY(8), _shrunk(false), _animated(false) {
 }
 
 Renderer::~Renderer() {
 	for (Common::HashMap<uint16, Bitmap *>::iterator it = _bitmaps.begin(); it != _bitmaps.end(); ++it)
+		delete it->_value;
+
+	for (Common::HashMap<uint16, Animation *>::iterator it = _animations.begin(); it != _animations.end(); ++it)
+		delete it->_value;
+
+	for (Common::HashMap<Common::String, Bitmap *>::iterator it = _namedBitmaps.begin(); it != _namedBitmaps.end(); ++it)
 		delete it->_value;
 }
 
@@ -324,9 +338,25 @@ void Renderer::beltAnchor(const Part &part, int &x, int &y) {
 	y += part.beltAnchorSize / 2;
 }
 
+/** Where the ropes go on a see-saw of the later game that is not level. */
+static bool ropeOnTeeter(const Part &part, uint slot, int &x, int &y) {
+	static const byte down[2][2][2] = {{{5, 26}, {72, 2}}, {{10, 2}, {78, 26}}};
+
+	if ((part.type != kPartTeeter && part.type != kPartLaterTeeter) || (part.appearance & ~2))
+		return false;
+
+	x = down[part.appearance / 2][slot][0];
+	y = down[part.appearance / 2][slot][1];
+
+	return true;
+}
+
 void Renderer::ropeAnchor(const Part &part, int &x, int &y, uint slot) {
-	if (!ropePoint(part.type, part.appearance, part.flipHoriz(), part.flipVert(), slot, x, y)) {
-		const bool farSide = part.isPulley() && slot;
+	const bool known = _animated ? ropeOnTeeter(part, slot & 1, x, y)
+		: ropePoint(part.type, part.appearance, part.flipHoriz(), part.flipVert(), slot, x, y);
+
+	if (!known) {
+		const bool farSide = slot && (part.isPulley() || _animated);
 
 		x = farSide ? part.ropeAnchorX2 : part.ropeAnchorX;
 		y = farSide ? part.ropeAnchorY2 : part.ropeAnchorY;
@@ -379,9 +409,26 @@ static void drawLine(Graphics::Surface &dest, int x1, int y1, int x2, int y2, by
 	}
 }
 
+void Renderer::drawStretch(Graphics::Surface &dest, int x1, int y1, int x2, int y2, const byte *colors) const {
+	if (!_animated) {
+		drawLine(dest, x1, y1, x2, y2, kRopeColor);
+		return;
+	}
+
+	// These are lit from one side, with the middle drawn last.
+	const bool steep = ABS(x2 - x1) < ABS(y2 - y1);
+	const int aside = steep ? 1 : 0;
+	const int down = steep ? 0 : 1;
+
+	drawLine(dest, x1 - aside, y1 - down, x2 - aside, y2 - down, colors[0]);
+	drawLine(dest, x1 + aside, y1 + down, x2 + aside, y2 + down, colors[2]);
+	drawLine(dest, x1, y1, x2, y2, colors[1]);
+}
+
 void Renderer::drawRope(Graphics::Surface &dest, const RopeRun &run, const Graphics::Surface *knot) const {
 	const int x1 = shownAt(run.x1), y1 = shownAt(run.y1);
 	const int x2 = shownAt(run.x2), y2 = shownAt(run.y2);
+	const byte *const colors = run.isCable ? kThickCableColors : kThickRopeColors;
 	int x = x1;
 	int y = y1;
 
@@ -396,30 +443,53 @@ void Renderer::drawRope(Graphics::Surface &dest, const RopeRun &run, const Graph
 			const int nextX = (x1 * left * left + 2 * middleX * left * i + x2 * i * i) / all;
 			const int nextY = (y1 * left * left + 2 * middleY * left * i + y2 * i * i) / all;
 
-			drawLine(dest, x, y, nextX, nextY, kRopeColor);
+			drawStretch(dest, x, y, nextX, nextY, colors);
 			x = nextX;
 			y = nextY;
 		}
 	}
 
-	drawLine(dest, x, y, x2, y2, kRopeColor);
+	drawStretch(dest, x, y, x2, y2, colors);
 
 	// The knots are too small to show.
 	if (_shrunk)
 		return;
 
+	const int knotX = _animated ? kBigKnotX : kKnotX;
+	const int knotY = _animated ? kBigKnotY : kKnotY;
+
 	if (knot && run.knot1)
-		blit(dest, *knot, run.x1 - kKnotX, run.y1 - kKnotY);
+		blit(dest, *knot, run.x1 - knotX, run.y1 - knotY);
 
 	if (knot && run.knot2)
-		blit(dest, *knot, run.x2 - kKnotX, run.y2 - kKnotY);
+		blit(dest, *knot, run.x2 - knotX, run.y2 - knotY);
+}
+
+void Renderer::drawThickBelt(Graphics::Surface &dest, const Part &from, const Part &to) const {
+	const int x1 = from.x + _originX + from.beltAnchorX;
+	const int y1 = from.y + _originY + from.beltAnchorY;
+	const int x2 = to.x + _originX + to.beltAnchorX;
+	const int y2 = to.y + _originY + to.beltAnchorY;
+	const int size1 = from.beltAnchorSize + 1;
+	const int size2 = to.beltAnchorSize + 1;
+
+	if (ABS(x1 - x2) < ABS(y1 - y2)) {
+		drawStretch(dest, x1 - size1, y1, x2 - size2, y2, kThickBeltColors);
+		drawStretch(dest, x1 + size1, y1, x2 + size2, y2, kThickBeltColors);
+	} else {
+		drawStretch(dest, x1, y1 - size1, x2, y2 - size2, kThickBeltColors);
+		drawStretch(dest, x1, y1 + size1, x2, y2 + size2, kThickBeltColors);
+	}
 }
 
 void Renderer::drawLinks(Graphics::Surface &dest, const Common::Array<Part> &parts,
-						 const Graphics::Surface *knot, int skip, const Common::Array<RopeRun> *ropes) {
+						 const Graphics::Surface *knot, const Common::Array<RopeRun> *ropes) {
 	const auto belt = [&](int fromX, int fromY, int toX, int toY) {
 		drawLine(dest, shownAt(fromX), shownAt(fromY), shownAt(toX), shownAt(toY), kBeltColor);
 	};
+
+	const Bitmap *const cableEnds = _animated ? bitmapNamed("PART76.BMP") : nullptr;
+	const Graphics::Surface *const cableKnot = cableEnds ? cableEnds->frame(0) : nullptr;
 
 	for (uint i = 0; i < parts.size(); i++) {
 		const Part &link = parts[i];
@@ -427,15 +497,15 @@ void Renderer::drawLinks(Graphics::Surface &dest, const Common::Array<Part> &par
 		if (!link.isLink() || link.linkA < 0 || link.linkB < 0)
 			continue;
 
-		// One being moved trails from the pointer instead.
-		if ((int)i == skip)
-			continue;
-
 		if ((uint)link.linkA >= parts.size() || (uint)link.linkB >= parts.size()) {
 			warning("Renderer: link %d joins parts %d and %d, which are out of range",
 					i, link.linkA, link.linkB);
 			continue;
 		}
+
+		if (link.placement == kPlacementBin || parts[link.linkA].placement == kPlacementBin
+			|| parts[link.linkB].placement == kPlacementBin)
+			continue;
 
 		if (!link.drivesLink()) {
 			if (ropes)
@@ -447,6 +517,14 @@ void Renderer::drawLinks(Graphics::Surface &dest, const Common::Array<Part> &par
 
 			followRope(parts, link, path);
 
+			bool whole = true;
+
+			for (uint k = 0; k < path.size(); k++)
+				whole = whole && parts[path[k]].placement != kPlacementBin;
+
+			if (!whole)
+				continue;
+
 			for (uint k = 0; k + 1 < path.size(); k++) {
 				const Part &a = parts[path[k]];
 				const Part &b = parts[path[k + 1]];
@@ -456,7 +534,8 @@ void Renderer::drawLinks(Graphics::Surface &dest, const Common::Array<Part> &par
 				run.knot2 = k + 2 == path.size();
 				ropeAnchor(a, run.x1, run.y1, k ? a.ropeSide(path[k + 1]) : link.ropeSlotA);
 				ropeAnchor(b, run.x2, run.y2, run.knot2 ? link.ropeSlotB : b.ropeSide(path[k]));
-				drawRope(dest, run, knot);
+				run.isCable = link.type == kPartSteelCable;
+				drawRope(dest, run, run.isCable ? cableKnot : knot);
 			}
 
 			continue;
@@ -465,6 +544,11 @@ void Renderer::drawLinks(Graphics::Surface &dest, const Common::Array<Part> &par
 		const Part &from = parts[link.linkA];
 		const Part &to = parts[link.linkB];
 		int x1, y1, x2, y2;
+
+		if (_animated) {
+			drawThickBelt(dest, from, to);
+			continue;
+		}
 
 		beltCorner(from, x1, y1);
 		beltCorner(to, x2, y2);

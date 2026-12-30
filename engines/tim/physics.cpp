@@ -168,13 +168,18 @@ static bool between(int a, int b, int value) {
 	return value >= MIN(a, b) && value <= MAX(a, b);
 }
 
+/** What the sums of the first games are cut down to. */
+static int64 narrow(int64 value, bool wide) {
+	return wide ? value : (int16)value;
+}
+
 /** Where two lines cross, if they do. */
-bool cross(const Line &a, const Line &b, int &x, int &y) {
+bool cross(const Line &a, const Line &b, int &x, int &y, bool wide) {
 	const int64 ay = a.y1 - a.y2, ax = a.x1 - a.x2;
 	const int64 by = b.y2 - b.y1, bx = b.x2 - b.x1;
-	const int64 ac = (int16)(a.x2 * ay - a.y2 * ax);
-	const int64 bc = (int16)(b.x1 * by - b.y1 * bx);
-	const int64 steepness = (int16)(by * ax - ay * bx);
+	const int64 ac = narrow(a.x2 * ay - a.y2 * ax, wide);
+	const int64 bc = narrow(b.x1 * by - b.y1 * bx, wide);
+	const int64 steepness = narrow(by * ax - ay * bx, wide);
 
 	if (steepness) {
 		x = (int)((bc * ax - ac * bx) / steepness);

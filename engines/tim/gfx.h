@@ -24,7 +24,9 @@
 
 #include "common/array.h"
 #include "common/hashmap.h"
+#include "common/hash-str.h"
 #include "common/scummsys.h"
+#include "common/str.h"
 
 namespace Graphics {
 struct Surface;
@@ -32,9 +34,11 @@ struct Surface;
 
 namespace Tim {
 
+class Animation;
 class Bitmap;
 class Level;
 struct Part;
+struct LightRun;
 struct RopeRun;
 class TimArchive;
 
@@ -64,6 +68,13 @@ public:
 	 */
 	void drawParts(Graphics::Surface &dest, const Common::Array<Part> &parts, int from, int to);
 
+	/**
+	 * Draw all the parts on a board of The Incredible Machine 2, with the
+	 * belts and ropes between them, and the light that shines while it runs.
+	 */
+	void drawAnimatedParts(Graphics::Surface &dest, const Common::Array<Part> &parts,
+						   const Common::Array<LightRun> *lights = nullptr);
+
 	/** Draw one part, wherever it happens to be, or what a layer has of it. */
 	void drawPart(Graphics::Surface &dest, const Part &part, int layer = -1);
 
@@ -71,11 +82,10 @@ public:
 	 * Draw the belts and ropes that join parts together, which have no
 	 * artwork of their own but for the knots a rope is tied with.
 	 *
-	 * @param skip   one to leave out, being moved about
 	 * @param ropes  where the ropes run, if not as the parts have it
 	 */
 	void drawLinks(Graphics::Surface &dest, const Common::Array<Part> &parts, const Graphics::Surface *knot,
-				   int skip = -1, const Common::Array<RopeRun> *ropes = nullptr);
+				   const Common::Array<RopeRun> *ropes = nullptr);
 
 	/** Centre of a part's pulley in screen coordinates. */
 	void beltAnchor(const Part &part, int &x, int &y);
@@ -88,8 +98,17 @@ public:
 	/** The decoded artwork for a part type, or nullptr if it has none. */
 	const Bitmap *bitmapForPart(uint16 type);
 
+	/** What a part of The Incredible Machine 2 is drawn from, or nullptr. */
+	const Animation *animationForPart(uint16 type);
+
 	/** The sprite a part shows, or nullptr if it has no artwork. */
 	const Graphics::Surface *spriteForPart(const Part &part);
+
+	/** One of the pictures in a file, or nullptr. */
+	const Graphics::Surface *picture(const Common::String &fileName, uint frame);
+
+	/** Draw a frame of an animation, with its top left at a place. */
+	void drawAnimation(Graphics::Surface &dest, const Animation &animation, uint frame, int x, int y);
 
 	int originX() const { return _originX; }
 	int originY() const { return _originY; }
@@ -102,9 +121,29 @@ private:
 
 	/** The top left of a part's pulley, likewise. */
 	void beltCorner(const Part &part, int &x, int &y);
+	/** Draw a stretch of belt or rope, which is thicker in the later game. */
+	void drawStretch(Graphics::Surface &dest, int x1, int y1, int x2, int y2, const byte *colors) const;
+
+	/** Draw a belt around two wheels, each with its middle and its radius. */
+	void drawThickBelt(Graphics::Surface &dest, const Part &from, const Part &to) const;
 	void drawRope(Graphics::Surface &dest, const RopeRun &run, const Graphics::Surface *knot) const;
 	void drawPicture(Graphics::Surface &dest, const Part &part, const Graphics::Surface &picture, int x, int y) const;
 	void drawWall(Graphics::Surface &dest, const Part &part);
+
+	const Bitmap *bitmapNamed(const Common::String &name);
+
+	/**
+	 * Draw a frame of an animation, turned about within some size.
+	 *
+	 * @param only  the one of the things it has to draw, or -1 for them all
+	 */
+	void drawFrame(Graphics::Surface &dest, const Animation &animation, uint index, int x, int y,
+				   int width, int height, bool flipHoriz, bool flipVert, int only = -1);
+	void drawAnimatedPart(Graphics::Surface &dest, const Part &part, int only = -1);
+	void drawTiles(Graphics::Surface &dest, const Part &part, const Animation &animation);
+
+	/** Draw what shows where a wall comes up against others. */
+	void drawJoints(Graphics::Surface &dest, const Common::Array<Part> &parts, const Part &part);
 
 	TimArchive &_archive;
 	byte _transparentColor;
@@ -112,7 +151,12 @@ private:
 	int _originY;
 	bool _shrunk;
 
+	/** Whether it is showing The Incredible Machine 2. */
+	bool _animated;
+
 	Common::HashMap<uint16, Bitmap *> _bitmaps;
+	Common::HashMap<uint16, Animation *> _animations;
+	Common::HashMap<Common::String, Bitmap *> _namedBitmaps;
 };
 
 } // End of namespace Tim

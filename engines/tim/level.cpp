@@ -31,10 +31,31 @@ namespace Tim {
 
 /** Show whether something is plugged into one of the sockets of a part. */
 static void showPlug(Part &part, uint slot, bool in) {
+	if (part.type == kPartLaserOutlet) {
+		const uint16 color = part.appearance % kLaserColors;
+		const uint16 plugs = part.appearance / kLaserColors;
+
+		part.appearance = color + (in ? plugs | 1 << slot : plugs & ~(1 << slot)) * kLaserColors;
+		return;
+	}
+
 	const uint16 bit = (part.type == kPartGenerator ? 4 : 1) << slot;
 
 	part.appearance = in ? (part.appearance | bit) : (part.appearance & ~bit);
 }
+
+/** The same, for all the sockets of a part of The Incredible Machine 2. */
+static void showPlugs(Part &part) {
+	const uint16 in = (part.plugA >= 0 ? 1 : 0) | (part.plugB >= 0 ? 2 : 0);
+
+	if (part.type == kPartLaserOutlet)
+		part.appearance = part.appearance % kLaserColors + in * kLaserColors;
+	else
+		part.appearance = (part.appearance & ~3) | in;
+}
+
+/** What is behind the puzzles that do not say. */
+static const byte kUsualBackground = 3;
 
 /** How near a socket a part has to stand to be plugged into it. */
 static const int kPlugReach = 8;
@@ -128,6 +149,9 @@ Part::Part() :
 		ropeSlotA(0), ropeSlotB(0), plugA(-1), plugB(-1),
 		ropeNeighbourA(-1), ropeNeighbourB(-1),
 		connected1(-1), connected2(-1), placement(kPlacementFixed), binSlot(-1) {
+	for (uint i = 0; i < ARRAYSIZE(ball); i++)
+		ball[i] = 0;
+
 }
 
 bool Part::makesSense(uint numParts) const {
@@ -237,7 +261,7 @@ void untieRope(Common::Array<Part> &parts, const Part &rope) {
 		parts[path[i]].ropeNeighbourA = parts[path[i]].ropeNeighbourB = -1;
 }
 
-void tieRope(Common::Array<Part> &parts, const Part &rope, const Common::Array<uint> &pulleys) {
+void tieRope(Common::Array<Part> &parts, const Part &rope, const Common::Array<uint> &pulleys, bool later) {
 	const int16 from = rope.linkA;
 	const int16 to = rope.linkB;
 	const bool any = !pulleys.empty();
@@ -252,14 +276,19 @@ void tieRope(Common::Array<Part> &parts, const Part &rope, const Common::Array<u
 		pulley.ropeNeighbourB = i ? (int16)pulleys[i - 1] : from;
 	}
 
-	turnPulleys(parts, rope);
+	turnPulleys(parts, rope, later);
 }
 
 /** Which way a pulley is from what the rope goes to next. */
-static uint16 pullOn(const Part &pulley, const Part &other, uint slot) {
+static uint16 pullOn(const Part &pulley, const Part &other, uint slot, bool later) {
 	int x = 0, y = 0;
 
-	if (!other.isPulley() && !ropePoint(other.type, other.appearance, other.flipHoriz(), other.flipVert(), slot, x, y)) {
+	if (later) {
+		if (!other.isPulley()) {
+			x = slot ? other.ropeAnchorX2 : other.ropeAnchorX;
+			y = slot ? other.ropeAnchorY2 : other.ropeAnchorY;
+		}
+	} else if (!other.isPulley() && !ropePoint(other.type, other.appearance, other.flipHoriz(), other.flipVert(), slot, x, y)) {
 		x = other.ropeAnchorX;
 		y = other.ropeAnchorY;
 	}
@@ -267,7 +296,7 @@ static uint16 pullOn(const Part &pulley, const Part &other, uint slot) {
 	return (uint16)(angleOf(pulley.x - other.x - x, pulley.y - other.y - y) + 0x2000);
 }
 
-void turnPulleys(Common::Array<Part> &parts, const Part &rope) {
+void turnPulleys(Common::Array<Part> &parts, const Part &rope, bool later) {
 	Common::Array<uint> path;
 
 	followRope(parts, rope, path);
@@ -275,8 +304,8 @@ void turnPulleys(Common::Array<Part> &parts, const Part &rope) {
 	for (uint i = 1; i + 1 < path.size(); i++) {
 		Part &pulley = parts[path[i]];
 
-		const uint16 in = pullOn(pulley, parts[path[i - 1]], i == 1 ? rope.ropeSlotA : 0);
-		const uint16 out = pullOn(pulley, parts[path[i + 1]], i + 2 == path.size() ? rope.ropeSlotB : 0);
+		const uint16 in = pullOn(pulley, parts[path[i - 1]], i == 1 ? rope.ropeSlotA : 0, later);
+		const uint16 out = pullOn(pulley, parts[path[i + 1]], i + 2 == path.size() ? rope.ropeSlotB : 0, later);
 		const uint16 between = out - in;
 		const bool ahead = between < 0x8000;
 
@@ -286,17 +315,23 @@ void turnPulleys(Common::Array<Part> &parts, const Part &rope) {
 		const uint way = middle >> 14;
 		const bool upright = !(way & 1);
 		const bool near = (way == 0 || way == 1) == ahead;
-		const byte start = near ? 0 : 15;
-		const byte stop = near ? 15 : 0;
+
+		// The wheel of the later games is bigger, and the rope is on the far
+		// side of it.
+		const byte low = later && !upright ? 4 : 0;
+		const byte high = low + (later ? 17 : 15);
+		const byte start = near ? low : high;
+		const byte stop = near ? high : low;
+		const byte side = later ? (way == 1 || way == 2 ? 17 : 4) : (way == 1 || way == 2 ? 6 : 10);
 
 		pulley.appearance = way;
 
 		if (upright) {
 			pulley.ropeAnchorX = start;
 			pulley.ropeAnchorX2 = stop;
-			pulley.ropeAnchorY = pulley.ropeAnchorY2 = way ? 6 : 10;
+			pulley.ropeAnchorY = pulley.ropeAnchorY2 = side;
 		} else {
-			pulley.ropeAnchorX = pulley.ropeAnchorX2 = way == 1 ? 6 : 10;
+			pulley.ropeAnchorX = pulley.ropeAnchorX2 = side;
 			pulley.ropeAnchorY = start;
 			pulley.ropeAnchorY2 = stop;
 		}
@@ -362,7 +397,7 @@ void plugIn(Common::Array<Part> &parts, uint index) {
 
 Level::Level() :
 		_format(kFormatUnknown), _bonus1(0), _bonus2(0), _airPressure(0), _gravity(0),
-		_originX(0), _originY(0), _music(0), _ownBin(false) {
+		_originX(0), _originY(0), _music(0), _backgroundColor(0), _ownBin(false), _goalHold(0) {
 }
 
 bool Level::readPart(Common::SeekableReadStream &stream, PartPlacement placement, bool demo) {
@@ -427,7 +462,10 @@ bool Level::readPart(Common::SeekableReadStream &stream, PartPlacement placement
 	const uint extra = partExtraSize(part.type, demo);
 
 	if (extra) {
-		if (part.isPulley() && extra >= 2) {
+		if (part.type == kPartProgrammableBall && extra == sizeof(part.ball)) {
+			for (uint i = 0; i < ARRAYSIZE(part.ball); i++)
+				part.ball[i] = stream.readSint16LE();
+		} else if (part.isPulley() && extra >= 2) {
 			part.ropeNeighbourB = stream.readSint16LE();
 			stream.skip(extra - 2);
 		} else {
@@ -450,7 +488,7 @@ bool Level::readPart(Common::SeekableReadStream &stream, PartPlacement placement
 		}
 	}
 
-	if (part.flags3 & kPartGivesPower) {
+	if ((part.flags3 & kPartGivesPower) && _format != kFormatTim2) {
 		showPlug(part, 0, part.plugA >= 0);
 		showPlug(part, 1, part.plugB >= 0);
 	}
@@ -546,7 +584,7 @@ bool Level::loadTim2(Common::SeekableReadStream &stream, uint16 magic2) {
 
 	if (magic2 == 0x0113 || magic2 == 0x0114) {
 		stream.readByte(); // unknown
-		stream.readByte(); // background colour
+		_backgroundColor = stream.readByte();
 	}
 
 	_title = stream.readString();
@@ -592,7 +630,75 @@ bool Level::loadTim2(Common::SeekableReadStream &stream, uint16 magic2) {
 			return false;
 	}
 
-	// The solution that follows is not read yet.
+	// What is not locked where it stands is for the player to put there.
+	for (uint i = 0; i < _parts.size(); i++) {
+		if (!(_parts[i].flags3 & kPartLocked))
+			_parts[i].placement = kPlacementBin;
+	}
+
+	// Some levels were made when the jack-in-the-box was a pixel narrower,
+	// which shows in one that is turned about.
+	for (uint i = 0; i < _parts.size(); i++) {
+		Part &part = _parts[i];
+
+		if (part.type == kPartJackInTheBox)
+			part.width2 = part.width1;
+	}
+
+	// What a remote control sets off comes with it.
+	for (uint i = 0; i < _parts.size(); i++) {
+		const int16 remote = _parts[i].connected2;
+
+		if (_parts[i].type != kPartDetonator || remote < 0 || (uint)remote >= _parts.size())
+			continue;
+
+		if (_parts[remote].placement == kPlacementBin)
+			_parts[i].placement = kPlacementBin;
+		else if (_parts[i].placement == kPlacementBin)
+			_parts[remote].placement = kPlacementBin;
+	}
+
+	// Nor are two parts plugged into each other until both are there.
+	for (uint i = 0; i < _parts.size(); i++) {
+		Part &part = _parts[i];
+		int16 *const plugs[2] = {&part.plugA, &part.plugB};
+
+		for (uint slot = 0; slot < 2 && !part.isLink() && !part.isPulley(); slot++) {
+			const int16 other = *plugs[slot];
+
+			if (other < 0 || (uint)other >= _parts.size() || _parts[other].placement == part.placement)
+				continue;
+
+			*plugs[slot] = -1;
+		}
+
+		if (part.flags3 & kPartGivesPower)
+			showPlugs(part);
+	}
+
+	const uint16 numGoals = stream.readUint16LE();
+
+	for (uint i = 0; i < 8; i++) {
+		LevelGoal goal;
+
+		goal.part = stream.readSint16LE();
+		goal.from = goal.to = stream.readSint16LE();
+
+		// The oldest ones only had one picture to wait for.
+		if (magic2 > 0x0109)
+			goal.to = stream.readSint16LE();
+
+		goal.count = stream.readSint16LE();
+		goal.x = stream.readSint16LE();
+		goal.y = stream.readSint16LE();
+		goal.width = stream.readSint16LE();
+		goal.height = stream.readSint16LE();
+
+		if (i < numGoals)
+			_goals.push_back(goal);
+	}
+
+	_goalHold = stream.readUint16LE();
 
 	return true;
 }
@@ -602,12 +708,14 @@ bool Level::load(Common::SeekableReadStream &stream) {
 	_goal.clear();
 	_parts.clear();
 	_hints.clear();
+	_goals.clear();
+	_goalHold = 0;
 	_format = kFormatUnknown;
 	_bonus1 = 0;
 	_bonus2 = 0;
-	// Every shipped puzzle uses this, and TIM2 has no field for it.
-	_originX = 8;
-	_originY = 8;
+	_originX = 0;
+	_originY = 0;
+	_backgroundColor = kUsualBackground;
 
 	const uint16 magic1 = stream.readUint16LE();
 	const uint16 magic2 = stream.readUint16LE();

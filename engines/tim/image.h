@@ -74,6 +74,7 @@ private:
 	void clear();
 
 	/** Read the packed form some of the interface artwork is kept in. */
+	bool loadPlain(Common::SeekableReadStream &stream);
 	bool loadBinChunk(Common::SeekableReadStream &stream, uint32 size,
 					  const Common::Array<uint16> &widths,
 					  const Common::Array<uint16> &heights, byte transparentColor);

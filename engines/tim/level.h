@@ -114,7 +114,30 @@ enum PartType {
 	kPartBumper = 64,
 	kPartTitleBall = 65,
 	kPartSteelCable = 76,
-	kPartProgrammableBall = 87
+	kPartSnips = 77,
+	kPartFlint = 78,
+	kPartProgrammableBall = 87,
+	kPartMirror = 94,
+	kPartLaserOutlet = 96,
+	kPartPoolCue = 117,
+	kPartElectricPlug = 120,
+	kPartLaterTeeter = 139,
+	kPartLaserDetector = 148
+};
+
+/** How many colours the outlets that run on laser light come in. */
+static const uint16 kLaserColors = 7;
+
+/** Those of The Incredible Machine 2 that are something else in the first. */
+enum LaterPartType {
+	kPartDetonator = 22,
+	kPartPhazer = 27,
+	kPartCautionWall = 56,
+	kPartCurvedPipe = 57,
+	kPartMouseHole = 66,
+	kPartMatch = 75,
+	kPartColorBlock = 127,
+	kPartMessage = 136
 };
 
 /** Bits of Part::flags2 that affect how the part is drawn. */
@@ -153,7 +176,8 @@ enum PartBehaviorFlags {
 	kPartGivesPower = 2, ///< in flags3: has a pair of sockets
 	kPartBurns = 4,      ///< in flags3: has a fuse
 	kPartGoesAnywhere = 8, ///< in flags3: is not kept to the grid the others are built on
-	kPartLocked = 0x40    ///< in flags3: stays where it is until it is let go of
+	kPartLocked = 0x40,   ///< in flags3: stays where it is until it is let go of
+	kPartScenery = 0x1000 ///< in flags3: only there to be looked at
 };
 
 /**
@@ -166,6 +190,7 @@ enum TeeterState {
 	kTeeterRightDown = 2
 };
 
+class Kinds;
 struct Part;
 
 /**
@@ -250,6 +275,12 @@ struct Part {
 	int16 connected2;
 	PartPlacement placement;
 
+	/**
+	 * What a ball that can be set up is like: its density, bounce, friction,
+	 * pull, mass and picture.
+	 */
+	int16 ball[6];
+
 	/** On one out of the parts bin, its place there, or -1. */
 	int16 binSlot;
 
@@ -308,13 +339,18 @@ struct Part {
 void followRope(const Common::Array<Part> &parts, const Part &rope, Common::Array<uint> &path);
 
 /** Tie the ends its rope names to each other, over some pulleys in turn. */
-void tieRope(Common::Array<Part> &parts, const Part &rope, const Common::Array<uint> &pulleys);
+void tieRope(Common::Array<Part> &parts, const Part &rope, const Common::Array<uint> &pulleys, bool later = false);
 
 /** Undo that, leaving the rope with the ends it had. */
 void untieRope(Common::Array<Part> &parts, const Part &rope);
 
-/** Turn the pulleys a rope goes over to face the way it pulls on them. */
-void turnPulleys(Common::Array<Part> &parts, const Part &rope);
+/**
+ * Turn the pulleys a rope goes over to face the way it pulls on them.
+ *
+ * @param later  whether they are those of The Incredible Machine 2, which know
+ *               where they are tied
+ */
+void turnPulleys(Common::Array<Part> &parts, const Part &rope, bool later = false);
 
 /**
  * Plug a part that runs off a socket into the one it is standing next to,
@@ -333,6 +369,20 @@ struct Hint {
 	Common::String text;
 
 	Hint() : x(0), y(0), iconFlip(0) {}
+};
+
+/** Something that has to come about for a TIM2 puzzle to be solved. */
+struct LevelGoal {
+	int16 part;
+	int16 from;   ///< the pictures the part may show
+	int16 to;
+	int16 count;  ///< how many like it there have to be, or 0 for just itself
+	int16 x;      ///< or else where on the board it has to get
+	int16 y;
+	int16 width;  ///< -1 for anywhere off the board
+	int16 height;
+
+	LevelGoal() : part(-1), from(0), to(0), count(0), x(0), y(0), width(0), height(0) {}
 };
 
 /**
@@ -364,10 +414,19 @@ public:
 	/** Whether what a machine has in its bin is all there is to use. */
 	bool ownBin() const { return _ownBin; }
 
+	/** Start on an empty board of The Incredible Machine 2. */
+	void startLater();
+
+	/** Write a machine that The Incredible Machine 2 can read, with what it is meant to do. */
+	void saveLater(Common::WriteStream &stream, const Common::Array<Part> &parts, const Kinds &kinds) const;
+
 	void setAirPressure(int16 airPressure) { _airPressure = airPressure; }
 	void setGravity(int16 gravity) { _gravity = gravity; }
 	void setMusic(uint16 music) { _music = music; }
 	void setGoal(const Common::String &goal) { _goal = goal; }
+	void setTitle(const Common::String &title) { _title = title; }
+	void setBackgroundColor(byte color) { _backgroundColor = color; }
+	void setGoalHold(uint16 steps) { _goalHold = steps; }
 	void setOrigin(int16 x, int16 y) {
 		_originX = x;
 		_originY = y;
@@ -377,12 +436,22 @@ public:
 	const Common::String &title() const { return _title; }
 	const Common::String &goal() const { return _goal; }
 	const Common::Array<Part> &parts() const { return _parts; }
+	Common::Array<Part> &parts() { return _parts; }
 	const Common::Array<Hint> &hints() const { return _hints; }
+	const Common::Array<LevelGoal> &goals() const { return _goals; }
+	Common::Array<Hint> &hints() { return _hints; }
+	Common::Array<LevelGoal> &goals() { return _goals; }
+
+	/** How many steps they have to go on for. */
+	uint16 goalHold() const { return _goalHold; }
 	uint16 bonus1() const { return _bonus1; }
 	uint16 bonus2() const { return _bonus2; }
 	int16 airPressure() const { return _airPressure; }
 	int16 gravity() const { return _gravity; }
 	uint16 music() const { return _music; }
+
+	/** What is behind everything, where a puzzle has its own. */
+	byte backgroundColor() const { return _backgroundColor; }
 
 	/**
 	 * Where the playfield starts on screen. Part positions are stored
@@ -409,8 +478,11 @@ private:
 	int16 _originX;
 	int16 _originY;
 	uint16 _music;
+	byte _backgroundColor;
 	bool _ownBin;
 	Common::Array<Part> _parts;
+	Common::Array<LevelGoal> _goals;
+	uint16 _goalHold;
 	Common::Array<Hint> _hints;
 };
 

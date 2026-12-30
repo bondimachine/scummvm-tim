@@ -200,6 +200,10 @@ static const uint kLongRestTicks = 240;
 /** The sound stops, or goes back to the beginning, here. */
 static const byte kEndOfChannel = 0xfc;
 
+/** A channel that tells the player what to do, and what it says to mark where to go back to. */
+static const byte kControlChannel = 15;
+static const byte kLoopHere = 127;
+
 /** The game's music runs at sixty ticks a second. */
 static const uint kTicksPerSecond = 60;
 
@@ -247,8 +251,11 @@ void writeUint32BE(Common::Array<byte> &out, uint32 value) {
 
 } // End of anonymous namespace
 
-byte *convertSoundToSmf(const byte *data, uint32 size, uint32 &smfSize) {
+byte *convertSoundToSmf(const byte *data, uint32 size, uint32 &smfSize, uint32 *loopFrom, uint32 *loopTo) {
 	smfSize = 0;
+
+	if (loopFrom)
+		*loopFrom = 0;
 
 	if (!data || size < kSoundHeaderSize + 2)
 		return nullptr;
@@ -332,6 +339,16 @@ byte *convertSoundToSmf(const byte *data, uint32 size, uint32 &smfSize) {
 			if (at + needed > end)
 				break;
 
+			// The last channel is not for the sound card. All that matters
+			// here is where a tune goes on from once it is over.
+			if ((status & 0x0f) == kControlChannel) {
+				if (command == 0xc0 && data[at] == kLoopHere && loopFrom)
+					*loopFrom = tick;
+
+				at += needed;
+				continue;
+			}
+
 			TimedEvent event;
 
 			event.tick = tick;
@@ -374,7 +391,11 @@ byte *convertSoundToSmf(const byte *data, uint32 size, uint32 &smfSize) {
 			track.push_back(events[i].data[k]);
 	}
 
-	writeVariableLength(track, 0);
+	if (loopTo)
+		*loopTo = previous;
+
+	// It is over a tick later, for the parser to go back before that.
+	writeVariableLength(track, loopTo ? 1 : 0);
 	track.push_back(0xff);
 	track.push_back(0x2f);
 	track.push_back(0x00);
@@ -457,7 +478,7 @@ bool getSampledSound(const byte *data, uint32 size, uint16 &rate,
 
 SoundPlayer::SoundPlayer() :
 		_driver(nullptr), _musicParser(nullptr), _effectParser(nullptr),
-		_musicSmf(nullptr), _effectSmf(nullptr) {
+		_musicSmf(nullptr), _effectSmf(nullptr), _hmiMusic(false) {
 }
 
 SoundPlayer::~SoundPlayer() {
@@ -485,7 +506,7 @@ SoundPlayer::~SoundPlayer() {
 	free(_effectSmf);
 }
 
-bool SoundPlayer::open() {
+bool SoundPlayer::open(bool hmiMusic) {
 	const MidiDriver::DeviceHandle device =
 		MidiDriver::detectDevice(MDT_MIDI | MDT_ADLIB | MDT_PREFER_GM);
 
@@ -516,7 +537,8 @@ bool SoundPlayer::open() {
 	_driver->setSourceType(kSourceMusic, MidiDriver_Multisource::SOURCE_TYPE_MUSIC);
 	_driver->setSourceType(kSourceEffect, MidiDriver_Multisource::SOURCE_TYPE_SFX);
 
-	_musicParser = MidiParser::createParser_SMF(kSourceMusic);
+	_hmiMusic = hmiMusic;
+	_musicParser = hmiMusic ? MidiParser::createParser_HMI(kSourceMusic) : MidiParser::createParser_SMF(kSourceMusic);
 	_musicParser->setMidiDriver(_driver);
 	_musicParser->setTimerRate(_driver->getBaseTempo());
 
@@ -553,7 +575,8 @@ void SoundPlayer::start(MidiParser *parser, byte *&slot, const byte *data, uint3
 	slot = nullptr;
 
 	uint32 smfSize = 0;
-	byte *smf = convertSoundToSmf(data, size, smfSize);
+	uint32 loopFrom = 0, loopTo = 0;
+	byte *smf = convertSoundToSmf(data, size, smfSize, &loopFrom, &loopTo);
 
 	if (!smf)
 		return;
@@ -569,10 +592,34 @@ void SoundPlayer::start(MidiParser *parser, byte *&slot, const byte *data, uint3
 	}
 
 	parser->property(MidiParser::mpAutoLoop, loop ? 1 : 0);
+
+	if (loop)
+		parser->setLoopSection(loopFrom, loopTo);
+	else
+		parser->clearLoopSection();
+
 	parser->setTrack(0);
 }
 
 void SoundPlayer::playMusic(const byte *data, uint32 size) {
+	if (_hmiMusic) {
+		stopMusic();
+
+		// The parser takes these as they are, and knows how they loop.
+		_musicSmf = _musicParser ? (byte *)malloc(size) : nullptr;
+
+		if (!_musicSmf)
+			return;
+
+		memcpy(_musicSmf, data, size);
+		_musicParser->property(MidiParser::mpAutoLoop, 1);
+
+		if (!_musicParser->loadMusic(_musicSmf, size))
+			stopMusic();
+
+		return;
+	}
+
 	start(_musicParser, _musicSmf, data, size, true);
 }
 

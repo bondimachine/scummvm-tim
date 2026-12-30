@@ -136,24 +136,16 @@ void TimEngine::setView(View view) {
 	_view = view;
 	_heldButton = kButtonNone;
 	_dialog = Dialog();
+	hover();
 }
 
 void TimEngine::emptyHands() {
-	while (_drag != kDragNothing || _linkPart >= 0 || _beltFrom >= 0 || _heldSlot >= 0)
-		dropHeldPart();
-}
-
-void TimEngine::showKeyboard(bool show) {
-	if (!_touch || show == _keyboard)
-		return;
-
-	g_system->setFeatureState(OSystem::kFeatureVirtualKeyboard, show);
-	_keyboard = show;
+	_hands->giveUp();
 }
 
 void TimEngine::finishGoal() {
 	_typingGoal = false;
-	showKeyboard(false);
+	_touch.showKeyboard(false);
 }
 
 void TimEngine::openPanel() {
@@ -459,28 +451,15 @@ Button TimEngine::buttonAt(int x, int y) const {
 
 	// A finger does not have to be right on one of them.
 	if (_touch && (_view != kViewBoard || _dialog.kind != kDialogNone) && x < kPlayfieldWidth) {
-		Button nearest = kButtonNone;
-		int distance = 0;
+		Nearest nearest(x, y, kButtonSlack);
 
 		for (int i = kButtonNone + 1; i < kButtonCount; i++) {
-			Common::Rect box = buttonRect((Button)i);
-
-			if (!buttonShows((Button)i))
-				continue;
-
-			const int dx = MAX(MAX(box.left - x, x - box.right), 0);
-			const int dy = MAX(MAX(box.top - y, y - box.bottom), 0);
-
-			box.grow(kButtonSlack);
-
-			if (box.contains(x, y) && (nearest == kButtonNone || dx * dx + dy * dy < distance)) {
-				nearest = (Button)i;
-				distance = dx * dx + dy * dy;
-			}
+			if (buttonShows((Button)i))
+				nearest.add(i, buttonRect((Button)i));
 		}
 
-		if (nearest != kButtonNone)
-			return nearest;
+		if (nearest.found())
+			return (Button)nearest.id();
 	}
 
 	// The machine on the control panel is as good as the button.
@@ -548,7 +527,7 @@ void TimEngine::pressButton(Button button) {
 
 	case kButtonGoal:
 		_typingGoal = true;
-		showKeyboard(true);
+		_touch.showKeyboard(true);
 		break;
 
 	case kButtonAdjust:
@@ -649,7 +628,7 @@ void TimEngine::handlePanelClick() {
 	const int typedTop = _view == kViewSelect ? 310 : 262;
 
 	if ((_view == kViewSelect || _view == kViewFiles) && Common::Rect(140, typedTop, 264, typedTop + 30).contains(_mouse))
-		showKeyboard(true);
+		_touch.showKeyboard(true);
 
 	if (_view == kViewAdjust) {
 		handleAdjustClick();
@@ -775,28 +754,10 @@ void TimEngine::handleKey(const Common::KeyState &key) {
 
 // --- round the board --------------------------------------------------------
 
-void TimEngine::binKinds(Common::Array<uint> &kinds) const {
-	kinds.clear();
-
-	for (uint i = 0; i < _bin.size(); i++) {
-		if (binCount(i))
-			kinds.push_back(i);
-	}
-}
-
-uint TimEngine::binCount(uint slot) const {
-	// There is no end to them when building something of one's own. What is
-	// in hand is not in the bin.
-	if (_freeform && !_ownBin)
-		return 1;
-
-	return _bin[slot].count - ((int)slot == _heldSlot ? 1 : 0);
-}
-
 void TimEngine::turnBinPage(bool forward) {
-	Common::Array<uint> kinds;
+	Common::Array<BinEntry> kinds;
 
-	binKinds(kinds);
+	_bench->listBin(kinds);
 
 	if (kinds.empty())
 		_binTop = 0;
@@ -812,12 +773,12 @@ int TimEngine::slotAtBinPosition(int y) const {
 	if (y < kBinTop || y >= kBinTop + (int)kBinRows * kBinRowHeight)
 		return -1;
 
-	Common::Array<uint> kinds;
+	Common::Array<BinEntry> kinds;
 	const uint row = _binTop + MIN<uint>(y >= kBinTop + 45 ? (y - kBinTop - 45) / kBinRowHeight + 1 : 0, kBinRows - 1);
 
-	binKinds(kinds);
+	_bench->listBin(kinds);
 
-	return row < kinds.size() ? (int)kinds[row] : -1;
+	return row < kinds.size() ? (int)kinds[row].type : -1;
 }
 
 void TimEngine::drawRunPicture() {
@@ -871,19 +832,19 @@ void TimEngine::drawPartsBin() {
 	if (isDown(kButtonBinForward))
 		put(41, 605, 69);
 
-	Common::Array<uint> kinds;
+	Common::Array<BinEntry> kinds;
 
-	binKinds(kinds);
+	_bench->listBin(kinds);
 
 	// Using the last of something shortens the list.
 	if (_binTop >= kinds.size())
 		_binTop = kinds.empty() ? 0 : (kinds.size() - 1) / kBinRows * kBinRows;
 
 	for (uint row = 0; row < kBinRows && _binTop + row < kinds.size(); row++) {
-		const uint slot = kinds[_binTop + row];
+		const BinEntry &entry = kinds[_binTop + row];
 		const int top = kBinTop + row * kBinRowHeight;
-		const Graphics::Surface *const image = _bin[slot].image;
-		const Common::String count = Common::String::format("%u", binCount(slot));
+		const Graphics::Surface *const image = _icons->frame(_bench->bin()[entry.type].part.type);
+		const Common::String count = Common::String::format("%u", MAX<uint>(entry.count, 1));
 		const int x = kBinX + (kBinWidth - _font->getStringWidth(count)) / 2;
 		int y = top + kBinIconHeight + 1;
 
@@ -941,7 +902,7 @@ void TimEngine::drawPreview() {
 
 	area.fillRect(Common::Rect(area.w, area.h), _backgroundColor);
 	_renderer->setShrunk(true);
-	drawBoard(area, _parts, true);
+	drawBoard(area, _bench->parts(), true);
 	_renderer->setShrunk(false);
 }
 
@@ -1029,10 +990,7 @@ void TimEngine::drawSelect() {
 }
 
 void TimEngine::clearBin() {
-	for (uint i = 0; i < _bin.size(); i++)
-		_bin[i].count = 0;
-
-	_ownBin = true;
+	_bench->clearBin();
 	_binTop = 0;
 }
 
@@ -1042,8 +1000,8 @@ void TimEngine::handleAdjustClick() {
 		const int slot = slotAtBinPosition(_mouse.y);
 
 		if (slot >= 0) {
-			_ownBin = true;
-			_bin[slot].count--;
+			_bench->setOwnBin(true);
+			_bench->setCount(slot, _bench->bin()[slot].count - 1);
 		}
 
 		return;
@@ -1058,8 +1016,10 @@ void TimEngine::handleAdjustClick() {
 
 	for (uint i = 0; wanted < ARRAYSIZE(kAdjustParts) && i < _kinds.size(); i++) {
 		if (_kinds[i].type == kAdjustParts[wanted]) {
-			_bin[slotFor(_kinds[i])].count++;
-			_ownBin = true;
+			const uint slot = _bench->slotFor(_kinds[i]);
+
+			_bench->setOwnBin(true);
+			_bench->setCount(slot, _bench->bin()[slot].count + 1);
 			return;
 		}
 	}

@@ -104,9 +104,12 @@ private:
  * Merging those streams onto a single track gives something ScummVM's own
  * MIDI parser can play, which saves teaching it this arrangement.
  *
+ * A tune need not go back to its very beginning once it is over, so where it
+ * goes on from and up to where is given too, in ticks.
+ *
  * The caller owns the block that comes back and should free() it.
  */
-byte *convertSoundToSmf(const byte *data, uint32 size, uint32 &smfSize);
+byte *convertSoundToSmf(const byte *data, uint32 size, uint32 &smfSize, uint32 *loopFrom = nullptr, uint32 *loopTo = nullptr);
 
 /**
  * Whether a sound is a recording rather than notes, and where it is.
@@ -130,8 +133,12 @@ public:
 	SoundPlayer();
 	~SoundPlayer();
 
-	/** Open a MIDI device. Returns false if none could be had. */
-	bool open();
+	/**
+	 * Open a MIDI device. Returns false if none could be had.
+	 *
+	 * With @p hmiMusic the tunes are HMI songs, and not from a SoundBank.
+	 */
+	bool open(bool hmiMusic = false);
 
 	/** Start a tune, which plays until something else replaces it. */
 	void playMusic(const byte *data, uint32 size);
@@ -166,6 +173,8 @@ private:
 	/** The converted files, which the parsers read from as they play. */
 	byte *_musicSmf;
 	byte *_effectSmf;
+
+	bool _hmiMusic;
 };
 
 } // End of namespace Tim

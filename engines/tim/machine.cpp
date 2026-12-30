@@ -21,6 +21,7 @@
 
 #include "common/stream.h"
 
+#include "tim/kinds.h"
 #include "tim/level.h"
 
 /*
@@ -40,6 +41,13 @@ static const uint16 kMachineVersion = 0x0102;
 static const uint16 kFileMagicLater = 0xacee;
 static const uint16 kGoalVersion = 0x0104;    ///< from this one on, it says what it is to do
 static const uint16 kOwnBinVersion = 0x0105;  ///< and from this one on, it may have a bin
+
+/** And at the head of those of The Incredible Machine 2, which also have these. */
+static const uint16 kLaterFileMagic = 0xacef;
+static const uint16 kLaterFileVersion = 0x0113;
+static const uint16 kNewLaterMusic = 1000;
+static const byte kLaterBackground = 3;
+static const uint kMostLaterNotes = 8;       ///< as many hints, and as many goals
 
 /** Bits of flags1 that a file has set. */
 static const uint16 kStaysPut = 0x4000;
@@ -215,6 +223,90 @@ bool Level::loadMachine(Common::SeekableReadStream &stream) {
 	return true;
 }
 
+/**
+ * Write a part, as all of the games keep them.
+ *
+ * @param numbers  where each of the parts goes in the file
+ * @param index    which of them it is, or -1 for one in the bin
+ */
+static void writePart(Common::WriteStream &stream, const Part &part, uint16 flags1, const Common::Array<Part> &parts,
+					  const Common::Array<int16> &numbers, int index, bool later) {
+	const bool rope = part.isLink() && !part.drivesLink();
+	const auto number = [&](int other) {
+		return (int16)(other >= 0 && other < (int)numbers.size() ? numbers[other] : -1);
+	};
+
+	stream.writeUint16LE(part.type);
+	stream.writeUint16LE(flags1);
+	stream.writeUint16LE(part.flags2);
+	stream.writeUint16LE(part.flags3);
+	stream.writeUint16LE(part.appearance);
+	stream.writeUint16LE(part.unknownA);
+	stream.writeSint16LE(part.width1);
+	stream.writeSint16LE(part.height1);
+	stream.writeSint16LE(part.width2);
+	stream.writeSint16LE(part.height2);
+	stream.writeSint16LE(part.x);
+	stream.writeSint16LE(part.y);
+	stream.writeUint16LE(part.behavior);
+
+	stream.writeUint16LE(part.drivesLink() ? 1 : 0);
+	stream.writeByte(part.beltAnchorX);
+	stream.writeByte(part.beltAnchorY);
+	stream.writeUint16LE(part.beltAnchorSize);
+
+	if (part.drivesLink()) {
+		stream.writeSint16LE(number(part.linkA));
+		stream.writeSint16LE(number(part.linkB));
+	}
+
+	// Where ropes are tied. The first of the two has the rope itself.
+	stream.writeUint16LE(rope || part.isPulley() ? 1 : 0);
+	stream.writeByte(part.isLink() ? 0 : part.ropeAnchorX);
+	stream.writeByte(part.isLink() ? 0 : part.ropeAnchorY);
+
+	if (rope || part.isPulley()) {
+		stream.writeSint16LE(rope ? number(part.linkA) : -1);
+		stream.writeSint16LE(rope ? number(part.linkB) : -1);
+		stream.writeByte(rope ? part.ropeSlotA : 0);
+		stream.writeByte(rope ? part.ropeSlotB : 0);
+	}
+
+	stream.writeUint16LE(0);
+	stream.writeByte(part.isLink() ? 0 : part.ropeAnchorX2);
+	stream.writeByte(part.isLink() ? 0 : part.ropeAnchorY2);
+
+	stream.writeSint16LE(part.isLink() ? -1 : number(part.isPulley() ? part.ropeNeighbourA : part.connected1));
+	stream.writeSint16LE(part.isLink() ? -1 : number(part.isPulley() ? part.ropeNeighbourB : part.connected2));
+	stream.writeSint16LE(part.isLink() ? -1 : number(part.plugA));
+	stream.writeSint16LE(part.isLink() ? -1 : number(part.plugB));
+
+	if (part.isPulley()) {
+		int over = -1;
+
+		for (uint k = 0; k < parts.size() && over < 0 && index >= 0; k++) {
+			if (!parts[k].isLink() || parts[k].drivesLink())
+				continue;
+
+			Common::Array<uint> path;
+
+			followRope(parts, parts[k], path);
+
+			for (uint m = 0; m < path.size(); m++) {
+				if ((int)path[m] == index)
+					over = k;
+			}
+		}
+
+		stream.writeSint16LE(number(over));
+	}
+
+	if (part.type == kPartProgrammableBall && later) {
+		for (uint i = 0; i < ARRAYSIZE(part.ball); i++)
+			stream.writeSint16LE(part.ball[i]);
+	}
+}
+
 void Level::saveMachine(Common::WriteStream &stream, const Common::Array<Part> &parts, bool evenMore,
 						const Common::Array<Part> *bin) const {
 	Common::Array<uint> order;
@@ -259,80 +351,109 @@ void Level::saveMachine(Common::WriteStream &stream, const Common::Array<Part> &
 			stream.writeUint16LE(1);
 
 		const Part &part = i < onBoard ? parts[order[i]] : (*bin)[i - onBoard];
-		const bool rope = part.isLink() && !part.drivesLink();
-		const auto number = [&](int other) {
-			return (int16)(other >= 0 && other < (int)numbers.size() ? numbers[other] : -1);
-		};
 
-		stream.writeUint16LE(part.type);
-		stream.writeUint16LE((part.flags1 & ~(kListedFixed | kListedMoving))
-							 | (i < numFixed ? kListedFixed : i < onBoard ? kListedMoving : 0));
-		stream.writeUint16LE(part.flags2);
-		stream.writeUint16LE(part.flags3);
-		stream.writeUint16LE(part.appearance);
-		stream.writeUint16LE(part.unknownA);
-		stream.writeSint16LE(part.width1);
-		stream.writeSint16LE(part.height1);
-		stream.writeSint16LE(part.width2);
-		stream.writeSint16LE(part.height2);
-		stream.writeSint16LE(part.x);
-		stream.writeSint16LE(part.y);
-		stream.writeUint16LE(part.behavior);
-
-		stream.writeUint16LE(part.drivesLink() ? 1 : 0);
-		stream.writeByte(part.beltAnchorX);
-		stream.writeByte(part.beltAnchorY);
-		stream.writeUint16LE(part.beltAnchorSize);
-
-		if (part.drivesLink()) {
-			stream.writeSint16LE(number(part.linkA));
-			stream.writeSint16LE(number(part.linkB));
-		}
-
-		// Where ropes are tied. The first of the two has the rope itself.
-		stream.writeUint16LE(rope || part.isPulley() ? 1 : 0);
-		stream.writeByte(part.isLink() ? 0 : part.ropeAnchorX);
-		stream.writeByte(part.isLink() ? 0 : part.ropeAnchorY);
-
-		if (rope || part.isPulley()) {
-			stream.writeSint16LE(rope ? number(part.linkA) : -1);
-			stream.writeSint16LE(rope ? number(part.linkB) : -1);
-			stream.writeByte(rope ? part.ropeSlotA : 0);
-			stream.writeByte(rope ? part.ropeSlotB : 0);
-		}
-
-		stream.writeUint16LE(0);
-		stream.writeByte(part.isLink() ? 0 : part.ropeAnchorX2);
-		stream.writeByte(part.isLink() ? 0 : part.ropeAnchorY2);
-
-		stream.writeSint16LE(part.isLink() ? -1 : number(part.isPulley() ? part.ropeNeighbourA : part.connected1));
-		stream.writeSint16LE(part.isLink() ? -1 : number(part.isPulley() ? part.ropeNeighbourB : part.connected2));
-		stream.writeSint16LE(part.isLink() ? -1 : number(part.plugA));
-		stream.writeSint16LE(part.isLink() ? -1 : number(part.plugB));
-
-		if (part.isPulley()) {
-			int over = -1;
-
-			for (uint k = 0; k < parts.size() && over < 0 && i < onBoard; k++) {
-				if (!parts[k].isLink() || parts[k].drivesLink())
-					continue;
-
-				Common::Array<uint> path;
-
-				followRope(parts, parts[k], path);
-
-				for (uint m = 0; m < path.size(); m++) {
-					if (path[m] == order[i])
-						over = k;
-				}
-			}
-
-			stream.writeSint16LE(number(over));
-		}
+		writePart(stream, part, (part.flags1 & ~(kListedFixed | kListedMoving))
+				  | (i < numFixed ? kListedFixed : i < onBoard ? kListedMoving : 0),
+				  parts, numbers, i < onBoard ? (int)order[i] : -1, false);
 	}
 
 	if (evenMore && !inBin)
 		stream.writeUint16LE(bin ? 1 : 0);
+}
+
+void Level::startLater() {
+	*this = Level();
+	_format = kFormatTim2;
+	_airPressure = kNewAirPressure;
+	_gravity = kNewGravity;
+	_music = kNewLaterMusic;
+	_backgroundColor = kLaterBackground;
+}
+
+void Level::saveLater(Common::WriteStream &stream, const Common::Array<Part> &parts, const Kinds &kinds) const {
+	Common::Array<uint> order;
+	Common::Array<int16> numbers;
+	uint numFixed = 0;
+
+	numbers.resize(parts.size());
+
+	for (uint pass = 0; pass < 2; pass++) {
+		for (uint i = 0; i < parts.size(); i++) {
+			numbers[i] = pass ? numbers[i] : -1;
+
+			if (parts[i].type >= kKindCount || parts[i].placement == kPlacementBin)
+				continue;
+
+			if (((kinds[parts[i].type].flags1 & kStaysPut) != 0) == (pass == 0)) {
+				numbers[i] = (int16)order.size();
+				order.push_back(i);
+			}
+		}
+
+		if (!pass)
+			numFixed = order.size();
+	}
+
+	stream.writeUint16LE(kLaterFileMagic);
+	stream.writeUint16LE(kLaterFileVersion);
+	stream.writeByte(0);
+	stream.writeByte(_backgroundColor);
+	stream.writeString(_title);
+	stream.writeByte(0);
+	stream.writeString(_goal);
+	stream.writeByte(0);
+	stream.writeUint16LE(MIN<uint>(_hints.size(), kMostLaterNotes));
+
+	for (uint i = 0; i < kMostLaterNotes; i++) {
+		const Hint hint = i < _hints.size() ? _hints[i] : Hint();
+
+		stream.writeSint16LE(hint.x);
+		stream.writeSint16LE(hint.y);
+		stream.writeUint16LE(hint.iconFlip);
+		stream.writeString(hint.text);
+		stream.writeByte(0);
+	}
+
+	stream.writeSint16LE(_airPressure);
+	stream.writeSint16LE(_gravity);
+	stream.writeUint16LE(0);
+	stream.writeUint16LE(0);
+	stream.writeUint16LE(_music);
+	stream.writeUint16LE(numFixed);
+	stream.writeUint16LE(order.size() - numFixed);
+	stream.writeUint16LE(0);
+
+	for (uint i = 0; i < order.size(); i++)
+		writePart(stream, parts[order[i]], parts[order[i]].flags1, parts, numbers, order[i], true);
+
+	Common::Array<LevelGoal> goals;
+
+	for (uint i = 0; i < _goals.size() && goals.size() < kMostLaterNotes; i++) {
+		LevelGoal goal = _goals[i];
+
+		if (goal.part < 0 || goal.part >= (int)numbers.size() || numbers[goal.part] < 0)
+			continue;
+
+		goal.part = numbers[goal.part];
+		goals.push_back(goal);
+	}
+
+	stream.writeUint16LE(goals.size());
+
+	for (uint i = 0; i < kMostLaterNotes; i++) {
+		const LevelGoal goal = i < goals.size() ? goals[i] : LevelGoal();
+
+		stream.writeSint16LE(goal.part);
+		stream.writeSint16LE(goal.from);
+		stream.writeSint16LE(goal.to);
+		stream.writeSint16LE(goal.count);
+		stream.writeSint16LE(goal.x);
+		stream.writeSint16LE(goal.y);
+		stream.writeSint16LE(goal.width);
+		stream.writeSint16LE(goal.height);
+	}
+
+	stream.writeUint16LE(_goalHold);
 }
 
 } // End of namespace Tim

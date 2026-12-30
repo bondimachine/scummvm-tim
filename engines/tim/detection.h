@@ -34,8 +34,10 @@ enum TimDebugChannels {
 
 /** Which game in the series a target is. */
 enum GameId {
-	GID_TIM = 0    ///< The Incredible Machine, and The Even More Incredible
+	GID_TIM = 0,   ///< The Incredible Machine, and The Even More Incredible
 				   ///< Machine, which shares its file formats
+	GID_TIM2,      ///< The Incredible Machine 2
+	GID_TIM3       ///< The Incredible Machine 3, the same puzzles in 256 colours
 };
 
 struct TimGameDescription {
