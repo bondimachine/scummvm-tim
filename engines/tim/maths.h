@@ -47,6 +47,9 @@ int angleOf(int dx, int dy);
 /** Where two lines cross, if they do. */
 bool cross(const Line &a, const Line &b, int &x, int &y, bool wide = false);
 
+/** Whether something is between two places, as far as 16 bits of it tell. */
+bool alongLine(int a, int b, int value);
+
 /** Draw a line out by a pixel, so that it takes in the corner it ends on. */
 void lengthen(Line &line);
 

@@ -168,9 +168,13 @@ static bool between(int a, int b, int value) {
 	return value >= MIN(a, b) && value <= MAX(a, b);
 }
 
-/** What the sums of the first games are cut down to. */
+/** What the sums are cut down to, in the first games and in the later ones. */
 static int64 narrow(int64 value, bool wide) {
-	return wide ? value : (int16)value;
+	return wide ? (int32)value : (int16)value;
+}
+
+bool alongLine(int a, int b, int value) {
+	return (uint16)(value - MIN(a, b)) <= (uint16)ABS(a - b);
 }
 
 /** Where two lines cross, if they do. */
@@ -182,14 +186,20 @@ bool cross(const Line &a, const Line &b, int &x, int &y, bool wide) {
 	const int64 steepness = narrow(by * ax - ay * bx, wide);
 
 	if (steepness) {
-		x = (int)((bc * ax - ac * bx) / steepness);
-		y = (int)((bc * ay - ac * by) / steepness);
+		const int64 across = bc * ax - ac * bx;
+		const int64 down = bc * ay - ac * by;
+
+		x = (int)((wide ? (int32)across : across) / steepness);
+		y = (int)((wide ? (int32)down : down) / steepness);
 	} else if (a.x1 * by + a.y1 * bx) {
 		x = y = 0;
 	} else {
 		x = a.x2;
 		y = a.y2;
 	}
+
+	if (wide)
+		return alongLine(a.x1, a.x2, x) && alongLine(b.x1, b.x2, x) && alongLine(a.y1, a.y2, y) && alongLine(b.y1, b.y2, y);
 
 	return between(a.x1, a.x2, x) && between(b.x1, b.x2, x)
 		&& between(a.y1, a.y2, y) && between(b.y1, b.y2, y);

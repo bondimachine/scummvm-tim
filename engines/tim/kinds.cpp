@@ -42,6 +42,9 @@ static const int kHeavy = 1000;
 static const uint16 kTurnsAbout = 8;
 static const uint16 kTurnsOver = 0x10;
 
+/** There to be looked at, and in nothing's way. */
+static const uint16 kScenery = 0x1000;
+
 /** The kind that all ramps have their outlines from. */
 static const uint16 kRamp = 2;
 
@@ -165,7 +168,7 @@ static void faceSides(Shape &shape) {
 	}
 }
 
-bool Kind::load(Common::SeekableReadStream &stream) {
+bool Kind::load(Common::SeekableReadStream &stream, bool wide) {
 	if (stream.readUint32BE() != kPartChunk)
 		return false;
 
@@ -212,8 +215,8 @@ bool Kind::load(Common::SeekableReadStream &stream) {
 			Corner corner;
 
 			mark = stream.readUint16LE();
-			corner.x = stream.readSint16LE();
-			corner.y = stream.readSint16LE();
+			corner.x = wide ? stream.readUint16LE() : stream.readSint16LE();
+			corner.y = wide ? stream.readUint16LE() : stream.readSint16LE();
 
 			if (shape.corners.size() < total / count)
 				shape.corners.push_back(corner);
@@ -266,12 +269,14 @@ void Kind::addMirrored(uint16 type, bool horiz, bool vert) {
 	}
 }
 
-bool Kinds::load(TimArchive &archive) {
+bool Kinds::load(TimArchive &archive, bool wide) {
+	_wide = wide;
+
 	for (uint i = 0; i < kKindCount; i++) {
 		const Traits &traits = kTraits[kTraitsOf[i]];
 		const Common::String name = Common::String::format("PART%d.PAR", i);
 		Common::SeekableReadStream *const stream = archive.createReadStreamForMember(Common::Path(name));
-		const bool loaded = stream && _kinds[i].load(*stream);
+		const bool loaded = stream && _kinds[i].load(*stream, wide);
 
 		delete stream;
 
@@ -285,6 +290,10 @@ bool Kinds::load(TimArchive &archive) {
 		_kinds[i].flags3 = traits.flags3;
 		_kinds[i].solidWidth = traits.solidWidth;
 		_kinds[i].solidHeight = traits.solidHeight;
+
+		// The third game goes by the last of all scenery for the rest of it.
+		if (wide && (traits.flags3 & kScenery))
+			_kinds[i].mass = kHeavy;
 	}
 
 	// All the ramps are the same, whatever they are made of.

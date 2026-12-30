@@ -131,7 +131,7 @@ bool LaterEngine::open() {
 
 	SearchMan.add("tim-archive", _archive, 0, false);
 
-	if (!loadPalette() || !_kinds.load(*_archive))
+	if (!loadPalette() || !_kinds.load(*_archive, _gameDescription->gameId == GID_TIM3))
 		return false;
 
 	_renderer = new Renderer(*_archive, _transparentColor);

@@ -39,8 +39,8 @@ static const uint kKindCount = 149;
 
 /** A corner of an outline, and which way the side that starts there faces. */
 struct Corner {
-	int16 x;
-	int16 y;
+	int32 x;
+	int32 y;
 	int16 angle;
 
 	Corner() : x(0), y(0), angle(0) {}
@@ -87,7 +87,7 @@ struct Kind {
 	uint shapesEachWay;
 
 	Kind();
-	bool load(Common::SeekableReadStream &stream);
+	bool load(Common::SeekableReadStream &stream, bool wide);
 
 private:
 	void addMirrored(uint16 type, bool horiz, bool vert);
@@ -96,7 +96,20 @@ private:
 /** All the kinds there are, read from the game's own files. */
 class Kinds {
 public:
-	bool load(TimArchive &archive);
+	Kinds() : _wide(false) {}
+
+	/**
+	 * @param wide  whether the game is one of 32 bits. The third is, and has it
+	 *              that no corner of an outline is above or to the left of its
+	 *              part. The few that are end up far off the other way, and
+	 *              what goes by a glove or scissors runs into the side that is
+	 *              drawn out to there.
+	 */
+	bool load(TimArchive &archive, bool wide);
+
+	/** Whether sums are done in 32 bits rather than cut down to 16. */
+	bool wide() const { return _wide; }
+
 	void setGravity(int gravity, int airPressure);
 
 	/** How something as dense as that falls, or rises. */
@@ -106,6 +119,7 @@ public:
 
 private:
 	Kind _kinds[kKindCount];
+	bool _wide;
 };
 
 } // End of namespace Tim

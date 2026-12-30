@@ -508,6 +508,14 @@ void LaterSimulation::keepHistory() {
 		body->y2 = body->y1;
 		body->x1 = body->x;
 		body->y1 = body->y;
+
+		// The third game draws to one page instead of two in turn, and has no
+		// need of where anything was two steps ago.
+		if (_kinds->wide()) {
+			body->x2 = body->x1;
+			body->y2 = body->y1;
+		}
+
 		body->picture2 = body->picture1;
 		body->picture1 = body->picture;
 		body->count2 = body->count1;

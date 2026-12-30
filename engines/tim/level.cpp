@@ -676,7 +676,8 @@ bool Level::loadTim2(Common::SeekableReadStream &stream, uint16 magic2) {
 			showPlugs(part);
 	}
 
-	const uint16 numGoals = stream.readUint16LE();
+	// Whether there is anything to do at all, and not how much of it.
+	const bool hasGoals = stream.readUint16LE() != 0;
 
 	for (uint i = 0; i < 8; i++) {
 		LevelGoal goal;
@@ -694,7 +695,7 @@ bool Level::loadTim2(Common::SeekableReadStream &stream, uint16 magic2) {
 		goal.width = stream.readSint16LE();
 		goal.height = stream.readSint16LE();
 
-		if (i < numGoals)
+		if (hasGoals && goal.part >= 0)
 			_goals.push_back(goal);
 	}
 

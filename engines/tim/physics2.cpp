@@ -236,14 +236,18 @@ static bool cornerMeets(int before, int after, int surface) {
 }
 
 /** How high a line stands at a given x, or false for one straight up. */
-static bool heightAt(const Line &line, int x, int &y) {
+static bool heightAt(const Line &line, int x, int &y, bool wide) {
 	const int dx = line.x2 - line.x1;
 	const int dy = line.y2 - line.y1;
 
 	if (!dx)
 		return false;
 
-	y = wrap(wrap(dy * line.x1 - dx * line.y1) - dy * x) / -dx;
+	if (wide)
+		y = (dy * line.x1 - dx * line.y1 - dy * x) / -dx;
+	else
+		y = wrap(wrap(dy * line.x1 - dx * line.y1) - dy * x) / -dx;
+
 	return true;
 }
 
@@ -295,7 +299,7 @@ bool LaterSimulation::meetSides(Meeting &meeting) {
 
 			const bool goesOn = meeting.goesOn(from.angle);
 
-			if (goesOn ? heightAt(side, path.x2, y) : cross(path, side, x, y, true)) {
+			if (goesOn ? heightAt(side, path.x2, y, _kinds->wide()) : cross(path, side, x, y, true)) {
 				if (!goesOn)
 					body->x += x - path.x2;
 
@@ -311,7 +315,7 @@ bool LaterSimulation::meetSides(Meeting &meeting) {
 
 			const int middle = meeting.middle() - (otherX + from.x);
 
-			if (between(side.x1, side.x2, middle))
+			if (alongLine(side.x1, side.x2, middle))
 				body->heldLeft = body->heldRight = true;
 			else if (side.x1 < side.x2 ? side.x1 <= middle : side.x2 > middle)
 				body->heldLeft = true;
@@ -385,7 +389,7 @@ bool LaterSimulation::meetCorners(Meeting &meeting) {
 			const bool goesOn = meeting.goesOn(surface);
 			const int middle = meeting.middle() - now.x1;
 
-			if (goesOn ? heightAt(side, path.x2, y) : cross(path, side, x, y, true)) {
+			if (goesOn ? heightAt(side, path.x2, y, _kinds->wide()) : cross(path, side, x, y, true)) {
 				if (!goesOn)
 					body->x -= x - path.x2;
 

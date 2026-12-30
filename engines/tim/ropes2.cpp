@@ -242,7 +242,10 @@ bool LaterSimulation::pullRope(Body *body) {
 
 	// The rest it cannot have, so it is brought back to where its rope ends.
 	setPlace(body, body->x + (int)((int64)dx * mine / run) - dx, body->y + (int)((int64)dy * mine / run) - dy);
-	body->vx = (int16)((body->x - body->x1) * kFraction);
+
+	const int speed = (body->x - body->x1) * kFraction;
+
+	body->vx = _kinds->wide() ? CLIP<int>(speed, -32767, 32767) : (int16)speed;
 	limitSpeed(body);
 
 	if (body->x == body->x1)

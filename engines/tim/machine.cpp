@@ -438,7 +438,7 @@ void Level::saveLater(Common::WriteStream &stream, const Common::Array<Part> &pa
 		goals.push_back(goal);
 	}
 
-	stream.writeUint16LE(goals.size());
+	stream.writeUint16LE(goals.empty() ? 0 : 1);
 
 	for (uint i = 0; i < kMostLaterNotes; i++) {
 		const LevelGoal goal = i < goals.size() ? goals[i] : LevelGoal();
