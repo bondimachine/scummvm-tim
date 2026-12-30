@@ -94,8 +94,9 @@ vy), and `WON` with the tick it was solved, or -1.
 
 - **Any puzzle without a password.** The first puzzle needs none, so the one
   wanted is added to the end of a resource file and `RESOURCE.MAP` is pointed at
-  it in place of `L1.LEV`. The original still applies the first puzzle's idea of
-  winning, so judge other puzzles by the pictures and not by its dialog.
+  it in place of `L1.LEV`. The game is then told the puzzle's real number, at
+  `DS:4ebd`, so that it goes by the right goal. Left at the first puzzle's it
+  looks for a basketball, and hangs on a board that has none.
 - **Fixed and moving parts.** Flag `0x4000` marks a piece that stays put. It has
   to go in the fixed section, as the game drops anything in the moving one.
 - **Black pictures.** The game leaves the VGA output switched off as QEMU sees

@@ -127,6 +127,7 @@ def install_level(game, data, slot=1):
 # Words in the game's data segment.
 POINTER_X, POINTER_Y = 0x2e32, 0x2e4a
 MOUSE_PRESENT = 0x2d42
+PUZZLE_NUMBER = 0x4ebd
 
 
 class Machine:
@@ -238,7 +239,7 @@ class Machine:
                 self.key(held, False)
         raise RuntimeError('could not steer the pointer')
 
-    def start_puzzle(self):
+    def start_puzzle(self, number):
         time.sleep(5)                         # DOS, then the title
         self.press('ret')
         time.sleep(2.5)                       # the control panel
@@ -250,6 +251,9 @@ class Machine:
         # The game takes a mouse to be there and asks it where a click was.
         # There is no driver, so have it go by the keyboard's pointer.
         self.poke(MOUSE_PRESENT, b'\0\0')
+        # It believes this is the first puzzle and goes by that one's goal, which
+        # hangs looking for a basketball on a board without one.
+        self.poke(PUZZLE_NUMBER, struct.pack('<H', number))
         self.steer(POINTER_X, 590, 622, 'left', 'right')
         self.steer(POINTER_Y, 15, 50, 'up', 'down')
 
@@ -357,7 +361,7 @@ def command_run(args):
                 os.unlink(os.path.join(args.out, name))
         machine = Machine(work, floppy, os.path.dirname(game))
         machine.out = os.path.abspath(args.out)
-        machine.start_puzzle()
+        machine.start_puzzle(args.level)
         before = machine.screenshot('before')
         machine.press('ret')
         time.sleep(args.wait)
