@@ -13,6 +13,7 @@ MODULE_OBJS := \
 	mac_plugin.o \
 	mididrv.o \
 	mididrv_ms.o \
+	midiparser_hmi.o \
 	midiparser_hmp.o \
 	midiparser_qt.o \
 	midiparser_smf.o \
