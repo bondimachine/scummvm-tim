@@ -92,9 +92,9 @@ static const struct {
 	{"L1.LEV",  kGoalBallThroughHoop, kPartBasketball},
 	{"L80.LEV", kGoalBallThroughHoop, kPartBasketball},
 
-	// lower the buckets
-	{"L9.LEV",  kGoalBucketsLowered, 0},
-	{"L43.LEV", kGoalBucketsLowered, 0},
+	// lower the buckets, all of them to stand at this height
+	{"L9.LEV",  kGoalBucketsLowered, 248},
+	{"L43.LEV", kGoalBucketsLowered, 280},
 
 	// make a ball fall off the bottom of the screen
 	{"L4.LEV",  kGoalBallOffBottom, 0},  // the bowling ball
@@ -207,7 +207,7 @@ static const struct {
 	{"L17.LEV", kGoalAllFired, kPartDynamite},
 	{"L55.LEV", kGoalAllFired, kPartBoxingGlove},
 	{"L65.LEV", kGoalAllFired, kPartFishbowl},
-	{"L36.LEV", kGoalAllFired, kPartPistol},      // both guns must fire
+	{"L36.LEV", kGoalShootout, kPartPistol},
 	{"L23.LEV", kGoalContained, 28},              // the baseballs, not the tennis balls
 	{"L20.LEV", kGoalContained, kPartBasketball}, // across the gaps and to rest
 	{"L78.LEV", kGoalAllFired, kPartMouseCage},   // the mice must run
@@ -295,9 +295,17 @@ Part::Part() :
 		width1(0), height1(0), width2(0), height2(0), x(0), y(0),
 		unknownA(0), unknownB(0),
 		behavior(0), beltAnchorX(0), beltAnchorY(0), beltAnchorSize(0),
-		linkA(-1), linkB(-1), ropeAnchorX(0), ropeAnchorY(0), plugA(-1), plugB(-1),
+		linkA(-1), linkB(-1), ropeAnchorX(0), ropeAnchorY(0), ropeAnchorX2(0), ropeAnchorY2(0),
+		ropeSlotA(0), ropeSlotB(0), plugA(-1), plugB(-1),
 		ropeNeighbourA(-1), ropeNeighbourB(-1),
 		connected1(-1), connected2(-1), placement(kPlacementFixed) {
+}
+
+uint16 teeterSide(const Part &part, uint16 side) {
+	if (!part.flipHoriz() || side == kTeeterLevel)
+		return side;
+
+	return (side == kTeeterLeftDown) ? kTeeterRightDown : kTeeterLeftDown;
 }
 
 void followRope(const Common::Array<Part> &parts, const Part &rope, Common::Array<uint> &path) {
@@ -318,7 +326,14 @@ void followRope(const Common::Array<Part> &parts, const Part &rope, Common::Arra
 	// not the one just came from.
 	uint current = (uint)parts.size();
 
-	for (uint i = 0; i < parts.size(); i++) {
+	// A see-saw can have a rope on each end, and says where each one goes.
+	const int16 first = rope.ropeSlotA ? parts[previous].connected2 : parts[previous].connected1;
+	const bool known = first >= 0 && (uint)first < parts.size();
+
+	if (known && parts[first].isPulley())
+		current = (uint)first;
+
+	for (uint i = 0; i < parts.size() && !known; i++) {
 		if (!parts[i].isPulley())
 			continue;
 
@@ -424,6 +439,12 @@ bool Level::readPart(Common::SeekableReadStream &stream, PartPlacement placement
 	// stringing it up names its ends afresh, so the pair is left alone here.
 	part.connected1 = stream.readSint16LE();
 	part.connected2 = stream.readSint16LE();
+
+	if (part.type == kPartRope || part.type == kPartSteelCable) {
+		part.ropeSlotA = part.connected1 & 1;
+		part.ropeSlotB = (part.connected1 >> 8) & 1;
+	}
+
 	// The last two fields of the record name what the part is plugged into,
 	// except on a pulley, where the second is the rope's next stop instead.
 	part.plugA = stream.readSint16LE();
@@ -442,6 +463,8 @@ bool Level::readPart(Common::SeekableReadStream &stream, PartPlacement placement
 	}
 
 	if (part.isPulley()) {
+		part.ropeAnchorX2 = part.plugA & 0xff;
+		part.ropeAnchorY2 = (part.plugA >> 8) & 0xff;
 		part.plugA = -1;
 		part.plugB = -1;
 	} else {

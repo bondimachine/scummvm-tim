@@ -7,6 +7,7 @@ MODULE_OBJS = \
 	level.o \
 	decompress.o \
 	metaengine.o \
+	physics.o \
 	resource.o \
 	sim.o \
 	sound.o \

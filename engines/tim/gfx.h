@@ -87,8 +87,8 @@ public:
 	/** Centre of a part's pulley in screen coordinates. */
 	void partSpan(const Part &part, int &w, int &h);
 	void beltAnchor(const Part &part, int &x, int &y);
-	void ropeAnchor(const Part &part, int &x, int &y);
-	void ropeAnchorOffset(const Part &part, int &ox, int &oy);
+	void ropeAnchor(const Part &part, int &x, int &y, uint slot = 0);
+	void ropeAnchorOffset(const Part &part, int &ox, int &oy, uint slot = 0);
 
 	/** Copy @p src onto @p dest at (x, y), skipping transparent pixels. */
 	void blit(Graphics::Surface &dest, const Graphics::Surface &src, int x, int y,

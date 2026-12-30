@@ -210,6 +210,7 @@ void Renderer::drawPart(Graphics::Surface &dest, const Part &part) {
 	}
 
 	int drawX = part.x + _originX;
+	int drawY = part.y + _originY;
 
 	// A part in the middle of reaching out is drawn wider than it rests. The
 	// end it reaches from stays where it is, so the extra hangs off the way
@@ -217,7 +218,40 @@ void Renderer::drawPart(Graphics::Surface &dest, const Part &part) {
 	if (oneShotFrames(part.type) > 1 && sprite->w > part.width1 && !part.flipHoriz())
 		drawX -= sprite->w - part.width1;
 
-	blit(dest, *sprite, drawX, part.y + _originY, part.flipHoriz(), part.flipVert());
+	// A bellows shuts on to its nozzle, which stays where it is.
+	if (part.type == kPartBellows && part.appearance) {
+		if (!part.flipHoriz())
+			drawX -= (part.appearance == 1) ? 8 : 11;
+
+		drawY += (part.appearance == 1) ? 8 : 12;
+	}
+
+	// The light of a flashlight stands taller than the flashlight.
+	if (part.type == kPartFlashlight && part.appearance) {
+		if (part.flipHoriz())
+			drawX += (int)part.width1 - sprite->w;
+
+		drawY -= 10;
+	}
+
+	// A pistol going off kicks, and its smoke spreads ahead of it.
+	if (part.type == kPartPistol && part.appearance && part.appearance < 6) {
+		static const int kick[5][2] = {{-1, -5}, {-2, -3}, {-15, -6}, {-11, -3}, {-2, -12}};
+		const int aside = kick[part.appearance - 1][0];
+
+		drawX += part.flipHoriz() ? (int)part.width1 - sprite->w - aside : aside;
+		drawY += kick[part.appearance - 1][1];
+	}
+
+	// A pair of scissors is longer and lower shut than it is open.
+	if (part.type == kPartScissors && part.appearance == kScissorsShut) {
+		if (part.flipHoriz())
+			drawX -= 6;
+
+		drawY += 4;
+	}
+
+	blit(dest, *sprite, drawX, drawY, part.flipHoriz(), part.flipVert());
 
 	// Open scissors are two pieces of artwork: the pair of handles with one
 	// blade on them, and the second blade on its own. Drawn by itself the
@@ -279,13 +313,25 @@ void Renderer::beltAnchor(const Part &part, int &x, int &y) {
 	y = part.y + _originY + oy;
 }
 
-void Renderer::ropeAnchorOffset(const Part &part, int &ox, int &oy) {
+void Renderer::ropeAnchorOffset(const Part &part, int &ox, int &oy, uint slot) {
+	// The ends of a see-saw go up and down with its plank.
+	if (part.type == kPartTeeter) {
+		static const byte ends[2][3][2] = {{{5, 27}, {4, 2}, {6, 3}}, {{73, 3}, {75, 2}, {74, 27}}};
+		const uint side = MIN<uint>(teeterSide(part, part.appearance), kTeeterRightDown);
+
+		ox = ends[slot & 1][side][0];
+		oy = ends[slot & 1][side][1];
+		return;
+	}
+
 	int w, h;
+
+	const bool farSide = part.isPulley() && slot;
 
 	partSpan(part, w, h);
 
-	ox = part.ropeAnchorX;
-	oy = part.ropeAnchorY;
+	ox = farSide ? part.ropeAnchorX2 : part.ropeAnchorX;
+	oy = farSide ? part.ropeAnchorY2 : part.ropeAnchorY;
 
 	if (part.flipHoriz())
 		ox = w - 1 - ox;
@@ -294,10 +340,10 @@ void Renderer::ropeAnchorOffset(const Part &part, int &ox, int &oy) {
 		oy = h - 1 - oy;
 }
 
-void Renderer::ropeAnchor(const Part &part, int &x, int &y) {
+void Renderer::ropeAnchor(const Part &part, int &x, int &y, uint slot) {
 	int ox, oy;
 
-	ropeAnchorOffset(part, ox, oy);
+	ropeAnchorOffset(part, ox, oy, slot);
 
 	x = part.x + _originX + ox;
 	y = part.y + _originY + oy;
@@ -337,8 +383,8 @@ void Renderer::drawLinks(Graphics::Surface &dest, const Common::Array<Part> &par
 
 				int ax, ay, bx, by;
 
-				ropeAnchor(a, ax, ay);
-				ropeAnchor(b, bx, by);
+				ropeAnchor(a, ax, ay, k ? a.ropeSide(path[k + 1]) : link.ropeSlotA);
+				ropeAnchor(b, bx, by, (k + 2 < path.size()) ? b.ropeSide(path[k]) : link.ropeSlotB);
 
 				dest.drawLine(ax, ay, bx, by, color);
 			}

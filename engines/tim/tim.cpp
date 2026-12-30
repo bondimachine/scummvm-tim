@@ -140,7 +140,7 @@ TimEngine::TimEngine(OSystem *syst, const TimGameDescription *gameDesc) :
 		_level(nullptr), _icons(nullptr), _scorePanels(nullptr), _scoreDigits(nullptr),
 		_controlPanel(nullptr), _pointerArt(nullptr),
 		_transparentColor(0), _backgroundColor(0), _levelIndex(0),
-		_playingMusic(0), _placedFirst(0), _heldSlot(-1), _binScroll(0), _beltFrom(-1),
+		_playingMusic(0), _placedFirst(0), _heldSlot(-1), _binScroll(0), _beltFrom(-1), _beltFromSlot(0),
 		_mode(kModeBuild), _heldButton(kButtonNone), _quit(false),
 		_dragFromX(0), _dragFromY(0), _linkPart(-1), _linkEnd(0),
 		_drag(kDragNothing), _dragPart(-1), _dragOffsetX(0), _dragOffsetY(0),
@@ -602,7 +602,21 @@ void TimEngine::linkEndAnchor(const Part &link, int end, int &x, int &y) const {
 		return;
 	}
 
-	_renderer->ropeAnchor(part, x, y);
+	_renderer->ropeAnchor(part, x, y, end ? link.ropeSlotB : link.ropeSlotA);
+}
+
+byte TimEngine::ropeSlotAt(int part, int x, int y) const {
+	const Part &on = _parts[part];
+
+	if (on.type != kPartTeeter)
+		return 0;
+
+	int leftX, rightX, unused;
+
+	_renderer->ropeAnchor(on, leftX, unused, 0);
+	_renderer->ropeAnchor(on, rightX, unused, 1);
+
+	return ABS(x - rightX) < ABS(x - leftX) ? 1 : 0;
 }
 
 Common::Rect TimEngine::linkTrashRect(const Part &link, int end) const {
@@ -1245,6 +1259,11 @@ void TimEngine::attachBelt(int from, int to) {
 	belt.linkA = (int16)from;
 	belt.linkB = (int16)to;
 
+	if (!belt.drivesLink()) {
+		belt.ropeSlotA = _beltFromSlot;
+		belt.ropeSlotB = ropeSlotAt(to, _mouse.x, _mouse.y);
+	}
+
 	_parts.push_back(belt);
 
 	if (--_bin[_heldSlot].count == 0)
@@ -1714,15 +1733,18 @@ void TimEngine::drawPendingBelt() {
 	// strung up that has been taken off at one end. Both trail from the end
 	// that is still hooked on.
 	int held = -1;
+	uint slot = 0;
 	bool rope = false;
 
 	if (_linkPart >= 0 && _linkPart < (int)_parts.size()) {
 		const Part &link = _parts[_linkPart];
 
 		held = _linkEnd ? link.linkA : link.linkB;
+		slot = _linkEnd ? link.ropeSlotA : link.ropeSlotB;
 		rope = !link.drivesLink();
 	} else if (_beltFrom >= 0 && _beltFrom < (int)_parts.size()) {
 		held = _beltFrom;
+		slot = _beltFromSlot;
 		rope = (_heldSlot >= 0) && !_bin[_heldSlot].part.drivesLink();
 	}
 
@@ -1742,7 +1764,7 @@ void TimEngine::drawPendingBelt() {
 	int x, y;
 
 	if (rope)
-		_renderer->ropeAnchor(part, x, y);
+		_renderer->ropeAnchor(part, x, y, slot);
 	else
 		_renderer->beltAnchor(part, x, y);
 
@@ -1986,8 +2008,8 @@ void TimEngine::drawPlacementHint() {
 }
 
 void TimEngine::drawLight() {
-	// Light is drawn the way the game draws it, as a wedge opening out from
-	// the lamp or lens it leaves towards whatever it falls on.
+	// Light is drawn the way the game draws it, as a wedge closing in from
+	// the glass to the fuse it falls on.
 	const byte color = _palette.findBestColor(243, 243, 0);
 	const Common::Array<Beam> &beams = _simulation.beams();
 
@@ -2048,7 +2070,8 @@ void TimEngine::drawPlayfield() {
 
 		if (sprite)
 			_renderer->blit(_playfield, *sprite, (int)body.x - sprite->w / 2,
-							(int)body.y - sprite->h / 2);
+							(int)body.y - sprite->h / 2,
+							body.type == kPartBullet && running[body.part].flipHoriz());
 	}
 }
 
@@ -2131,10 +2154,13 @@ void TimEngine::handleEvent(const Common::Event &event) {
 				if (hit < 0 || hit == held)
 					break;
 
-				if (_linkEnd)
+				if (_linkEnd) {
 					link.linkB = (int16)hit;
-				else
+					link.ropeSlotB = ropeSlotAt(hit, _mouse.x, _mouse.y);
+				} else {
 					link.linkA = (int16)hit;
+					link.ropeSlotA = ropeSlotAt(hit, _mouse.x, _mouse.y);
+				}
 			}
 
 			_linkPart = -1;
@@ -2210,9 +2236,10 @@ void TimEngine::handleEvent(const Common::Event &event) {
 			if (hit < 0)
 				break;
 
-			if (_beltFrom < 0)
+			if (_beltFrom < 0) {
 				_beltFrom = hit;
-			else if (hit != _beltFrom) {
+				_beltFromSlot = ropeSlotAt(hit, _mouse.x, _mouse.y);
+			} else if (hit != _beltFrom) {
 				attachBelt(_beltFrom, hit);
 				_beltFrom = -1;
 			}

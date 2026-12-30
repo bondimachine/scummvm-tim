@@ -196,6 +196,7 @@ private:
 	void drawPlacementHint();
 
 	// Taking a belt or a rope off what it is hooked to
+	byte ropeSlotAt(int part, int x, int y) const;
 	void linkEndAnchor(const Part &link, int end, int &x, int &y) const;
 	int linkEndAt(int x, int y, int &end) const;
 	int hoveredLinkEnd(int &end) const;
@@ -281,6 +282,7 @@ private:
 
 	/** While stringing a belt, the part its first end is hooked to. */
 	int _beltFrom;
+	byte _beltFromSlot; ///< which end of a see-saw a rope was started on
 	Graphics::Surface _occupied; ///< where the scenery on the board is
 	Graphics::Surface _loose;    ///< where the balls and the like are
 	Graphics::Surface _probe;    ///< scratch for the one being put down

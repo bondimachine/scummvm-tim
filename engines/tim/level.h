@@ -70,6 +70,7 @@ enum PartType {
 	kPartFan = 24,
 	kPartCannon = 18,
 	kPartDynamite = 19,
+	kPartBullet = 20,     ///< never in a puzzle, only out of a pistol
 	kPartOutlet = 21,
 	kPartPlunger = 22,
 	kPartPistol = 27,
@@ -134,7 +135,7 @@ enum PartFlipFlags {
 enum GoalKind {
 	kGoalUnknown = 0,      ///< nothing to check, so the puzzle cannot be won
 	kGoalBallThroughHoop,  ///< a ball drops between a pair of hoop posts
-	kGoalBucketsLowered,   ///< every bucket ends up lower than it started
+	kGoalBucketsLowered,   ///< every bucket comes to stand at a given height
 	kGoalBallOffBottom,    ///< a ball of the named type leaves by the bottom
 	kGoalBallInBucket,     ///< a ball of the named type drops into a bucket
 	kGoalCandlesLit,       ///< every candle on the board is burning
@@ -145,6 +146,7 @@ enum GoalKind {
 	kGoalBalloonsPopped,   ///< every balloon on the board has burst
 	kGoalNonePopped,       ///< no balloon has burst by the time it all settles
 	kGoalContained,        ///< the named part comes to rest boxed in by scenery
+	kGoalShootout,         ///< every pistol fired, sparing the cat and the fish
 	kGoalBulbsLit          ///< every bulb on the board is alight
 };
 
@@ -176,6 +178,14 @@ enum TeeterState {
 	kTeeterLevel = 1,
 	kTeeterRightDown = 2
 };
+
+struct Part;
+
+/**
+ * Which end of a see-saw is down, told apart from which of its pictures is
+ * showing. Turning it about mirrors the picture, so the two swap over.
+ */
+uint16 teeterSide(const Part &part, uint16 side);
 
 /** Loose round parts that the simulation moves around. */
 bool isBallType(uint16 type);
@@ -251,6 +261,14 @@ struct Part {
 	byte ropeAnchorX;
 	byte ropeAnchorY;
 
+	/** And on a pulley, where it leaves on the other side. */
+	byte ropeAnchorX2;
+	byte ropeAnchorY2;
+
+	/** On a rope, which end of a see-saw it is tied to, if it is to one. */
+	byte ropeSlotA;
+	byte ropeSlotB;
+
 	/** What this part is plugged into, or -1. Sockets pair both ways. */
 	int16 plugA;
 	int16 plugB;
@@ -262,6 +280,7 @@ struct Part {
 	int16 ropeNeighbourA;
 	int16 ropeNeighbourB;
 
+	/** What the ropes tied here go to first, one for each end of a see-saw. */
 	int16 connected1;
 	int16 connected2;
 	PartPlacement placement;
@@ -282,6 +301,10 @@ struct Part {
 	bool isBall() const { return isBallType(type); }
 	bool isMovable() const { return isMovableType(type); }
 	bool isPulley() const { return type == kPartPulley; }
+
+	/** Which side of a pulley the rope to a neighbour leaves from. */
+	uint ropeSide(uint neighbour) const { return ropeNeighbourA == (int)neighbour ? 1 : 0; }
+
 	bool isLink() const { return isLinkType(type); }
 
 	/** Whether this part passes turning motion along to whatever it joins. */
