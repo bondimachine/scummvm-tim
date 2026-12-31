@@ -398,6 +398,7 @@ bool iOS7_fetchEvent(InternalEvent *event) {
 	_menuButton = [[UIButton alloc] initWithFrame:CGRectMake(self.frame.size.width - menuBtnImage.size.width, 0, menuBtnImage.size.width, menuBtnImage.size.height)];
 	[_menuButton setImage:menuBtnImage forState:UIControlStateNormal];
 	[_menuButton setAlpha:0.5];
+	_menuButton.layer.cornerRadius = 8;
 	[_menuButton addTarget:self action:@selector(handleMainMenuKey) forControlEvents:UIControlEventTouchUpInside];
 	[self addSubview:_menuButton];
 
@@ -485,6 +486,9 @@ bool iOS7_fetchEvent(InternalEvent *event) {
 	[_toggleTouchModeButton setHidden:!isEnabled || _onlyMenuButton];
 	[_menuButton setEnabled:isEnabled && [self isInGame]];
 	[_menuButton setHidden:!isEnabled || ![self isInGame]];
+	// Over the picture of a game it has to be told from whatever is behind it
+	[_menuButton setAlpha:_onlyMenuButton ? 0.8 : 0.5];
+	[_menuButton setBackgroundColor:_onlyMenuButton ? [UIColor colorWithWhite:0 alpha:0.6] : [UIColor clearColor]];
 }
 
 - (BOOL)isiOSAppOnMac {
