@@ -80,7 +80,7 @@ private:
 
 	/** Put it all one below the other, for a screen that is held upright. */
 	void layOutTall(bool running = false);
-	int addTallGoal(const Common::String &text, bool cursor, int y);
+	int addTallGoal(const Common::String &text, bool cursor, int y, int left = 0);
 	void drawHints();
 	void drawIcon(uint16 type, int x, int y);
 
@@ -88,6 +88,7 @@ private:
 	const Graphics::Surface *icon(uint16 type) const;
 	void layOutBin();
 	void layOutRows();
+	void layOutLatestTall(bool running);
 	int binEntryAt(int x, int y) const;
 	void turnPage(int by);
 
@@ -167,6 +168,7 @@ private:
 	Interface _binUi;
 	Interface _panelUi;
 	Interface _goalUi;
+	bool _tallBin; ///< the parts are for a screen that is held upright
 	Graphics::Surface _tallGoal; ///< what the puzzle is about, in lines that are not as wide
 	bool _panelOpen;
 	uint _goalLine; ///< the first one that shows, where they do not all fit

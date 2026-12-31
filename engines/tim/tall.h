@@ -45,8 +45,7 @@ public:
 	/** What is left free next to the last row, where the backend has a button. */
 	static const int kCorner = 64;
 
-	/** @param canBeTall  whether the game says what goes where. Otherwise it is always shown as it is. */
-	TallScreen(const Touch &touch, int width, int height, bool canBeTall = true);
+	TallScreen(const Touch &touch, int width, int height, const Graphics::PixelFormat &format = Graphics::PixelFormat::createFormatCLUT8());
 	~TallScreen();
 
 	/** Whether the screen is upright, and so whether there is any need to say what goes where. */
@@ -55,8 +54,8 @@ public:
 	/** For the next picture, show only what is round this. Without it there is everything. */
 	void showArea(const Common::Rect &area);
 
-	/** For the next picture, show only what is put on it from now on. */
-	void showPieces();
+	/** For the next picture, show only what is put on it from now on, which is this wide at least. */
+	void showPieces(int width = kWidth);
 
 	/** For the next picture, show the board, with some of it at the left that stays where it is. */
 	void showBoard(const Common::Rect &board, int fixed = 0);
@@ -64,14 +63,21 @@ public:
 	/** Put some piece of the screen there, below the board if there is one. */
 	void add(const Common::Rect &from, int x, int y);
 
+	/** Likewise, but made to fit there, and with another piece of the screen that is pressed with it. */
+	void add(const Common::Rect &from, const Common::Rect &to, const Common::Rect &target);
+
 	/** Likewise, but drawn anew for this, and standing for that piece of the screen. */
-	void add(const Graphics::Surface &picture, const Common::Rect &from, int x, int y);
+	void add(const Graphics::Surface &picture, const Common::Rect &target, int x, int y);
+
+	/** Pieces next to each other, with the same room between them, and smaller if there is not enough. */
+	void addRow(const Common::Array<Common::Rect> &pieces, const Common::Rect &room);
+	void addRow(const Common::Array<Common::Rect> &pieces, const Common::Array<Common::Rect> &targets, const Common::Rect &room);
 
 	/** What is above has taken up this much, with the bar to move the board. */
 	int below() const { return _below; }
 
 	/** Put the picture on the screen. */
-	void show(const Graphics::Surface &screen, byte dark, byte light);
+	void show(const Graphics::Surface &screen, uint32 dark, uint32 light);
 
 	/**
 	 * Say where on the wide screen something happened. What only moves the
@@ -91,11 +97,12 @@ public:
 private:
 	struct Piece {
 		Common::Rect from;
-		Common::Point to;
-		const Graphics::Surface *picture;
+		Common::Rect to;
+		Common::Rect target; ///< what it is that is pressed on the wide screen
+		const Graphics::Surface *picture; ///< or null, if it is from the screen
 
 		Piece() : picture(nullptr) {}
-		Common::Rect box() const { return Common::Rect(to.x, to.y, to.x + from.width(), to.y + from.height()); }
+		Piece(const Common::Rect &f, const Common::Rect &t, const Common::Rect &g) : from(f), to(t), target(g), picture(nullptr) {}
 	};
 
 	void resize(int width, int height);
@@ -106,7 +113,7 @@ private:
 	const Touch &_touch;
 	const int _fullWidth;
 	const int _fullHeight;
-	const bool _canBeTall;
+	const Graphics::PixelFormat _format;
 	int _width;
 	int _height;
 	Graphics::Surface _picture;
@@ -116,6 +123,7 @@ private:
 	Common::Rect _nextArea;
 	Common::Rect _nextBoard;
 	int _nextFixed;
+	int _nextWidth;
 	int _below;
 
 	/** What is on the screen now, for what is pressed on it. */

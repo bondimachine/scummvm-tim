@@ -129,6 +129,11 @@ bool LaterEngine::loadPalette() {
 	return ok;
 }
 
+/** Contraptions is in true colour. */
+static Graphics::PixelFormat latestFormat() {
+	return Graphics::PixelFormat::createFormatARGB32();
+}
+
 bool LaterEngine::isLatest() const {
 	return _gameDescription->gameId == GID_CONTRAPTIONS;
 }
@@ -179,7 +184,8 @@ bool LaterEngine::open() {
 	_renderer->setPalette(&_palette);
 
 	_toolkit = new Toolkit(*_archive, *_renderer);
-	_tall = new TallScreen(_toolkit->touch(), isLatest() ? kLatestWidth : kScreenWidth, isLatest() ? kLatestHeight : kScreenHeight, !isLatest());
+	_tall = new TallScreen(_toolkit->touch(), isLatest() ? kLatestWidth : kScreenWidth, isLatest() ? kLatestHeight : kScreenHeight,
+		isLatest() ? latestFormat() : Graphics::PixelFormat::createFormatCLUT8());
 
 	return _toolkit->load();
 }
@@ -187,7 +193,7 @@ bool LaterEngine::open() {
 Common::Error LaterEngine::run() {
 	const int width = isLatest() ? kLatestWidth : kScreenWidth;
 	const int height = isLatest() ? kLatestHeight : kScreenHeight;
-	const Graphics::PixelFormat format = isLatest() ? Graphics::PixelFormat::createFormatARGB32() : Graphics::PixelFormat::createFormatCLUT8();
+	const Graphics::PixelFormat format = isLatest() ? latestFormat() : Graphics::PixelFormat::createFormatCLUT8();
 
 	initGraphics(width, height, &format);
 
@@ -245,7 +251,7 @@ bool LaterEngine::frame(uint ticks) {
 		shown = &_shown;
 	}
 
-	_tall->show(*shown, kTallDark, kTallLight);
+	_tall->show(*shown, _renderer->color(_screen, kTallDark), _renderer->color(_screen, kTallLight));
 	_tip.clear();
 
 	const uint32 length = ticks * 1000 / 60;

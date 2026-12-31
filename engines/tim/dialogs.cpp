@@ -86,7 +86,7 @@ Common::Rect LaterDialog::shownArea() const {
 	for (uint i = 0; i < _ui.items().size(); i++) {
 		const Common::Rect &box = _ui.items()[i].box;
 
-		if (box.width() < LaterEngine::kScreenWidth - 1 && !box.isEmpty()) {
+		if (box.width() < _engine.screen().w - 1 && !box.isEmpty()) {
 			if (area.isEmpty())
 				area = box;
 			else
@@ -95,6 +95,50 @@ Common::Rect LaterDialog::shownArea() const {
 	}
 
 	return area;
+}
+
+void LaterDialog::layOutTall() {
+	_engine.tall().showArea(shownArea());
+}
+
+void LaterDialog::showTall(const Common::Rect &middle, const uint16 *buttons, uint count, int above, const uint16 *others, uint otherCount) {
+	static const int kHighest = 180;
+	static const int kGap = 8;
+
+	TallScreen &tall = _engine.tall();
+	const int width = MAX<int>(middle.width(), TallScreen::kWidth);
+	const auto row = [&](const uint16 *ids, uint idCount, int left, int more) {
+		Common::Array<Common::Rect> boxes, targets;
+		int highest = 0;
+		int across = 0;
+
+		for (uint i = 0; i < idCount; i++) {
+			const InterfaceItem *const item = _ui.item(ids[i]);
+
+			if (!item || item->hidden)
+				continue;
+
+			targets.push_back(item->box);
+			boxes.push_back(item->box);
+			boxes.back().top -= more;
+			highest = MAX<int>(highest, boxes.back().height());
+			across += item->box.width();
+		}
+
+		if (!across)
+			return;
+
+		highest = MIN(MIN(highest, kHighest), highest * (width - left) / across);
+
+		const int y = tall.below() + kGap;
+
+		tall.addRow(boxes, targets, Common::Rect(left, y, width, y + highest));
+	};
+
+	tall.showPieces(width);
+	tall.add(middle, (width - middle.width()) / 2, 0);
+	row(others, otherCount, 0, 0);
+	row(buttons, count, TallScreen::kCorner * width / TallScreen::kWidth, above);
 }
 
 void LaterDialog::edit(uint16 id, uint most) {
@@ -161,7 +205,7 @@ uint16 LaterDialog::run() {
 		draw(screen);
 
 		if (_engine.tall().isTall())
-			_engine.tall().showArea(shownArea());
+			layOutTall();
 
 		if (!_engine.frame())
 			break;
@@ -540,6 +584,16 @@ protected:
 			finish(id);
 	}
 
+	void layOutTall() override {
+		static const uint16 kBelow[] = {kQuit, kSignIn, kHelp};
+
+		// The signs are what matters.
+		if (_toolkit.isLatest())
+			showTall(Common::Rect(36, 4, 330, 508), kBelow, ARRAYSIZE(kBelow));
+		else
+			LaterDialog::layOutTall();
+	}
+
 	void tick() override {
 		static const uint kTipsFrom = 100;
 
@@ -675,6 +729,15 @@ protected:
 		kKnob = 0x61c0,
 		kTrack
 	};
+
+	void layOutTall() override {
+		static const uint16 kBelow[] = {kBack, kDone};
+
+		if (_toolkit.isLatest())
+			showTall(Common::Rect(140, 4, 665, 440), kBelow, ARRAYSIZE(kBelow), 45);
+		else
+			LaterDialog::layOutTall();
+	}
 
 	void press(uint16 id) override {
 		static const uint kNewPlayer = 174;
@@ -892,6 +955,13 @@ protected:
 	};
 
 	static const int kVolumes = 8;
+
+	void layOutTall() override {
+		static const uint16 kBelow[] = {kBack, kApply};
+		static const uint16 kParts[] = {kSound, kMusic, kGraphics};
+
+		showTall(Common::Rect(165, 4, 655, 388), kBelow, ARRAYSIZE(kBelow), 42, kParts, ARRAYSIZE(kParts));
+	}
 
 	void read(const char *file, Common::Array<Tune> &tunes) {
 		const Common::StringArray &lines = _toolkit.lines(file);
@@ -1786,6 +1856,15 @@ public:
 	int chosen() const { return _chosen >= 0 && _chosen < (int)_slots.size() ? _slots[_chosen] : -1; }
 
 protected:
+	void layOutTall() override {
+		static const uint16 kBelow[] = {kCancel, kBin, kLoad};
+
+		if (_toolkit.isLatest())
+			showTall(Common::Rect(165, 8, 665, 425), kBelow, ARRAYSIZE(kBelow));
+		else
+			LaterDialog::layOutTall();
+	}
+
 	void setCategory(uint category) {
 		_category = category;
 		_titles.clear();

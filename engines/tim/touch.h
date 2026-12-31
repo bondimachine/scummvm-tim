@@ -45,7 +45,7 @@ public:
 	void set(bool on) { _on = on; }
 
 	/** How far off a thing may be pressed, given how far a finger may. */
-	int slack(int finger) const { return _on ? finger : 0; }
+	int slack(int finger) const;
 
 	/** Whether the pointer went somewhere, rather than just shake, given how far a mouse may. */
 	bool hasMoved(const Common::Point &from, const Common::Point &to, int mouse) const;

@@ -47,6 +47,13 @@ bool Touch::hasMoved(const Common::Point &from, const Common::Point &to, int mou
 	return ABS(from.x - to.x) + ABS(from.y - to.y) > mouse;
 }
 
+int Touch::slack(int finger) const {
+	// With more on the screen, all of it is smaller.
+	static const int kUsual = 440;
+
+	return _on ? finger * MAX<int>(MIN(g_system->getWidth(), g_system->getHeight()), kUsual) / kUsual : 0;
+}
+
 void Touch::showKeyboard(bool show) {
 	if (!_on || show == _keyboard)
 		return;

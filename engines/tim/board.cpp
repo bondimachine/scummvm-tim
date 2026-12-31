@@ -51,6 +51,17 @@ static const int kHintHeight = 43;
 static const int kNewHintX = 240;
 static const int kNewHintY = 160;
 
+/** Contraptions has this many parts next to each other. */
+static const int kRowCells = 8;
+static const int kRowHeight = 51;
+
+/** How far apart they are, with some room for the knob next to them. */
+static int rowPitch(const Common::Rect &list) {
+	static const int kKnobRoom = 40;
+
+	return (list.width() - kKnobRoom) / kRowCells;
+}
+
 /** A clock counts 60ths of a second. */
 static const int kFrameTicks = 3;
 
@@ -143,7 +154,7 @@ BoardScreen::BoardScreen(LaterEngine &engine, BoardMode mode) : _engine(engine),
 	_hands(_bench, engine.toolkit().touch()), _leaving(false),
 	_together(engine.toolkit().isLatest()), _area(0, 0, kBinLeft, LaterEngine::kGoalTop),
 	_binUi(engine.toolkit(), !_together ? "PARTSBIN" : mode == kModeTwoPlayers ? "PLAYTWO" : mode == kModePlay ? "PLAY" : mode == kModeBuilder ? "BUILDGUIDED" : "BUILD"),
-	_panelUi(engine.toolkit(), "CNTRLPNL"), _goalUi(engine.toolkit(), mode == kModeTwoPlayers ? "GOALHBAR" : "GOALBAR"), _panelOpen(false), _goalLine(0), _puzzle(0),
+	_panelUi(engine.toolkit(), "CNTRLPNL"), _goalUi(engine.toolkit(), mode == kModeTwoPlayers ? "GOALHBAR" : "GOALBAR"), _tallBin(false), _panelOpen(false), _goalLine(0), _puzzle(0),
 	_homeMade(false), _changed(false), _testing(false), _page(0), _sceneryPage(false),
 	_ticks(0), _button(0), _buttonHeld(false), _hintsShown(false),
 	_heldHint(-1), _chosenHint(-1), _turn(0), _turnStarted(false), _games(3), _clock(0), _turnPart(-1),
@@ -313,6 +324,10 @@ void BoardScreen::drawBoard(const Common::Array<Part> &parts, const Common::Arra
 }
 
 void BoardScreen::draw() {
+	// There are less of them next to each other when it is held upright.
+	if (_together && _tallBin != _engine.tall().isTall())
+		layOutBin();
+
 	// Everything else is around the board, and in one piece.
 	if (_together)
 		drawBin();
@@ -351,6 +366,11 @@ void BoardScreen::layOutTall(bool running) {
 
 	if (!_engine.tall().isTall())
 		return;
+
+	if (_together) {
+		layOutLatestTall(running);
+		return;
+	}
 
 	TallScreen &tall = _engine.tall();
 	const uint perRow = TallScreen::kWidth / kCellPitch;
@@ -411,8 +431,122 @@ void BoardScreen::layOutTall(bool running) {
 	}
 }
 
+/** Contraptions has the parts in a row of eight, which makes two of them here. */
+void BoardScreen::layOutLatestTall(bool running) {
+	static const int kGap = 6;
+	static const int kPartRows = 2;
+	static const int kArrow = 38;
+	static const int kScoreWidth = 118;
+	static const uint16 kButtons[] = {kPanelHint, kPanelBuilder, kBinEndTurn, kBinPanel};
+	static const uint16 kLast[] = {kBinPlay, kBinPuzzle};
+
+	TallScreen &tall = _engine.tall();
+
+	// Some of the buttons are there twice, with only one of them to be seen.
+	const auto find = [&](uint16 id, bool hidden = false) -> const InterfaceItem * {
+		for (uint i = 0; i < _binUi.items().size(); i++) {
+			const InterfaceItem &item = _binUi.items()[i];
+
+			if (item.id == id && (!item.hidden || hidden))
+				return &item;
+		}
+
+		return nullptr;
+	};
+
+	tall.showBoard(_area);
+
+	const int parts = tall.below();
+
+	if (_panelOpen && !running) {
+		// Those of the panel take the place of the parts, each with its name.
+		static const uint16 kPanel[] = {kPanelClear, kPanelDisk, kPanelLock, kPanelTest, kPanelMusic, kPanelGravity};
+		static const int kHalf = 47;
+		static const uint kMostInRow = 4;
+
+		Common::Array<Common::Rect> boxes, lamps;
+
+		for (uint i = 0; i < ARRAYSIZE(kPanel); i++) {
+			const InterfaceItem *const item = find(kPanel[i]);
+
+			if (!item)
+				continue;
+
+			const int middle = (item->box.left + item->box.right) / 2;
+
+			// The last one has the longest name, which is not quite under it.
+			const int more = kPanel[i] == kPanelGravity ? 9 : 0;
+
+			lamps.push_back(item->box);
+			boxes.push_back(Common::Rect(middle - kHalf, item->box.top - 11, middle + kHalf + more, item->box.bottom + 28));
+		}
+
+		const uint inRow = boxes.size() > kMostInRow ? (boxes.size() + 1) / 2 : boxes.size();
+
+		for (uint i = 0; i < boxes.size(); i += inRow) {
+			const uint count = MIN<uint>(inRow, boxes.size() - i);
+			const int y = parts + (int)(i / inRow) * kRowHeight;
+
+			tall.addRow(Common::Array<Common::Rect>(&boxes[i], count), Common::Array<Common::Rect>(&lamps[i], count),
+						Common::Rect(0, y, TallScreen::kWidth, y + kRowHeight));
+		}
+	} else if (const InterfaceItem *const list = _binUi.named("PARTSBIN")) {
+		const int half = kRowCells / kPartRows * rowPitch(list->box);
+
+		for (int i = 0; i < kPartRows; i++) {
+			const int x = list->box.left + i * half;
+
+			tall.add(Common::Rect(x, list->box.top, x + half, list->box.top + kRowHeight), 0, parts + i * kRowHeight);
+		}
+
+		// The buttons for the others are small, so make them larger.
+		const uint16 kArrows[] = {kBinPrevious, kBinNext};
+
+		for (uint i = 0; i < ARRAYSIZE(kArrows); i++) {
+			const InterfaceItem *const item = find(kArrows[i]);
+			const int x = half + (TallScreen::kWidth - half - kArrow) / 2;
+			const int y = parts + (int)i * kRowHeight + (kRowHeight - kArrow) / 2;
+
+			if (item)
+				tall.add(item->box, Common::Rect(x, y, x + kArrow, y + kArrow), item->box);
+		}
+	}
+
+	int y = parts + kPartRows * kRowHeight + kGap;
+	int below = y;
+	int left = 0;
+
+	if (_mode == kModeTwoPlayers) {
+		// The clock, and who has won how many.
+		const Common::Rect scores(8, 378, 206, 545);
+		const int height = scores.height() * kScoreWidth / scores.width();
+
+		tall.add(scores, Common::Rect(kGap, y, kGap + kScoreWidth, y + height), scores);
+		left = kGap + kScoreWidth;
+		below = y + height;
+	}
+
+	y = MAX(below, addTallGoal(goalText(), false, y, left)) + kGap;
+
+	const auto row = [&](const uint16 *ids, uint count, int from, int height) {
+		Common::Array<Common::Rect> boxes;
+
+		for (uint i = 0; i < count; i++) {
+			// While it runs there is something that turns in place of the button.
+			if (const InterfaceItem *const item = find(ids[i], running && ids[i] == kBinPlay))
+				boxes.push_back(item->box);
+		}
+
+		tall.addRow(boxes, Common::Rect(from, y, TallScreen::kWidth, y + height));
+		y += height + kGap;
+	};
+
+	row(kButtons, ARRAYSIZE(kButtons), 0, 32);
+	row(kLast, ARRAYSIZE(kLast), TallScreen::kCorner, 48);
+}
+
 /** What the puzzle is about, in lines that are not as wide. Where the room below it starts. */
-int BoardScreen::addTallGoal(const Common::String &text, bool cursor, int y) {
+int BoardScreen::addTallGoal(const Common::String &text, bool cursor, int y, int left) {
 	static const int kMargin = 6;
 	static const int kLeast = 3;
 
@@ -420,11 +554,20 @@ int BoardScreen::addTallGoal(const Common::String &text, bool cursor, int y) {
 	static const int kLeft = 22;
 	static const int kTop = LaterEngine::kGoalTop + 7;
 
-	const int width = TallScreen::kWidth - 2 * kMargin;
+	const int width = TallScreen::kWidth - left - 2 * kMargin;
+	const InterfaceItem *const goal = _together ? _binUi.named("GOAL_TEXT") : nullptr;
+	Common::Rect target(kLeft, kTop, kLeft + width, kTop + 1);
 	TextStyle style;
 	Common::StringArray lines;
 
 	style.edges = 3;
+
+	if (goal) {
+		target = goal->box;
+		style.edges = 0;
+		style.font = goal->font;
+	}
+
 	style.writing = cursor;
 	_toolkit.breakText(Toolkit::plainText(text, style), width - 2 * kMargin, style.font, lines);
 
@@ -435,10 +578,18 @@ int BoardScreen::addTallGoal(const Common::String &text, bool cursor, int y) {
 		_tallGoal.create(width, height, _engine.screen().format);
 	}
 
-	_tallGoal.fillRect(Common::Rect(width, height), 15);
-	_tallGoal.frameRect(Common::Rect(width, height), 6);
+	if (goal) {
+		// The same as behind it on the wide screen.
+		_tallGoal.fillRect(Common::Rect(width, height), _tallGoal.format.RGBToColor(0, 228, 255));
+		_tallGoal.frameRect(Common::Rect(width, height), _tallGoal.format.RGBToColor(110, 110, 110));
+	} else {
+		target.bottom = kTop + height;
+		_tallGoal.fillRect(Common::Rect(width, height), 15);
+		_tallGoal.frameRect(Common::Rect(width, height), 6);
+	}
+
 	_toolkit.drawText(_tallGoal, text, Common::Rect(kMargin, 0, width - kMargin, height), style);
-	_engine.tall().add(_tallGoal, Common::Rect(kLeft, kTop, kLeft + width, kTop + height), kMargin, y);
+	_engine.tall().add(_tallGoal, target, left + kMargin, y);
 	return y + height;
 }
 
@@ -806,36 +957,36 @@ void BoardScreen::layOutBin() {
 
 /** Contraptions has room for several next to each other. */
 void BoardScreen::layOutRows() {
-	static const int kAcross = 8;
-	static const int kHigh = 51;
-	static const uint kKnobRoom = 40;
-
 	const InterfaceItem *const list = _binUi.named(_panelOpen ? "PARTSBIN2" : "PARTSBIN");
 
 	if (!list)
 		return;
 
-	const int rows = MAX(1, list->box.height() / kHigh);
-	const int wide = (list->box.width() - (int)kKnobRoom) / kAcross;
-	const uint count = rows * kAcross;
+	_tallBin = _engine.tall().isTall();
+
+	// Half of them make a row of their own where there is less room.
+	const int rows = _tallBin ? 1 : MAX(1, list->box.height() / kRowHeight);
+	const int wide = rowPitch(list->box);
+	const uint count = rows * kRowCells;
+	const uint step = _tallBin ? kRowCells / 2 : kRowCells;
 
 	_bench.listBin(isBuilding() && _sceneryPage, _entries);
 	_pages.clear();
 	_cells.clear();
 
 	// It goes on a row at a time.
-	for (uint at = 0; !at || at + count < _entries.size() + kAcross; at += kAcross)
+	for (uint at = 0; !at || at + count < _entries.size() + step; at += step)
 		_pages.push_back(at);
 
 	_page = MIN<uint>(_page, _pages.size() - 1);
 
 	for (uint i = 0; i < count && _pages[_page] + i < _entries.size(); i++) {
-		const int x = list->box.left + (int)(i % kAcross) * wide;
-		const int y = list->box.top + (int)(i / kAcross) * kHigh;
+		const int x = list->box.left + (int)(i % kRowCells) * wide;
+		const int y = list->box.top + (int)(i / kRowCells) * kRowHeight;
 		Cell cell;
 
 		cell.entry = _entries[_pages[_page] + i];
-		cell.box = Common::Rect(x, y, x + wide, y + kHigh);
+		cell.box = Common::Rect(x, y, x + wide, y + kRowHeight);
 		_cells.push_back(cell);
 	}
 
@@ -1303,6 +1454,8 @@ void BoardScreen::update() {
 		if (isAtGoal()) {
 			if (isBuilding())
 				writeGoal();
+			else if (_together && _toolkit.touch())
+				sayGoal();
 
 			return;
 		}

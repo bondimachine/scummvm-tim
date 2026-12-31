@@ -44,8 +44,11 @@ static const int kEdgeStep = 6;
 /** There is some room round what is shown by itself. */
 static const int kMargin = 6;
 
-TallScreen::TallScreen(const Touch &touch, int width, int height, bool canBeTall) : _touch(touch), _fullWidth(width), _fullHeight(height), _canBeTall(canBeTall),
-	_width(width), _height(height), _nextFixed(0), _below(0), _scroll(0), _lastTime(0), _down(false), _sliding(false) {
+/** The bottom of the screen is where some devices have a bar of their own. */
+static const int kRoomBelow = 12;
+
+TallScreen::TallScreen(const Touch &touch, int width, int height, const Graphics::PixelFormat &format) : _touch(touch), _fullWidth(width), _fullHeight(height), _format(format),
+	_width(width), _height(height), _nextFixed(0), _nextWidth(kWidth), _below(0), _scroll(0), _lastTime(0), _down(false), _sliding(false) {
 }
 
 TallScreen::~TallScreen() {
@@ -53,7 +56,7 @@ TallScreen::~TallScreen() {
 }
 
 bool TallScreen::isTall() const {
-	return _canBeTall && _touch && g_system->getOverlayHeight() > g_system->getOverlayWidth();
+	return _touch && g_system->getOverlayHeight() > g_system->getOverlayWidth();
 }
 
 void TallScreen::showArea(const Common::Rect &area) {
@@ -62,8 +65,9 @@ void TallScreen::showArea(const Common::Rect &area) {
 	_nextArea = area;
 }
 
-void TallScreen::showPieces() {
+void TallScreen::showPieces(int width) {
 	showArea(Common::Rect());
+	_nextWidth = width;
 	_below = 0;
 }
 
@@ -71,34 +75,79 @@ void TallScreen::showBoard(const Common::Rect &board, int fixed) {
 	_next.clear();
 	_nextBoard = board;
 	_nextFixed = fixed;
+	_nextWidth = kWidth;
 	_below = board.height() + kBarRoom;
 }
 
 void TallScreen::add(const Common::Rect &from, int x, int y) {
-	Piece piece;
-
-	piece.from = from;
-	piece.to = Common::Point(x, y);
-	_next.push_back(piece);
-	_below = MAX(_below, y + from.height());
+	add(from, Common::Rect(x, y, x + from.width(), y + from.height()), from);
 }
 
-void TallScreen::add(const Graphics::Surface &picture, const Common::Rect &from, int x, int y) {
-	add(from, x, y);
+void TallScreen::add(const Common::Rect &from, const Common::Rect &to, const Common::Rect &target) {
+	_next.push_back(Piece(from, to, target));
+	_below = MAX<int>(_below, to.bottom);
+}
+
+void TallScreen::add(const Graphics::Surface &picture, const Common::Rect &target, int x, int y) {
+	add(Common::Rect(picture.w, picture.h), Common::Rect(x, y, x + picture.w, y + picture.h), target);
 	_next.back().picture = &picture;
-	_next.back().from.setWidth(picture.w);
-	_next.back().from.setHeight(picture.h);
+}
+
+void TallScreen::addRow(const Common::Array<Common::Rect> &pieces, const Common::Rect &room) {
+	addRow(pieces, pieces, room);
+}
+
+void TallScreen::addRow(const Common::Array<Common::Rect> &pieces, const Common::Array<Common::Rect> &targets, const Common::Rect &room) {
+	int across = 0;
+	int highest = 0;
+
+	for (uint i = 0; i < pieces.size(); i++) {
+		across += pieces[i].width();
+		highest = MAX<int>(highest, pieces[i].height());
+	}
+
+	if (!across || !highest)
+		return;
+
+	// All of them by the same.
+	int part = across;
+	int whole = across;
+
+	if (part > room.width())
+		part = room.width();
+
+	if (highest * part > room.height() * whole) {
+		part = room.height();
+		whole = highest;
+	}
+
+	const int gap = MAX<int>(0, room.width() - across * part / whole) / (pieces.size() + 1);
+	int x = room.left + gap;
+
+	for (uint i = 0; i < pieces.size(); i++) {
+		const int width = MAX(1, pieces[i].width() * part / whole);
+		const int height = MAX(1, pieces[i].height() * part / whole);
+		const int y = room.top + (room.height() - height) / 2;
+
+		add(pieces[i], Common::Rect(x, y, x + width, y + height), targets[i]);
+		x += width + gap;
+	}
 }
 
 void TallScreen::resize(int width, int height) {
 	if (width == _width && height == _height)
 		return;
 
-	byte palette[256 * 3];
+	if (_format.bytesPerPixel == 1) {
+		byte palette[256 * 3];
 
-	g_system->getPaletteManager()->grabPalette(palette, 0, 256);
-	initGraphics(width, height);
-	g_system->getPaletteManager()->setPalette(palette, 0, 256);
+		g_system->getPaletteManager()->grabPalette(palette, 0, 256);
+		initGraphics(width, height);
+		g_system->getPaletteManager()->setPalette(palette, 0, 256);
+	} else {
+		initGraphics(width, height, &_format);
+	}
+
 	_width = width;
 	_height = height;
 }
@@ -112,7 +161,7 @@ Common::Rect TallScreen::bar() const {
 						_view.bottom + (kBarRoom + kBarHeight) / 2);
 }
 
-void TallScreen::show(const Graphics::Surface &screen, byte dark, byte light) {
+void TallScreen::show(const Graphics::Surface &screen, uint32 dark, uint32 light) {
 	_pieces.clear();
 	_board = _view = Common::Rect();
 
@@ -131,33 +180,32 @@ void TallScreen::show(const Graphics::Surface &screen, byte dark, byte light) {
 		};
 
 		if (!_nextBoard.isEmpty() || !_next.empty()) {
-			fit(kWidth, _below);
+			fit(_nextWidth, _below + kRoomBelow);
 
-			const int left = (_width - kWidth) / 2;
-			const int top = MAX(0, _height - _below) / 3;
-			Piece piece;
+			const int left = (_width - _nextWidth) / 2;
+			const int top = MAX(0, _height - _below - kRoomBelow) / 3;
 
 			if (!_nextBoard.isEmpty()) {
 				_board = _nextBoard;
 
 				if (_nextFixed) {
-					piece.from = Common::Rect(_board.left, _board.top, _board.left + _nextFixed, _board.bottom);
-					piece.to = Common::Point(0, top);
-					_pieces.push_back(piece);
+					const Common::Rect from(_board.left, _board.top, _board.left + _nextFixed, _board.bottom);
+
+					_pieces.push_back(Piece(from, Common::Rect(0, top, _nextFixed, top + _board.height()), from));
 					_board.left += _nextFixed;
 				}
 
 				_view = Common::Rect(_nextFixed, top, MIN(_width, _nextFixed + _board.width()), top + _board.height());
 				scrollTo(_scroll);
 
-				piece.from = Common::Rect(_board.left + _scroll, _board.top, _board.left + _scroll + _view.width(), _board.bottom);
-				piece.to = Common::Point(_view.left, _view.top);
-				_pieces.push_back(piece);
+				const Common::Rect from(_board.left + _scroll, _board.top, _board.left + _scroll + _view.width(), _board.bottom);
+
+				_pieces.push_back(Piece(from, _view, from));
 			}
 
 			for (uint i = 0; i < _next.size(); i++) {
 				_pieces.push_back(_next[i]);
-				_pieces.back().to += Common::Point(left, top);
+				_pieces.back().to.translate(left, top);
 			}
 		} else {
 			Common::Rect area = _nextArea.isEmpty() ? Common::Rect(_fullWidth, _fullHeight) : _nextArea;
@@ -173,11 +221,11 @@ void TallScreen::show(const Graphics::Surface &screen, byte dark, byte light) {
 			const int high = MIN<int>(_height, area.height());
 			const int x = CLIP((area.left + area.right - wide) / 2, 0, _fullWidth - wide);
 			const int y = CLIP((area.top + area.bottom - high) / 2, 0, _fullHeight - high);
-			Piece piece;
+			const int left = (_width - wide) / 2;
+			const int top = (_height - high) / 3;
+			const Common::Rect from(x, y, x + wide, y + high);
 
-			piece.from = Common::Rect(x, y, x + wide, y + high);
-			piece.to = Common::Point((_width - wide) / 2, (_height - high) / 3);
-			_pieces.push_back(piece);
+			_pieces.push_back(Piece(from, Common::Rect(left, top, left + wide, top + high), from));
 		}
 
 		if (_picture.w != _width || _picture.h != _height) {
@@ -185,19 +233,31 @@ void TallScreen::show(const Graphics::Surface &screen, byte dark, byte light) {
 			_picture.create(_width, _height, screen.format);
 		}
 
-		_picture.fillRect(Common::Rect(_width, _height), 0);
+		_picture.fillRect(Common::Rect(_width, _height), _format.bytesPerPixel == 1 ? 0 : _format.RGBToColor(0, 0, 0));
 
 		for (uint i = 0; i < _pieces.size(); i++) {
 			const Piece &piece = _pieces[i];
-			const Graphics::Surface &source = piece.picture ? *piece.picture : screen;
-			const Common::Rect from = piece.picture ? Common::Rect(source.w, source.h) : piece.from;
-			Common::Rect to = piece.box();
+			const Graphics::Surface area = (piece.picture ? *piece.picture : screen).getSubArea(piece.from);
+			Common::Rect to = piece.to;
 
 			to.clip(Common::Rect(_width, _height));
 
-			if (!to.isEmpty())
-				_picture.copyRectToSurface(source, to.left, to.top, Common::Rect(from.left + to.left - piece.to.x,
-					from.top + to.top - piece.to.y, from.left + to.right - piece.to.x, from.top + to.bottom - piece.to.y));
+			if (to.isEmpty())
+				continue;
+
+			Common::Rect from = to;
+
+			from.translate(-piece.to.left, -piece.to.top);
+
+			if (area.w == piece.to.width() && area.h == piece.to.height()) {
+				_picture.copyRectToSurface(area, to.left, to.top, from);
+			} else {
+				Graphics::Surface *const other = area.scale(piece.to.width(), piece.to.height(), _format.bytesPerPixel > 1);
+
+				_picture.copyRectToSurface(*other, to.left, to.top, from);
+				other->free();
+				delete other;
+			}
 		}
 
 		if (!_board.isEmpty() && _board.width() > _view.width()) {
@@ -219,13 +279,15 @@ bool TallScreen::find(const Common::Point &at, bool nearest, Common::Point &foun
 	int best = -1;
 
 	for (uint i = 0; i < _pieces.size(); i++) {
-		const Common::Rect box = _pieces[i].box();
+		const Common::Rect &box = _pieces[i].to;
+		const Common::Rect &target = _pieces[i].target;
 		const Common::Point in(CLIP<int>(at.x, box.left, box.right - 1), CLIP<int>(at.y, box.top, box.bottom - 1));
 		const int distance = in.sqrDist(at);
 
 		if (best < 0 || distance < best) {
 			best = distance;
-			found = Common::Point(_pieces[i].from.left + in.x - box.left, _pieces[i].from.top + in.y - box.top);
+			found = Common::Point(target.left + (in.x - box.left) * target.width() / box.width(),
+								  target.top + (in.y - box.top) * target.height() / box.height());
 		}
 	}
 
@@ -317,8 +379,9 @@ Common::Point TallScreen::follow(const Common::Point &point) {
 	for (uint i = 0; i < _pieces.size(); i++) {
 		const Piece &piece = _pieces[i];
 
-		if (piece.from.contains(point))
-			return Common::Point(piece.to.x + point.x - piece.from.left, piece.to.y + point.y - piece.from.top);
+		if (piece.target.contains(point))
+			return Common::Point(piece.to.left + (point.x - piece.target.left) * piece.to.width() / piece.target.width(),
+								 piece.to.top + (point.y - piece.target.top) * piece.to.height() / piece.target.height());
 	}
 
 	return point;

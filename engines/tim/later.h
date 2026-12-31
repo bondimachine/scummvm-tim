@@ -364,6 +364,16 @@ protected:
 	Toolkit &_toolkit;
 	Interface _ui;
 
+	/** Say what goes where on a screen that is held upright. */
+	virtual void layOutTall();
+
+	/**
+	 * What there is to do goes below the middle of the screen, which takes up all the width.
+	 *
+	 * @param above  how much there is over the buttons that says what they are
+	 */
+	void showTall(const Common::Rect &middle, const uint16 *buttons, uint count, int above = 0, const uint16 *others = nullptr, uint otherCount = 0);
+
 	/** What the keys for yes and no stand for. */
 	uint16 _yes;
 	uint16 _no;
