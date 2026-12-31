@@ -103,6 +103,7 @@ enum Preference {
 	kPrefersAmbient = 1,      ///< parts make noises of their own
 	kPrefersScenery = 2,
 	kPrefersBackground = 8,
+	kPrefersNoTips = 0x20,    ///< nothing is said about what is pointed at
 	kPrefersNoInfo = 0x10     ///< there is no magnifying glass next to the parts
 };
 
@@ -115,7 +116,7 @@ struct Player {
 	uint16 puzzle; ///< the last one that was played
 	Common::Array<byte> puzzles;
 
-	Player();
+	explicit Player(uint puzzleCount = 0);
 };
 
 /** The numbers of the noises that the screens make. */
@@ -161,6 +162,14 @@ public:
 
 	/** Below this there is what the puzzle is about. */
 	static const int kGoalTop = 377;
+
+	/** The screen of Contraptions, which has that somewhere else. */
+	static const int kLatestWidth = 800;
+	static const int kLatestHeight = 600;
+
+	/** Whether it is Contraptions, which has its own kind of screens. */
+	bool isLatest() const;
+	int goalTop() const { return isLatest() ? kLatestHeight : (int)kGoalTop; }
 
 	LaterEngine(OSystem *syst, const TimGameDescription *desc);
 	~LaterEngine() override;
@@ -208,6 +217,9 @@ public:
 	Common::String description(const char *file, uint number);
 
 	void playSound(uint id);
+
+	/** Have somebody say something, which there is a file for in Contraptions. */
+	void playVoice(const Common::String &file);
 	void playMusic(uint id, bool again = false);
 	uint music() const { return _music; }
 
@@ -219,10 +231,10 @@ public:
 	bool prefers(Preference what) { return (player().preferences & what) != 0; }
 
 	// The puzzles.
-	static uint firstPuzzle(uint category);
-	static uint puzzleCount() { return firstPuzzle(kPuzzleCategories); }
-	static uint categoryOf(uint puzzle);
-	static Common::String puzzleFile(uint puzzle);
+	uint firstPuzzle(uint category) const;
+	uint puzzleCount() const { return firstPuzzle(kPuzzleCategories); }
+	uint categoryOf(uint puzzle) const;
+	Common::String puzzleFile(uint puzzle) const;
 	bool loadPuzzle(uint puzzle, Level &level);
 
 	/** The next one to play after one that is solved or skipped, in some category or in any. */
@@ -258,6 +270,8 @@ private:
 	bool loadPalette();
 	void loadPlayers();
 	void drawTip();
+	void drawLatestTip();
+	uint tuneFor(uint id);
 	bool readMachine(Common::SeekableReadStream &stream, Level &level);
 
 	const TimGameDescription *_gameDescription;
@@ -275,6 +289,8 @@ private:
 	SoundBank _sounds;
 	SoundPlayer _sound;
 	Audio::SoundHandle _noise;
+	Audio::SoundHandle _voice;
+	Audio::SoundHandle _tune; ///< where the music is a recording
 	uint _noiseRank; ///< how much the last one matters
 	Common::RandomSource _random;
 
@@ -375,6 +391,17 @@ private:
 /** Say or ask something. The texts are numbers of messages. */
 bool ask(LaterEngine &engine, uint text, uint yes, uint no = 0, uint title = 0);
 bool ask(LaterEngine &engine, const Common::String &text, uint yes, uint no = 0, uint title = 0);
+
+/** A question of Contraptions, in the middle of a frame made of pipes, maybe with something to write in. */
+class LatestQuestionDialog : public LaterDialog {
+public:
+	LatestQuestionDialog(LaterEngine &engine, const Common::String &text, uint yes, uint no, uint16 field = 0);
+
+	enum {
+		kAgree = 3,
+		kRefuse
+	};
+};
 
 enum {
 	kMessageYes = 114,    ///< for ask()

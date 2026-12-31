@@ -65,11 +65,18 @@ private:
 	// Drawing it.
 	void draw();
 	void drawBoard(const Common::Array<Part> &parts, const Common::Array<LightRun> *lights);
+	Graphics::Surface boardOnScreen();
+
+	/** Where the pointer is on the board. */
+	Common::Point mouse() const;
 	void drawTools();
 	void drawDashes(const Common::Rect &box, uint color);
 	void drawLinking();
 	void drawBin(bool running = false);
 	void drawGoal();
+	void scrollGoal(int by);
+	void drawRolls();
+	void sayGoal();
 
 	/** Put it all one below the other, for a screen that is held upright. */
 	void layOutTall(bool running = false);
@@ -80,6 +87,7 @@ private:
 	// The bin.
 	const Graphics::Surface *icon(uint16 type) const;
 	void layOutBin();
+	void layOutRows();
 	int binEntryAt(int x, int y) const;
 	void turnPage(int by);
 
@@ -101,6 +109,8 @@ private:
 	void choose(int part);
 	void key(const Common::KeyState &key);
 	bool isOverBin() const;
+	bool isAtGoal() const;
+	bool isAtPanel() const;
 	bool mayMove(uint part);
 
 	// Running it.
@@ -150,11 +160,16 @@ private:
 	LaterSimulation _machine;
 	bool _leaving;
 
+	/** Contraptions has all there is around the board in one, and the board in the middle of it. */
+	const bool _together;
+	Common::Rect _area;
+
 	Interface _binUi;
 	Interface _panelUi;
 	Interface _goalUi;
 	Graphics::Surface _tallGoal; ///< what the puzzle is about, in lines that are not as wide
 	bool _panelOpen;
+	uint _goalLine; ///< the first one that shows, where they do not all fit
 
 	/** What was opened, to begin again from. */
 	Level _level;
@@ -248,7 +263,7 @@ enum HintChoice {
 };
 
 /** Write a hint, or without one say how to begin with them. */
-HintChoice writeHint(LaterEngine &engine, Common::String *text, bool any);
+HintChoice writeHint(LaterEngine &engine, Common::String *text, bool any, bool visible = false);
 
 /** What a part that can be set up is like. Whether that was changed. */
 bool showSettings(LaterEngine &engine, LaterWorkbench &bench, uint part);

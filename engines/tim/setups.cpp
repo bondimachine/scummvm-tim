@@ -61,7 +61,7 @@ public:
 		static const uint16 kFrame = 0x791b;
 		static const int kWider = 103;
 
-		if (!_ui.loaded() || _ui.item(kShowHints))
+		if (!_ui.loaded() || _ui.item(kShowHints) || _toolkit.isLatest())
 			return;
 
 		const Common::Rect lock = _ui.item(kUnlockAll)->box;
@@ -105,15 +105,39 @@ public:
 		kProfessor,
 		kText,
 		kHide,
+		kDelete,
+		kUndo,
 		kNew = 0x5278,
 		kView,
 		kHelp
 	};
 
 	/** To read one, to write one, or if there is none at hand, to say what to do. */
-	HintDialog(LaterEngine &engine, const Common::String &text, bool building, bool writing, bool any) :
-		LaterDialog(engine, "HINT") {
+	HintDialog(LaterEngine &engine, const Common::String &text, bool building, bool writing, bool any, bool shown = false) :
+		LaterDialog(engine, !engine.toolkit().isLatest() || !building ? "HINT" : writing ? "HINTMAKE" : "HINTPROMPT"), _before(text) {
 		static const uint kLongest = 255;
+
+		if (_toolkit.isLatest()) {
+			static const uint kSection = 4, kHideThem = 15, kShowThem = 16;
+
+			_ui.show(kHide, shown);
+			_ui.show(kView, writing || !shown);
+			_ui.setText(kText, text);
+
+			if (InterfaceItem *const item = _ui.item(kText))
+				item->box.right = MIN<int>(item->box.right, _ui.named("SCROLLBAR") ? _ui.named("SCROLLBAR")->box.left - 4 : item->box.right);
+
+			if (InterfaceItem *const choice = _ui.named("CHOICE"))
+				choice->setText(_toolkit.message(kSection, shown ? kHideThem : kShowThem));
+
+			_yes = !building ? kDone : writing ? kView : kNew;
+			_no = writing ? kUndo : kDone;
+
+			if (writing)
+				edit(kText, kLongest);
+
+			return;
+		}
 
 		_ui.show(kNew, building);
 		_ui.show(kHide, building);
@@ -132,10 +156,18 @@ public:
 
 protected:
 	void press(uint16 id) override {
-		if (id == kHelp)
+		if (id == kHelp) {
 			help(21100);
-		else
-			finish(id);
+			return;
+		}
+
+		// One without a text is not kept.
+		if (id == kDelete)
+			_ui.setText(kText, "");
+		else if (id == kUndo)
+			_ui.setText(kText, _before);
+
+		finish(id);
 	}
 
 	void tick() override {
@@ -144,13 +176,16 @@ protected:
 		if (InterfaceItem *const item = _ui.item(kProfessor))
 			item->picture = _ticks % kLength;
 	}
+
+private:
+	const Common::String _before;
 };
 
 void showHint(LaterEngine &engine, const Common::String &text) {
 	HintDialog(engine, text, false, false, false).run();
 }
 
-HintChoice writeHint(LaterEngine &engine, Common::String *text, bool any) {
+HintChoice writeHint(LaterEngine &engine, Common::String *text, bool any, bool visible) {
 	Common::String shown = engine.toolkit().message(kTextNewHint);
 
 	if (text)
@@ -158,11 +193,15 @@ HintChoice writeHint(LaterEngine &engine, Common::String *text, bool any) {
 	else if (any)
 		shown += " " + engine.toolkit().message(kTextShowHints);
 
-	HintDialog dialog(engine, shown, true, text != nullptr, any || text);
+	HintDialog dialog(engine, shown, true, text != nullptr, any || text, visible);
 	const uint16 id = dialog.run();
 
 	if (text)
 		*text = dialog.text();
+
+	// Those of Contraptions can be left without a choice.
+	if (id == HintDialog::kDone || id == HintDialog::kDelete || id == HintDialog::kUndo)
+		return visible || text ? kHintShow : kHintHide;
 
 	return id == HintDialog::kNew ? kHintNew : id == HintDialog::kView ? kHintShow : kHintHide;
 }
@@ -296,7 +335,91 @@ private:
 	MatchRules &_rules;
 };
 
+/** Contraptions asks for each of the players, and for how many games there are, one after another. */
+class LatestMatchDialog : public LaterDialog {
+public:
+	/** For one of the players, or for what comes after both. */
+	LatestMatchDialog(LaterEngine &engine, MatchRules &rules, uint step) : LaterDialog(engine, step < 2 ? "HEDTOHED" : "GAMES"),
+		_rules(rules), _step(step) {
+		static const uint kLongest = 10;
+		static const uint kSection = 3, kWhatName = 14;
+
+		_yes = kNext;
+		_no = kBack;
+
+		if (step < 2) {
+			if (InterfaceItem *const title = _ui.named("TITLE"))
+				title->setText(_toolkit.message(kSection, kWhatName + step));
+
+			_ui.setText(kName, rules.names[step]);
+			edit(kName, kLongest);
+		}
+
+		update();
+	}
+
+	bool take() {
+		const bool good = run() == kNext;
+
+		if (_step < 2 && _ui.item(kName))
+			_rules.names[_step] = _ui.item(kName)->text;
+
+		return good;
+	}
+
+protected:
+	enum {
+		kNumber = 0x4e22,
+		kName = 0x4e26,
+		kNext = 0x4e29,
+		kBack,
+		kLess = 0x4e2f,
+		kMore
+	};
+
+	void press(uint16 id) override {
+		static const int kSecond = 60;
+		static const int kStep = 5;
+		static const int kMostSeconds = 95;
+		static const int kLeastSeconds = 10;
+		static const int kMostGames = 9;
+
+		if (id == kNext || id == kBack) {
+			finish(id);
+			return;
+		}
+
+		const int by = id == kMore ? 1 : -1;
+
+		if (_step < 2)
+			_rules.times[_step] = CLIP(_rules.times[_step] + by * kStep * kSecond, kLeastSeconds * kSecond, kMostSeconds * kSecond);
+		else
+			_rules.games = CLIP<int>((int)_rules.games + 2 * by, 1, kMostGames);
+
+		update();
+	}
+
+private:
+	void update() {
+		_ui.setText(kNumber, Common::String::format("%u", _step < 2 ? (uint)_rules.times[_step] / 60 : (uint)_rules.games));
+	}
+
+	MatchRules &_rules;
+	const uint _step;
+};
+
 bool chooseMatch(LaterEngine &engine, MatchRules &rules) {
+	if (engine.toolkit().isLatest()) {
+		for (int step = 0; step < 3;) {
+			step += LatestMatchDialog(engine, rules, step).take() ? 1 : -1;
+
+			if (step < 0 || engine.isOver())
+				return false;
+		}
+
+		return true;
+	}
+
 	return MatchDialog(engine, rules).take();
 }
 
@@ -346,14 +469,14 @@ static const Slider kSliders[] = {
 class SettingsDialog : public LaterDialog {
 public:
 	SettingsDialog(LaterEngine &engine, LaterWorkbench &bench, uint part) :
-		LaterDialog(engine, Common::String::format("PROG%u", bench.parts()[part].type).c_str()), _bench(bench), _part(part),
+		LaterDialog(engine, nameFor(engine, bench.parts()[part].type).c_str()), _bench(bench), _part(part),
 		_choice(0), _dragged(-1), _changed(false) {
 		const Common::StringArray &lines = _toolkit.lines("PROGPART.RES");
 		const Part &one = bench.parts()[part];
 		const Animation *const art = _toolkit.renderer().animationForPart(one.type);
 
 		_yes = _no = kDone;
-		_preview = _toolkit.animation("PROGPART.ANM");
+		_preview = _toolkit.isLatest() ? art : _toolkit.animation("PROGPART.ANM");
 
 		for (uint i = 0; i < lines.size(); i++) {
 			int type;
@@ -362,6 +485,10 @@ public:
 
 			if (sscanf(lines[i].c_str(), "%d %d %d", &type, &state, &preview) != 3 || type != one.type || !art)
 				continue;
+
+			// They are the other way around there, and what is shown is the part.
+			if (_toolkit.isLatest())
+				SWAP(state, preview);
 
 			Choice choice;
 
@@ -391,6 +518,14 @@ public:
 	}
 
 protected:
+	static Common::String nameFor(const LaterEngine &engine, uint16 type) {
+		// Most of those of Contraptions look the same.
+		if (engine.isLatest() && type != kPartProgrammable && type != kPartBucket)
+			return "PROG";
+
+		return Common::String::format("PROG%u", type);
+	}
+
 	enum {
 		kPartProgrammable = 0x57,
 		kPartBucket = 0x6c,
@@ -550,6 +685,9 @@ protected:
 			InterfaceItem *const knob = _ui.item(knobId);
 			const InterfaceItem *const track = _ui.item(trackId);
 
+			if (knob)
+				knob->hidden = false;
+
 			if (knob && track && steps > 0)
 				knob->box.moveTo(track->box.left + at * (track->box.width() - knob->box.width()) / steps, knob->box.top);
 		};
@@ -597,19 +735,19 @@ protected:
 		else if (part.type == kPartMessage)
 			_toolkit.drawText(dest, Common::String((char)part.behavior), box->box, style);
 		else if (part.type == kPartColorBlock)
-			drawBlock(dest, box->box, part.behavior);
+			drawBlock(_toolkit.renderer(), dest, box->box, part.behavior);
 	}
 
 private:
 	static const int kDragsBucket = ARRAYSIZE(kSliders);
 
 	/** Every other point is of the other color. */
-	static void drawBlock(Graphics::Surface &dest, const Common::Rect &box, byte colors) {
+	static void drawBlock(const Renderer &renderer, Graphics::Surface &dest, const Common::Rect &box, byte colors) {
 		static const int kEdge = 6;
 
 		for (int y = box.top + kEdge; y < box.bottom - kEdge; y++) {
 			for (int x = box.left + kEdge; x < box.right - kEdge; x++)
-				dest.setPixel(x, y, (x + y) & 1 ? colors >> 4 : colors & 0xf);
+				dest.setPixel(x, y, renderer.color(dest, (x + y) & 1 ? colors >> 4 : colors & 0xf));
 		}
 	}
 
@@ -638,7 +776,8 @@ static const uint16 kNeverMoves = 0x4000;
 
 class GoalsDialog : public LaterDialog {
 public:
-	GoalsDialog(LaterEngine &engine, LaterWorkbench &bench, uint part, bool advanced) : LaterDialog(engine, "SOLVE"), _bench(bench),
+	GoalsDialog(LaterEngine &engine, LaterWorkbench &bench, uint part, bool advanced) :
+		LaterDialog(engine, nameFor(engine, bench, part, advanced)), _bench(bench),
 		_part(part), _state(0), _advanced(advanced), _changed(false) {
 		_yes = _no = kDone;
 		_art = _toolkit.renderer().animationForPart(bench.parts()[part].type);
@@ -704,6 +843,17 @@ public:
 	};
 
 protected:
+	/** Contraptions has windows of their own for less and for more, and for what never moves. */
+	static const char *nameFor(const LaterEngine &engine, const LaterWorkbench &bench, uint part, bool advanced) {
+		if (!engine.isLatest())
+			return "SOLVE";
+
+		if (bench.kinds()[bench.parts()[part].type].flags1 & kNeverMoves)
+			return advanced ? "SOLVESTAYSMORE" : "SOLVESTAYS";
+
+		return advanced ? "SOLVEMORE" : "SOLVE";
+	}
+
 	/** Something a part can do. */
 	struct State {
 		int from;
@@ -888,6 +1038,12 @@ protected:
 
 		case kAdvanced:
 			_advanced = !_advanced;
+
+			if (_toolkit.isLatest()) {
+				finish(id);
+				return;
+			}
+
 			break;
 
 		case kUsesCount:
@@ -988,6 +1144,11 @@ private:
 		for (uint i = 0; stays && i < ARRAYSIZE(kPlaceItems); i++)
 			_ui.show(kPlaceItems[i], false);
 
+		if (_toolkit.isLatest()) {
+			_ui.showNamed("DELAY_ENTRY", _bench.level().goalHold() != 0 || _field == kDelay);
+			_ui.showNamed("PART_COUNT_ENTRY", (one && one->count) || _field == kCount);
+		}
+
 		_ui.show(kStateText, hasStates());
 		_ui.show(kStateUp, _states.size() > 1);
 		_ui.show(kStateDown, _states.size() > 1);
@@ -1020,11 +1181,15 @@ private:
 };
 
 GoalsChoice showGoals(LaterEngine &engine, LaterWorkbench &bench, uint part, bool &advanced, bool &changed) {
-	GoalsDialog dialog(engine, bench, part, advanced);
-	const uint16 id = dialog.run();
+	uint16 id;
 
-	advanced = dialog.isAdvanced();
-	changed = changed || dialog.changedAny();
+	do {
+		GoalsDialog dialog(engine, bench, part, advanced);
+
+		id = dialog.run();
+		advanced = dialog.isAdvanced();
+		changed = changed || dialog.changedAny();
+	} while (id == GoalsDialog::kAdvanced && !engine.isOver());
 
 	return id == GoalsDialog::kUsesDelay ? kGoalsRun : id == GoalsDialog::kUsesPlace ? kGoalsPlace : kGoalsDone;
 }
@@ -1052,6 +1217,18 @@ public:
 	};
 
 	GuideDialog(LaterEngine &engine, const Common::String &text, bool mayGoBack, bool last) : LaterDialog(engine, "HELP") {
+		if (_toolkit.isLatest()) {
+			_ui.showGroup("PH_GREY_BACK", !mayGoBack);
+			_ui.setText(kText, text);
+			_yes = kGoOn;
+			_no = kBye;
+
+			if (InterfaceItem *const back = _ui.item(kGoBack))
+				back->disabled = !mayGoBack;
+
+			return;
+		}
+
 		_ui.show(kField, false);
 		_ui.show(kOk, false);
 		_ui.show(kUp, false);
@@ -1103,7 +1280,32 @@ GuideChoice showGuide(LaterEngine &engine, uint line, bool mayGoBack, bool last)
 	}
 }
 
+/** The same for Contraptions, where there is a box for it at hand. */
+class LatestNameDialog : public LatestQuestionDialog {
+public:
+	LatestNameDialog(LaterEngine &engine, const Common::String &text, const Common::String &name) : LatestQuestionDialog(engine, text, kTextOk, 0, kField) {
+		static const uint kLongest = 30;
+
+		_ui.setText(kField, name);
+		edit(kField, kLongest);
+	}
+
+	static const uint16 kField = 9;
+
+	Common::String name() const { return _ui.item(kField)->text; }
+};
+
 Common::String askForName(LaterEngine &engine, const Common::String &name) {
+	if (engine.toolkit().isLatest()) {
+		static const uint kSection = 4, kTypeName = 20;
+
+		LatestNameDialog dialog(engine, engine.toolkit().message(kSection, kTypeName), name);
+
+		dialog.run();
+
+		return dialog.name();
+	}
+
 	static const uint kLine = 34;
 
 	GuideDialog dialog(engine, engine.toolkit().text("PROFESOR.RES", kLine), name);

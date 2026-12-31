@@ -115,6 +115,9 @@ public:
 	/** The sprite a part shows, or nullptr if it has no artwork. */
 	const Graphics::Surface *spriteForPart(const Part &part);
 
+	/** What Contraptions calls a file, if it has one like it. */
+	Common::String fileNamed(const Common::String &name) const;
+
 	/** One of the pictures in a file, or nullptr. */
 	const Graphics::Surface *picture(const Common::String &fileName, uint frame);
 

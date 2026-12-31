@@ -110,12 +110,12 @@ static const TimGameDescription gameDescriptions[] = {
 	{
 		{
 			"contraptions",
-			"There are no screens for it yet",
+			"Some of its screens are missing",
 			AD_ENTRY2s("Levels.tbv", "8ef6f07f937837b2fe0296ea4553b9df", 653933,
 					   "Parts.tbv", "06570b3643b962048ebbef8f7b6bd276", 11106854),
 			Common::EN_ANY,
 			Common::kPlatformWindows,
-			ADGF_UNSUPPORTED,
+			ADGF_UNSTABLE,
 			GUIO0()
 		},
 		GID_CONTRAPTIONS
@@ -141,11 +141,11 @@ static TimGameDescription g_fallbackDesc = {
 static TimGameDescription g_fallbackDescContraptions = {
 	{
 		"contraptions",
-		"There are no screens for it yet",
+		"Some of its screens are missing",
 		AD_ENTRY1(nullptr, nullptr),
 		Common::UNK_LANG,
 		Common::kPlatformWindows,
-		ADGF_UNSUPPORTED,
+		ADGF_UNSTABLE,
 		GUIO0()
 	},
 	GID_CONTRAPTIONS

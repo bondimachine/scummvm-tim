@@ -31,12 +31,16 @@ class SeekableReadStream;
 
 namespace Tim {
 
-/** The letters the game writes with, out of a Dynamix ".FNT" file. */
+/**
+ * The letters the game writes with, out of a Dynamix ".FNT" file, or a ".TBF"
+ * one with smooth letters for a screen in true colour.
+ */
 class GameFont : public Graphics::Font {
 public:
 	GameFont();
 
 	bool load(Common::SeekableReadStream &stream);
+	bool isLoaded() const { return _height > 0; }
 
 	int getFontHeight() const override { return _height; }
 	int getMaxCharWidth() const override { return _maxWidth; }
@@ -44,6 +48,16 @@ public:
 	void drawChar(Graphics::Surface *dst, uint32 chr, int x, int y, uint32 color) const override;
 
 private:
+	/** Where a smooth letter is within its line, and in the pixels of them all. */
+	struct Letter {
+		uint32 at;
+		int16 x, y;
+		uint16 width, height;
+		uint16 advance;
+	};
+
+	bool loadSmooth(Common::SeekableReadStream &stream);
+
 	bool has(uint32 chr) const { return chr >= _first && chr < _first + _widths.size(); }
 
 	int _maxWidth;
@@ -52,6 +66,8 @@ private:
 	Common::Array<uint16> _offsets; ///< where the rows of each letter begin
 	Common::Array<byte> _widths;
 	Common::Array<byte> _rows;      ///< a bit for each pixel, by whole bytes
+	Common::Array<Letter> _letters;
+	Common::Array<byte> _shades;
 };
 
 } // End of namespace Tim

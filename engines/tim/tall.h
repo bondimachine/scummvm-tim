@@ -45,7 +45,8 @@ public:
 	/** What is left free next to the last row, where the backend has a button. */
 	static const int kCorner = 64;
 
-	TallScreen(const Touch &touch, int width, int height);
+	/** @param canBeTall  whether the game says what goes where. Otherwise it is always shown as it is. */
+	TallScreen(const Touch &touch, int width, int height, bool canBeTall = true);
 	~TallScreen();
 
 	/** Whether the screen is upright, and so whether there is any need to say what goes where. */
@@ -105,6 +106,7 @@ private:
 	const Touch &_touch;
 	const int _fullWidth;
 	const int _fullHeight;
+	const bool _canBeTall;
 	int _width;
 	int _height;
 	Graphics::Surface _picture;

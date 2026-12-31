@@ -85,6 +85,9 @@ public:
 	/** Read what has to be there for anything to show. */
 	bool load();
 
+	/** Whether the screens are those of Contraptions, which are in true colour and have their own files. */
+	bool isLatest() const { return _latest; }
+
 	Renderer &renderer() { return _renderer; }
 	Touch &touch() { return _touch; }
 
@@ -93,11 +96,17 @@ public:
 	const Common::StringArray &lines(const Common::String &file);
 
 	/** One of the messages that are told or asked, or that buttons bear. */
-	const Common::String &message(uint number) { return text("INTRFACE.RES", number); }
+	const Common::String &message(uint number);
+
+	/** What Contraptions has in one of the sections of its messages, from the first. */
+	const Common::String &message(uint section, uint line);
 
 	const Animation *animation(const Common::String &name);
 
-	const GameFont &font(uint index) const { return *_fonts[MIN<uint>(index, kFontCount - 1)]; }
+	const GameFont &font(uint index) const { return *_fonts[index < _fonts.size() ? index : 0]; }
+
+	/** The number of the font that is in a file. */
+	uint fontNamed(const Common::String &name);
 
 	/** Draw a text, whose first letters may say how. Lines are at most as wide as the box. */
 	void drawText(Graphics::Surface &dest, const Common::String &text, const Common::Rect &box, TextStyle style) const;
@@ -116,14 +125,17 @@ public:
 	void drawWallpaper(Graphics::Surface &dest, const Common::Rect &area, const Paper &paper, byte color) const;
 
 	/** Black out every other point, as is done to what is behind a question. */
-	static void dim(Graphics::Surface &dest, const Common::Rect &area);
+	void dim(Graphics::Surface &dest, const Common::Rect &area) const;
 
 private:
 	static const uint kFontCount = 3;
 
 	TimArchive &_archive;
 	Renderer &_renderer;
-	GameFont *_fonts[kFontCount];
+	bool _latest;
+	Common::Array<GameFont *> _fonts;
+	Common::HashMap<Common::String, uint> _fontNumbers;
+	Common::HashMap<uint, Common::StringArray> _messages;
 	Common::HashMap<Common::String, Common::StringArray> _texts;
 	Common::HashMap<Common::String, Animation *> _animations;
 	Common::String _nothing;
@@ -138,17 +150,22 @@ struct InterfaceItem {
 		kPictureButton,
 		kSwitch,
 		kField,
-		kRepeating
+		kRepeating,
+		kLabel ///< something to read, on a screen of Contraptions
 	};
 
 	uint16 kind;
 	uint16 id;
+
+	/** What Contraptions calls it. The parts of a scroll bar have the name of all of it. */
+	Common::String name;
 
 	/** What is said about it when it is pointed at, or a negative one. */
 	int16 tip;
 	Common::Rect box;
 
 	/** Whether it is drawn from an animation, and which part of it, or how else. */
+	const Animation *animation;
 	bool isArt;
 	int16 look;
 	int16 artX;
@@ -161,6 +178,7 @@ struct InterfaceItem {
 	/** How far from the middle of its box what it says is. */
 	int16 textX;
 	int16 textY;
+	uint font;
 
 	/** What it says, if not what the game's files have. */
 	Common::String text;
@@ -174,7 +192,7 @@ struct InterfaceItem {
 	/** Which of the pictures of its part of the animation it shows. */
 	uint picture;
 
-	InterfaceItem() : kind(kPicture), id(0), tip(-1), isArt(false), look(0), artX(0), artY(0), textFlags(0), textX(0), textY(0),
+	InterfaceItem() : kind(kPicture), id(0), tip(-1), animation(nullptr), isArt(false), look(0), artX(0), artY(0), textFlags(0), textX(0), textY(0), font(0),
 		ownText(false), writing(false), hidden(false), disabled(false), on(false), picture(0) {}
 
 	/** Whether it is something to press. */
@@ -204,6 +222,17 @@ public:
 
 	/** Hide or show something, if it is there. */
 	void show(uint16 id, bool shown = true);
+	void showNamed(const Common::String &name, bool shown = true);
+	InterfaceItem *named(const Common::String &name);
+
+	/** Hide or show all with a name that starts like this. */
+	void showGroup(const Common::String &start, bool shown);
+
+	/** Have what there is in another file in front of all the rest. */
+	bool append(const Common::String &name);
+
+	/** Move the knob of a bar to where it goes for one of so many steps. Without any, there is no knob. */
+	void setKnob(uint16 knob, uint16 track, int at, int most);
 	void setText(uint16 id, const Common::String &text);
 
 	void move(int dx, int dy);
@@ -236,8 +265,16 @@ public:
 	/** The box that everything is in, which is that of the item at the back. */
 	Common::Rect bounds() const { return _items.empty() ? Common::Rect() : _items.back().box; }
 
+	/** How many pictures an item has to go through. */
+	uint pictureCount(const InterfaceItem &item) const;
+
 private:
 	bool load(Common::SeekableReadStream &stream);
+
+	/** Read a ".TBI" file, which is what Contraptions has for its screens. */
+	bool loadLatest(Common::SeekableReadStream &stream, const Common::String &file);
+	void loadScroller(const InterfaceItem &whole, const uint32 *looks, Common::Array<InterfaceItem> &items);
+	void drawLatest(Graphics::Surface &dest, const InterfaceItem &item, bool pressed) const;
 
 	Toolkit &_toolkit;
 	const Animation *_animation;

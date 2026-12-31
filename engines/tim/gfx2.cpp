@@ -88,6 +88,28 @@ const Animation *Renderer::animationForPart(uint16 type) {
 	return animation;
 }
 
+Common::String Renderer::fileNamed(const Common::String &name) const {
+	static const char *const kKinds[][2] = {{".BMP", ".TBB"}, {".ANM", ".TBA"}, {".RES", ".TBT"}};
+	static const char *const kOthers[][2] = {
+		{"DESCRIPT.RES", "TOOLTIPS.TBT"}, {"PROGPART.RES", "PROGRAMMABLEPARTS.TBT"}, {"PROFESOR.RES", "PROFESSOR.TBT"},
+		{"BINSOLVE.RES", "TYPESOLVED.TBT"}, {"MUSIC.RES", "DIGITALMUSIC.TBT"}, {"SOUND.RES", "SOUNDS.TBT"}
+	};
+
+	Common::String latest;
+
+	for (uint i = 0; i < ARRAYSIZE(kKinds); i++) {
+		if (name.hasSuffixIgnoreCase(kKinds[i][0]))
+			latest = Common::String(name.c_str(), name.size() - 4) + kKinds[i][1];
+	}
+
+	for (uint i = 0; i < ARRAYSIZE(kOthers); i++) {
+		if (name.equalsIgnoreCase(kOthers[i][0]))
+			latest = kOthers[i][1];
+	}
+
+	return !latest.empty() && _archive.hasFile(Common::Path(latest)) ? latest : name;
+}
+
 const Bitmap *Renderer::bitmapNamed(const Common::String &name) {
 	Common::HashMap<Common::String, Bitmap *>::iterator it = _namedBitmaps.find(name);
 
@@ -95,7 +117,7 @@ const Bitmap *Renderer::bitmapNamed(const Common::String &name) {
 		return it->_value;
 
 	Bitmap *bitmap = nullptr;
-	Common::SeekableReadStream *stream = _archive.createReadStreamForMember(Common::Path(name));
+	Common::SeekableReadStream *stream = _archive.createReadStreamForMember(Common::Path(fileNamed(name)));
 
 	if (stream) {
 		bitmap = new Bitmap();

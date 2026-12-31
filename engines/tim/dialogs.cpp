@@ -56,21 +56,24 @@ LaterDialog::LaterDialog(LaterEngine &engine, const char *name, bool wholeScreen
 	for (uint i = 0; i < _ui.items().size(); i++) {
 		InterfaceItem &item = _ui.items()[i];
 
-		if (wholeScreen && item.box.width() >= LaterEngine::kScreenWidth)
-			item.box = Common::Rect(LaterEngine::kScreenWidth, LaterEngine::kScreenHeight);
+		if (wholeScreen && item.box.width() >= _engine.screen().w)
+			item.box = Common::Rect(_engine.screen().w, _engine.screen().h);
 	}
 
-	// Where it was a window of its own there is no paper yet.
-	if (wholeScreen && _ui.loaded() && _ui.bounds().width() < LaterEngine::kScreenWidth) {
+	if (!wholeScreen && _toolkit.isLatest() && _ui.loaded())
 		centre();
-		_ui.addPaper(Common::Rect(LaterEngine::kScreenWidth, LaterEngine::kScreenHeight));
+
+	// Where it was a window of its own there is no paper yet.
+	if (wholeScreen && _ui.loaded() && _ui.bounds().width() < _engine.screen().w) {
+		centre();
+		_ui.addPaper(Common::Rect(_engine.screen().w, _engine.screen().h));
 	}
 }
 
 void LaterDialog::centre() {
 	const Common::Rect box = _ui.bounds();
 
-	_ui.move((LaterEngine::kScreenWidth - box.width()) / 2 - box.left, ((_wholeScreen ? LaterEngine::kScreenHeight : LaterEngine::kGoalTop) - box.height()) / 2 - box.top);
+	_ui.move((_engine.screen().w - box.width()) / 2 - box.left, ((_wholeScreen ? _engine.screen().h : _engine.goalTop()) - box.height()) / 2 - box.top);
 }
 
 Common::Rect LaterDialog::shownArea() const {
@@ -136,10 +139,10 @@ uint16 LaterDialog::run() {
 	_behind.copyFrom(screen);
 
 	if (!_wholeScreen) {
-		Toolkit::dim(_behind, Common::Rect(0, 0, LaterEngine::kScreenWidth, LaterEngine::kGoalTop));
+		_toolkit.dim(_behind, Common::Rect(0, 0, _engine.screen().w, _engine.goalTop()));
 
 		if (_overGoal)
-			Toolkit::dim(_behind, Common::Rect(0, LaterEngine::kGoalTop, LaterEngine::kScreenWidth, LaterEngine::kScreenHeight));
+			_toolkit.dim(_behind, Common::Rect(0, _engine.goalTop(), _engine.screen().w, _engine.screen().h));
 	}
 
 	while (!_finished) {
@@ -243,8 +246,8 @@ uint16 LaterDialog::run() {
 				type(state);
 		}
 
-		if (const InterfaceItem *const item = _ui.tipAt(input.mouse.x, input.mouse.y))
-			_engine.setTip(item->isButton() ? _engine.description("DESCRIPT.RES", item->id) : "");
+		if (const InterfaceItem *const pointed = _ui.tipAt(input.mouse.x, input.mouse.y))
+			_engine.setTip(pointed->isButton() ? _engine.description("DESCRIPT.RES", _toolkit.isLatest() ? (uint16)pointed->tip : pointed->id) : "");
 	}
 
 	_toolkit.touch().showKeyboard(false);
@@ -454,7 +457,49 @@ public:
 	}
 };
 
+LatestQuestionDialog::LatestQuestionDialog(LaterEngine &engine, const Common::String &text, uint yes, uint no, uint16 field) :
+	LaterDialog(engine, "GENERIC") {
+	static const uint16 kFrame = 1, kText = 2;
+	static const int kWide = 440, kHigh = 270, kEdge = 60, kButtonWidth = 152, kButtonHeight = 45;
+
+	TextStyle style;
+	Common::StringArray lines;
+
+	_toolkit.breakText(Toolkit::plainText(text, style), kWide - 2 * kEdge, style.font, lines);
+
+	const int line = _toolkit.font(style.font).getFontHeight();
+	const int high = MAX(kHigh, (int)lines.size() * line + 2 * kEdge + kButtonHeight + (field ? 2 * line : 0));
+	const int buttons = high - kEdge - kButtonHeight + 8;
+	const int words = buttons - 6 - (field ? 2 * line : 0);
+
+	_ui.add(kFrame, InterfaceItem::kPicture, Common::Rect(kWide, high), false, 0, true);
+	_ui.add(kText, InterfaceItem::kPicture, Common::Rect(kEdge, kEdge, kWide - kEdge, words), false, 0, false);
+	_ui.setText(kText, text);
+
+	if (field) {
+		_ui.add(field, InterfaceItem::kLabel, Common::Rect(kEdge, words, kWide - kEdge, words + line + 4), false, 0, false);
+		_ui.setText(field, "");
+	}
+
+	const int left = no ? kEdge : (kWide - kButtonWidth) / 2;
+
+	_ui.add(kAgree, InterfaceItem::kButton, Common::Rect(left, buttons, left + kButtonWidth, buttons + kButtonHeight), false, 0, false);
+	_ui.setText(kAgree, _toolkit.message(yes));
+
+	if (no) {
+		_ui.add(kRefuse, InterfaceItem::kButton, Common::Rect(kWide - kEdge - kButtonWidth, buttons, kWide - kEdge, buttons + kButtonHeight), false, 0, false);
+		_ui.setText(kRefuse, _toolkit.message(no));
+	}
+
+	_yes = kAgree;
+	_no = no ? (uint16)kRefuse : (uint16)kAgree;
+	centre();
+}
+
 bool ask(LaterEngine &engine, const Common::String &text, uint yes, uint no, uint title) {
+	if (engine.toolkit().isLatest())
+		return LatestQuestionDialog(engine, text, yes, no).run() == LatestQuestionDialog::kAgree;
+
 	return QuestionDialog(engine, text, yes, no, title).run() == 0xfde9;
 }
 
@@ -593,6 +638,17 @@ public:
 		edit(kName, kLongest);
 		_yes = _no = kDone;
 
+		if (_toolkit.isLatest()) {
+			static const char *const kUnused[] = {"SI_CREDITS", "SI_LIST_UNDERSCORE", "SI_LIGHT_ON"};
+
+			for (uint i = 0; i < ARRAYSIZE(kUnused); i++)
+				_ui.showGroup(kUnused[i], false);
+
+			_no = kBack;
+			_first = MAX(0, _chosen - (int)linesIn(kList) + 1);
+			return;
+		}
+
 		if (_names.size() <= linesIn(kList)) {
 			static const int kNarrower = 25;
 
@@ -614,7 +670,10 @@ protected:
 		kUp = 0x61ad,
 		kDown,
 		kDone,
-		kHelp = 0x61b2
+		kBack,
+		kHelp = 0x61b2,
+		kKnob = 0x61c0,
+		kTrack
 	};
 
 	void press(uint16 id) override {
@@ -634,6 +693,10 @@ protected:
 
 		case kHelp:
 			help(25001);
+			break;
+
+		case kBack:
+			finish(id);
 			break;
 
 		default: {
@@ -672,6 +735,10 @@ protected:
 
 	void draw(Graphics::Surface &dest) override {
 		drawList(dest, kList, _names, _first, _chosen, 30);
+	}
+
+	void tick() override {
+		_ui.setKnob(kKnob, kTrack, _first, (int)_names.size() - (int)linesIn(kList));
 	}
 
 private:
@@ -756,7 +823,291 @@ const PreferencesDialog::Switch PreferencesDialog::kSwitches[4] = {
 	{0x7156, kPrefersAmbient}, {0x714b, kPrefersScenery}, {0x714c, kPrefersBackground}, {0x714e, kPrefersNoInfo}
 };
 
+/** Contraptions has them in three parts, and only keeps what is changed if it is told to. */
+class LatestPreferencesDialog : public LaterDialog {
+public:
+	LatestPreferencesDialog(LaterEngine &engine) : LaterDialog(engine, "USERPREF", true), _was(engine.player()),
+		_wasMusic(ConfMan.getInt("music_volume")), _wasSound(ConfMan.getInt("sfx_volume")) {
+		static const char *const kUnused[] = {
+			"PREF_PROCESS", "PM_MIDI", "PM_GREY_KNOB"
+		};
+
+		_ui.append("PREFGRAPHICS");
+		_ui.append("PREFMUSIC");
+		_ui.append("PREFSOUND");
+
+		for (uint i = 0; i < ARRAYSIZE(kUnused); i++)
+			_ui.showGroup(kUnused[i], false);
+
+		read("MUSIC.RES", _tunes[0]);
+		read("SOUND.RES", _tunes[1]);
+		_yes = kApply;
+		_no = kBack;
+		turnTo(kGraphics);
+	}
+
+protected:
+	enum {
+		kBack = 0x7201,
+		kApply,
+		kGraphics,
+		kSound,
+		kMusic,
+		kSceneryOn = 0x7210,
+		kSceneryOff,
+		kTipsOn,
+		kTipsOff,
+		kInfoOn,
+		kInfoOff,
+		kSoundOn,
+		kSoundOff,
+		kMusicOn,
+		kMusicOff,
+		kPlaySound,
+		kSoundList,
+		kMusicList,
+		kSoundUp = 0x7220,
+		kSoundDown,
+		kSoundKnob,
+		kSoundTrack,
+		kMusicUp,
+		kMusicDown,
+		kMusicKnob,
+		kMusicTrack,
+		kSoundLouder,
+		kSoundSofter,
+		kSoundVolumeKnob,
+		kSoundVolumeTrack,
+		kMusicLouder,
+		kMusicSofter,
+		kMusicVolumeKnob,
+		kMusicVolumeTrack,
+		kFullscreenOn,
+		kFullscreenOff
+	};
+
+	struct Tune {
+		uint id;
+		Common::String name;
+	};
+
+	static const int kVolumes = 8;
+
+	void read(const char *file, Common::Array<Tune> &tunes) {
+		const Common::StringArray &lines = _toolkit.lines(file);
+
+		for (uint i = 0; i < lines.size(); i++) {
+			Tune tune;
+
+			tune.id = atoi(lines[i].c_str());
+
+			// Some are only there to have another in their place.
+			if (!tune.id || lines[i].contains('@'))
+				continue;
+
+			tune.name = _engine.description(file, tune.id);
+			tunes.push_back(tune);
+		}
+	}
+
+	void turnTo(uint16 page) {
+		_page = page;
+		update();
+	}
+
+	/** What there is to see of the part that is open. */
+	void update() {
+		static const struct {
+			uint16 page;
+			const char *start;
+		} kPages[] = {{kGraphics, "PG_"}, {kMusic, "PM_"}, {kSound, "PS_"}};
+
+		const Player &player = _engine.player();
+
+		for (uint i = 0; i < _ui.items().size(); i++) {
+			InterfaceItem &item = _ui.items()[i];
+
+			for (uint k = 0; k < ARRAYSIZE(kPages); k++) {
+				if (item.name.hasPrefix(kPages[k].start))
+					item.hidden = kPages[k].page != _page;
+			}
+		}
+
+		static const char *const kUnused[] = {"PM_MIDI", "PM_GREY_KNOB"};
+
+		for (uint i = 0; i < ARRAYSIZE(kUnused); i++)
+			_ui.showGroup(kUnused[i], false);
+
+		pair(kGraphics, kSceneryOn, (player.preferences & kPrefersScenery) != 0);
+		pair(kGraphics, kTipsOn, !(player.preferences & kPrefersNoTips));
+		pair(kGraphics, kInfoOn, !(player.preferences & kPrefersNoInfo));
+		pair(kGraphics, kFullscreenOn, g_system->getFeatureState(OSystem::kFeatureFullscreenMode));
+		pair(kSound, kSoundOn, player.effects);
+		pair(kMusic, kMusicOn, player.music);
+		_ui.item(_page)->on = true;
+
+		for (uint16 id = kGraphics; id <= kMusic; id++)
+			_ui.item(id)->on = id == _page;
+
+		// It is louder further up.
+		if (_page == kSound) {
+			_ui.setKnob(kSoundVolumeKnob, kSoundVolumeTrack, kVolumes - volume("sfx_volume"), kVolumes);
+			_ui.setKnob(kSoundKnob, kSoundTrack, _first[1], (int)_tunes[1].size() - (int)linesIn(kSoundList));
+		} else if (_page == kMusic) {
+			_ui.setKnob(kMusicVolumeKnob, kMusicVolumeTrack, kVolumes - volume("music_volume"), kVolumes);
+			_ui.setKnob(kMusicKnob, kMusicTrack, _first[0], (int)_tunes[0].size() - (int)linesIn(kMusicList));
+		}
+	}
+
+	void pair(uint16 page, uint16 first, bool on) {
+		_ui.show(first, page == _page && on);
+		_ui.show(first + 1, page == _page && !on);
+	}
+
+	static int volume(const char *key) {
+		return (ConfMan.getInt(key) * kVolumes + Audio::Mixer::kMaxMixerVolume / 2) / Audio::Mixer::kMaxMixerVolume;
+	}
+
+	void changeVolume(const char *key, int by) {
+		ConfMan.setInt(key, CLIP(volume(key) + by, 0, kVolumes) * Audio::Mixer::kMaxMixerVolume / kVolumes);
+		_engine.syncSoundSettings();
+	}
+
+	void scroll(uint which, int by) {
+		const int most = (int)_tunes[which].size() - (int)linesIn(which ? (uint16)kSoundList : (uint16)kMusicList);
+
+		_first[which] = CLIP<int>((int)_first[which] + by, 0, MAX(0, most));
+	}
+
+	void press(uint16 id) override {
+		Player &player = _engine.player();
+
+		switch (id) {
+		case kGraphics:
+		case kSound:
+		case kMusic:
+			turnTo(id);
+			return;
+		case kSceneryOn:
+		case kSceneryOff:
+			player.preferences ^= kPrefersScenery;
+			break;
+		case kTipsOn:
+		case kTipsOff:
+			player.preferences ^= kPrefersNoTips;
+			break;
+		case kInfoOn:
+		case kInfoOff:
+			player.preferences ^= kPrefersNoInfo;
+			break;
+		case kFullscreenOn:
+		case kFullscreenOff:
+			g_system->beginGFXTransaction();
+			g_system->setFeatureState(OSystem::kFeatureFullscreenMode, id == kFullscreenOff);
+			g_system->endGFXTransaction();
+			break;
+		case kSoundOn:
+		case kSoundOff:
+			player.effects = !player.effects;
+			break;
+		case kMusicOn:
+		case kMusicOff:
+			player.music = !player.music;
+			_engine.playMusic(_engine.music(), true);
+			break;
+		case kPlaySound:
+			if (_chosen[1] < (int)_tunes[1].size() && _chosen[1] >= 0)
+				_engine.playSound(_tunes[1][_chosen[1]].id);
+			break;
+		case kSoundUp:
+		case kSoundDown:
+			scroll(1, id == kSoundUp ? -1 : 1);
+			break;
+		case kMusicUp:
+		case kMusicDown:
+			scroll(0, id == kMusicUp ? -1 : 1);
+			break;
+		case kSoundLouder:
+		case kSoundSofter:
+			changeVolume("sfx_volume", id == kSoundLouder ? 1 : -1);
+			break;
+		case kMusicLouder:
+		case kMusicSofter:
+			changeVolume("music_volume", id == kMusicLouder ? 1 : -1);
+			break;
+		case kApply:
+			ConfMan.flushToDisk();
+			_engine.savePlayers();
+			finish(id);
+			return;
+		default: {
+			const bool other = player.music != _was.music;
+
+			player.preferences = _was.preferences;
+			player.effects = _was.effects;
+			player.music = _was.music;
+			ConfMan.setInt("music_volume", _wasMusic);
+			ConfMan.setInt("sfx_volume", _wasSound);
+			_engine.syncSoundSettings();
+
+			if (other)
+				_engine.playMusic(_engine.music(), true);
+
+			finish(id);
+			return;
+		}
+		}
+
+		update();
+	}
+
+	void click(int x, int y) override {
+		if (_page == kGraphics)
+			return;
+
+		const uint which = _page == kSound;
+		const int line = lineAt(which ? kSoundList : kMusicList, x, y, _first[which]);
+
+		if (line < 0 || line >= (int)_tunes[which].size())
+			return;
+
+		_chosen[which] = line;
+
+		if (!which)
+			_engine.playMusic(_tunes[0][line].id);
+	}
+
+	void draw(Graphics::Surface &dest) override {
+		if (_page == kGraphics)
+			return;
+
+		const uint which = _page == kSound;
+		Common::StringArray names;
+
+		for (uint i = 0; i < _tunes[which].size(); i++)
+			names.push_back(_tunes[which][i].name);
+
+		drawList(dest, which ? kSoundList : kMusicList, names, _first[which], _chosen[which]);
+	}
+
+private:
+	const Player _was;
+	const int _wasMusic;
+	const int _wasSound;
+	uint16 _page = kGraphics;
+
+	/** The music, and then the other sounds. */
+	Common::Array<Tune> _tunes[2];
+	uint _first[2] = {0, 0};
+	int _chosen[2] = {-1, -1};
+};
+
 void showPreferences(LaterEngine &engine) {
+	if (engine.toolkit().isLatest()) {
+		LatestPreferencesDialog(engine).run();
+		return;
+	}
+
 	PreferencesDialog(engine).run();
 }
 
@@ -835,7 +1186,7 @@ public:
 	InfoDialog(LaterEngine &engine, uint16 type) : LaterDialog(engine, "INFO"), _first(0) {
 		const Common::StringArray &lines = _toolkit.lines("INFO.RES");
 
-		_animation = _toolkit.animation(Common::String::format("INFO%u.ANM", type));
+		_animation = _toolkit.animation(Common::String::format(_toolkit.isLatest() ? "INFOPART%u.TBA" : "INFO%u.ANM", type));
 		_yes = _no = kDone;
 
 		for (uint i = 0; i < lines.size(); i++) {
@@ -856,6 +1207,14 @@ public:
 
 		InterfaceItem *const box = _ui.item(kText);
 		InterfaceItem *const back = _ui.item(kTextBox);
+
+		if (box && _toolkit.isLatest()) {
+			_font = box->font;
+			_shown = MAX(1, box->box.height() / _toolkit.font(_font).getFontHeight());
+			_toolkit.breakText(_text, box->box.width(), _font, _lines);
+			_ui.show(kText, false);
+			return;
+		}
 
 		if (!box || !back)
 			return;
@@ -883,7 +1242,9 @@ protected:
 		kTitle,
 		kDown,
 		kUp,
-		kText
+		kText,
+		kKnob = 0x5601,
+		kTrack
 	};
 
 	void press(uint16 id) override {
@@ -897,13 +1258,16 @@ protected:
 
 	void draw(Graphics::Surface &dest) override {
 		const Common::Rect box = _ui.item(kText)->box;
-		const int height = _toolkit.font(0).getFontHeight();
+		const int height = _toolkit.font(_font).getFontHeight();
+
+		_ui.setKnob(kKnob, kTrack, _first, (int)_lines.size() - (int)_shown);
 
 		for (uint i = 0; i < _shown && _first + i < _lines.size(); i++) {
 			TextStyle style;
 
 			style.align = TextStyle::kLeft;
 			style.middle = false;
+			style.font = _font;
 			_toolkit.drawText(dest, _lines[_first + i], Common::Rect(box.left, box.top + i * height, box.right + 1, box.top + (i + 1) * height), style);
 		}
 
@@ -916,7 +1280,8 @@ private:
 	Common::String _text;
 	Common::StringArray _lines;
 	uint _first;
-	uint _shown;
+	uint _shown = 0;
+	uint _font = 0;
 };
 
 void showInfo(LaterEngine &engine, uint16 type) {
@@ -1100,7 +1465,8 @@ protected:
 		kHelp = 0x465a,
 		kWindow,
 		kLastColor,
-		kNextColor
+		kNextColor,
+		kMoreGravity = 0x4660
 	};
 
 	/** Gravity, and then the air. */
@@ -1112,6 +1478,8 @@ protected:
 		const Common::Rect slider = _ui.item(kSliders[which])->box;
 		InterfaceItem *const knob = _ui.item(kKnobs[which]);
 		const int room = slider.height() - knob->box.height();
+
+		knob->hidden = false;
 
 		// There is none at the bottom.
 		knob->box.moveTo(knob->box.left, slider.top + room - CLIP(_values[which], 0, kMost[which]) * room / kMost[which]);
@@ -1133,7 +1501,17 @@ protected:
 			help(18000);
 		else if (id == kDone)
 			finish(id);
-		else if (!refuse())
+		else if (id >= kMoreGravity && id < kMoreGravity + 4) {
+			// The knobs can also be moved a step at a time.
+			static const int kSteps = 16;
+			const uint which = (id - kMoreGravity) / 2;
+			const int by = kMost[which] / kSteps;
+
+			if (!refuse()) {
+				_values[which] = CLIP(_values[which] + ((id - kMoreGravity) % 2 ? -by : by), 0, kMost[which]);
+				place(which);
+			}
+		} else if (!refuse())
 			_color = (_color + (id == kNextColor ? 1 : kColors - 1)) % kColors;
 	}
 
@@ -1173,7 +1551,7 @@ protected:
 		Common::Rect window = _ui.item(kWindow)->box;
 
 		window.grow(-5);
-		dest.fillRect(window, _color);
+		dest.fillRect(window, _toolkit.renderer().color(dest, _color));
 	}
 
 private:
@@ -1215,7 +1593,10 @@ public:
 		if (InterfaceItem *const name = _ui.item(kName))
 			name->look = 30000 + 1000 + 48 + category;
 
-		_ui.setText(kNumber, _toolkit.message(64) + Common::String::format(" %u", number));
+		if (_toolkit.isLatest())
+			_ui.setText(kNumber, _toolkit.message(6, 3 + category) + Common::String::format(" # %u", number));
+		else
+			_ui.setText(kNumber, _toolkit.message(64) + Common::String::format(" %u", number));
 		_ui.show(kNumber, category != kHomeMadePuzzles);
 		_ui.setText(kTitle, title);
 		_yes = _no = kDone;
@@ -1259,7 +1640,7 @@ public:
 		_ui.show(kGoldCup, category == kAll);
 		_ui.show(kSilverCup, category != kAll);
 		_ui.setText(kText, _toolkit.text("BINSOLVE.RES", category + 1));
-		_animation = _toolkit.animation("PROFESR2.ANM");
+		_animation = _toolkit.isLatest() ? nullptr : _toolkit.animation("PROFESR2.ANM");
 		_yes = _no = 0x7d08;
 	}
 
@@ -1336,7 +1717,30 @@ public:
 
 	static const uint16 kLoad = 0x32df;
 
-	PuzzlesDialog(LaterEngine &engine, uint category) : LaterDialog(engine, "DOSBOX"), _first(0), _chosen(-1) {
+	PuzzlesDialog(LaterEngine &engine, uint category) : LaterDialog(engine, "DOSBOX", engine.toolkit().isLatest()), _first(0), _chosen(-1) {
+		if (_toolkit.isLatest()) {
+			static const char *const kUnusedParts[] = {
+				"CREDIT_LABEL", "CREDITS_WINDOW", "ADVANCED", "DUAL_TYPE", "TRAP_DUAL_CONTRACT",
+				"TRAP_CONTRACT", "GEARS_RETRACT", "LOAD_RETRACT", "TYPE_LIST", "TYPE_LABEL"
+			};
+
+			for (uint i = 0; i < ARRAYSIZE(kUnusedParts); i++)
+				_ui.showNamed(kUnusedParts[i], false);
+
+			_yes = kLoad;
+			_no = kCancel;
+
+			if (!_ui.item(kList))
+				return;
+
+			setCategory(category);
+
+			if (InterfaceItem *const title = _ui.named("TITLE"))
+				title->setText(_toolkit.message(6, 3 + category));
+
+			return;
+		}
+
 		static const uint16 kUnused[] = {0x32da, 0x32db, 0x32dc, 0x32dd, 0x32e0};
 		static const uint kFirstTitle = 48;
 
@@ -1405,9 +1809,9 @@ protected:
 			return;
 		}
 
-		const uint first = LaterEngine::firstPuzzle(category);
+		const uint first = _engine.firstPuzzle(category);
 
-		for (uint i = first; i < LaterEngine::firstPuzzle(category + 1); i++) {
+		for (uint i = first; i < _engine.firstPuzzle(category + 1); i++) {
 			Level level;
 
 			_engine.loadPuzzle(i, level);
@@ -1416,7 +1820,7 @@ protected:
 			_states.push_back(_engine.player().puzzles[i]);
 		}
 
-		_chosen = CLIP<int>(_engine.player().puzzle, first, LaterEngine::firstPuzzle(category + 1) - 1) - first;
+		_chosen = CLIP<int>(_engine.player().puzzle, first, _engine.firstPuzzle(category + 1) - 1) - first;
 		_first = CLIP<int>(_chosen - (int)linesIn(kList) / 2, 0, MAX<int>(0, (int)_titles.size() - (int)linesIn(kList)));
 	}
 
@@ -1487,10 +1891,23 @@ protected:
 		_clicked = now;
 	}
 
+	void tick() override {
+		static const uint16 kKnob = 0x32f0, kTrack = 0x32f1;
+		const int most = (int)_titles.size() - (int)linesIn(kList);
+
+		_ui.setKnob(kKnob, kTrack, _first, most);
+		_ui.showNamed("KNOB_MASK", most <= 0);
+	}
+
 	void draw(Graphics::Surface &dest) override {
 		static const int kUnlit = 35;
 		static const int kLit = 36;
 		static const int kIndent = 54;
+
+		if (_toolkit.isLatest()) {
+			drawList(dest, kList, _titles, _first, _chosen);
+			return;
+		}
 
 		const Common::Rect box = _ui.item(kList)->box;
 		const int height = _toolkit.font(0).getFontHeight() + 2;
@@ -1604,6 +2021,12 @@ bool choosePuzzle(LaterEngine &engine, PuzzleChoice &choice, uint category) {
 		if (id != PuzzlesDialog::kBin)
 			return false;
 
+		// There is a window to choose from in that one, but this will do.
+		if (engine.toolkit().isLatest()) {
+			category = (category + 1) % (kHomeMadePuzzles + 1);
+			continue;
+		}
+
 		last = category;
 		category = ~0U;
 	}
@@ -1618,7 +2041,7 @@ public:
 	TourDialog(LaterEngine &engine) : LaterDialog(engine, "TOUR", true) {
 		// Everything but the paper goes to the middle.
 		_ui.move(11, 24);
-		_ui.items().back().box = Common::Rect(LaterEngine::kScreenWidth, LaterEngine::kScreenHeight);
+		_ui.items().back().box = Common::Rect(_engine.screen().w, _engine.screen().h);
 		_ui.setPaper(Paper(), 3);
 		_no = 0x6d64;
 	}

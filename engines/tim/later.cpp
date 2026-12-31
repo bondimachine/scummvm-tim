@@ -35,6 +35,7 @@
 
 #include "graphics/cursorman.h"
 #include "graphics/paletteman.h"
+#include "graphics/wincursor.h"
 
 #include "tim/detection.h"
 #include "tim/font.h"
@@ -51,6 +52,7 @@ namespace Tim {
 
 /** The first puzzle of each category, and how many there are. */
 static const uint kFirstPuzzles[] = {0, 40, 66, 96, 127, 156, 206};
+static const uint kLatestFirstPuzzles[] = {0, 50, 91, 136, 177, 217, 267};
 static const char *const kPuzzleNames[] = {"TLEV", "ELEV", "MLEV", "HLEV", "RLEV", "HH"};
 
 /** How long the pointer has to stay for there to be something said about it. */
@@ -69,8 +71,8 @@ static const byte kTallLight = 14;
 static const uint kMostPlayers = 1000;
 static const uint kLargestMachine = 0x40000;
 
-Player::Player() : preferences(kPrefersAmbient | kPrefersScenery | kPrefersBackground), music(true), effects(true), puzzle(0) {
-	puzzles.resize(kFirstPuzzles[kPuzzleCategories]);
+Player::Player(uint puzzleCount) : preferences(kPrefersAmbient | kPrefersScenery | kPrefersBackground), music(true), effects(true), puzzle(0) {
+	puzzles.resize(puzzleCount);
 
 	for (uint i = 0; i < puzzles.size(); i++)
 		puzzles[i] = kPuzzleNew;
@@ -127,6 +129,10 @@ bool LaterEngine::loadPalette() {
 	return ok;
 }
 
+bool LaterEngine::isLatest() const {
+	return _gameDescription->gameId == GID_CONTRAPTIONS;
+}
+
 bool LaterEngine::isForWindows() const {
 	return _gameDescription->gameId >= GID_TIM3;
 }
@@ -172,29 +178,30 @@ bool LaterEngine::open() {
 	_renderer->setOrigin(0, 0);
 	_renderer->setPalette(&_palette);
 
-	// What it has for its screens is nothing like that of the others.
-	if (_gameDescription->gameId == GID_CONTRAPTIONS)
-		return true;
-
 	_toolkit = new Toolkit(*_archive, *_renderer);
-	_tall = new TallScreen(_toolkit->touch(), kScreenWidth, kScreenHeight);
+	_tall = new TallScreen(_toolkit->touch(), isLatest() ? kLatestWidth : kScreenWidth, isLatest() ? kLatestHeight : kScreenHeight, !isLatest());
 
 	return _toolkit->load();
 }
 
 Common::Error LaterEngine::run() {
-	if (_gameDescription->gameId != GID_CONTRAPTIONS)
-		initGraphics(kScreenWidth, kScreenHeight);
+	const int width = isLatest() ? kLatestWidth : kScreenWidth;
+	const int height = isLatest() ? kLatestHeight : kScreenHeight;
+	const Graphics::PixelFormat format = isLatest() ? Graphics::PixelFormat::createFormatARGB32() : Graphics::PixelFormat::createFormatCLUT8();
+
+	initGraphics(width, height, &format);
+
+	if (g_system->getScreenFormat() != format)
+		return Common::kUnsupportedColorMode;
 
 	if (!open())
 		return Common::Error(Common::kReadingFailed, "Could not read the game's files");
 
-	if (_gameDescription->gameId == GID_CONTRAPTIONS)
-		return Common::Error(Common::kUnsupportedGameidError, "There are no screens for it yet");
+	if (!isLatest())
+		g_system->getPaletteManager()->setPalette(_palette);
 
-	g_system->getPaletteManager()->setPalette(_palette);
-	_screen.create(kScreenWidth, kScreenHeight, Graphics::PixelFormat::createFormatCLUT8());
-	_shown.create(kScreenWidth, kScreenHeight, Graphics::PixelFormat::createFormatCLUT8());
+	_screen.create(width, height, format);
+	_shown.create(width, height, format);
 
 	// It can be played without a sound.
 	if (!isForWindows())
@@ -232,8 +239,8 @@ bool LaterEngine::frame(uint ticks) {
 
 	const Graphics::Surface *shown = &_screen;
 
-	if (!_tip.empty() && g_system->getMillis() - _tipSince >= kTipDelay && !_input.down && !_toolkit->touch()) {
-		_shown.copyRectToSurface(_screen, 0, 0, Common::Rect(kScreenWidth, kScreenHeight));
+	if (!_tip.empty() && !prefers(kPrefersNoTips) && g_system->getMillis() - _tipSince >= kTipDelay && !_input.down && !_toolkit->touch()) {
+		_shown.copyRectToSurface(_screen, 0, 0, Common::Rect(_screen.w, _screen.h));
 		drawTip();
 		shown = &_shown;
 	}
@@ -428,9 +435,8 @@ void LaterEngine::playTour(uint tour) {
 	const uint before = _player;
 
 	// Whoever shows it is somebody who has not played yet.
-	Player guide;
+	Player guide(puzzleCount());
 
-	guide.puzzles.resize(puzzleCount());
 	_players.push_back(guide);
 	_player = _players.size() - 1;
 
@@ -460,6 +466,16 @@ void LaterEngine::setPointer(uint pointer) {
 	if (_pointer == (int)pointer)
 		return;
 
+	// The ones of the last game are in its program, so have the usual one.
+	if (isLatest()) {
+		Graphics::Cursor *const usual = Graphics::makeDefaultWinCursor();
+
+		CursorMan.replaceCursor(usual);
+		delete usual;
+		_pointer = pointer;
+		return;
+	}
+
 	const Graphics::Surface *const picture = _renderer->picture("CURSORS.BMP", pointer);
 	int x = 0;
 	int y = 0;
@@ -482,7 +498,55 @@ void LaterEngine::setTip(const Common::String &tip) {
 	_tip = tip;
 }
 
+/** Contraptions has the frame of it in nine pieces, a row after another. */
+void LaterEngine::drawLatestTip() {
+	static const char *const kPieces = "TOOLTIPS.TBB";
+	static const int kBelow = 22;
+	static const int kEdge = 5;
+
+	const uint font = _toolkit->fontNamed("TOOLTIPS.TBF");
+	const int width = _toolkit->font(font).getStringWidth(_tip) + 2 * kEdge;
+	const int height = _toolkit->font(font).getFontHeight() + 2 * kEdge;
+	const int x = CLIP<int>(_input.mouse.x, 0, MAX(0, _shown.w - width));
+	const int y = _input.mouse.y + kBelow + height > _shown.h ? _input.mouse.y - height - 4 : _input.mouse.y + kBelow;
+	const Common::Rect box = Common::Rect(x, y, x + width, y + height).findIntersectingRect(Common::Rect(_shown.w, _shown.h));
+	const Graphics::Surface *const first = _renderer->picture(kPieces, 0);
+	const Graphics::Surface *const last = _renderer->picture(kPieces, 8);
+
+	if (!first || !last || box.isEmpty())
+		return;
+
+	Graphics::Surface area = _shown.getSubArea(box);
+	const int across[] = {0, first->w, area.w - last->w, area.w};
+	const int down[] = {0, first->h, area.h - last->h, area.h};
+
+	for (uint i = 0; i < 9; i++) {
+		const Graphics::Surface *const picture = _renderer->picture(kPieces, i);
+		const Common::Rect cell(across[i % 3], down[i / 3], MAX(across[i % 3], across[i % 3 + 1]), MAX(down[i / 3], down[i / 3 + 1]));
+
+		if (!picture || cell.isEmpty())
+			continue;
+
+		Graphics::Surface part = area.getSubArea(cell);
+
+		for (int py = 0; py < part.h; py += picture->h) {
+			for (int px = 0; px < part.w; px += picture->w)
+				_renderer->blit(part, *picture, px, py);
+		}
+	}
+
+	TextStyle style;
+
+	style.font = font;
+	_toolkit->drawText(area, _tip, Common::Rect(area.w, area.h), style);
+}
+
 void LaterEngine::drawTip() {
+	if (isLatest()) {
+		drawLatestTip();
+		return;
+	}
+
 	static const uint kFont = 2;
 	static const int kWidest = 86;
 	static const int kTail = 13;
@@ -527,7 +591,7 @@ void LaterEngine::drawTip() {
 }
 
 bool LaterEngine::hasTours() const {
-	return _gameDescription->gameId != GID_TIM3;
+	return !isForWindows();
 }
 
 Common::String LaterEngine::description(const char *file, uint number) {
@@ -596,15 +660,50 @@ void LaterEngine::playSound(uint id) {
 	_noiseRank = rank;
 }
 
+/** Some of the tunes are there only to say that another one is to be played. */
+uint LaterEngine::tuneFor(uint id) {
+	const Common::StringArray &lines = _toolkit->lines("MUSIC.RES");
+
+	for (uint i = 0; i < lines.size(); i++) {
+		const size_t other = lines[i].findFirstOf('@');
+
+		if (other != Common::String::npos && atoi(lines[i].c_str()) == (int)id)
+			return atoi(lines[i].c_str() + other + 1);
+	}
+
+	return id;
+}
+
+void LaterEngine::playVoice(const Common::String &file) {
+	Common::SeekableReadStream *const stream = _archive->createReadStreamForMember(Common::Path(file));
+	Audio::SeekableAudioStream *const voice = stream ? Audio::makeWAVStream(stream, DisposeAfterUse::YES) : nullptr;
+
+	_mixer->stopHandle(_voice);
+
+	if (voice)
+		_mixer->playStream(Audio::Mixer::kSpeechSoundType, &_voice, voice);
+}
+
 void LaterEngine::playMusic(uint id, bool again) {
-	if (id == _music && !again && _sound.isMusicPlaying())
+	if (id == _music && !again && (_sound.isMusicPlaying() || _mixer->isSoundHandleActive(_tune)))
 		return;
 
 	_music = id;
 	_sound.stopMusic();
+	_mixer->stopHandle(_tune);
 
 	if (!player().music)
 		return;
+
+	if (isLatest()) {
+		Common::SeekableReadStream *const file = _archive->createReadStreamForMember(Common::Path(Common::String::format("SX_%04u.WAV", tuneFor(id))));
+		Audio::SeekableAudioStream *const tune = file ? Audio::makeWAVStream(file, DisposeAfterUse::YES) : nullptr;
+
+		if (tune)
+			_mixer->playStream(Audio::Mixer::kMusicSoundType, &_tune, Audio::makeLoopingAudioStream(tune, 0));
+
+		return;
+	}
 
 	uint32 size = 0;
 	byte *data = nullptr;
@@ -640,7 +739,7 @@ void LaterEngine::loadPlayers() {
 		const uint count = file->readUint16LE();
 
 		for (uint i = 0; i < count && i < kMostPlayers && !file->eos(); i++) {
-			Player player;
+			Player player(puzzleCount());
 
 			player.name = file->readString();
 			player.preferences = file->readUint16LE();
@@ -661,8 +760,8 @@ void LaterEngine::loadPlayers() {
 	delete file;
 
 	if (_players.empty()) {
-		_players.push_back(Player());
-		_players[0].name = _toolkit->text("SYSTEM.RES", 4);
+		_players.push_back(Player(puzzleCount()));
+		_players[0].name = isLatest() ? _toolkit->message(6, 0) : _toolkit->text("SYSTEM.RES", 4);
 	}
 }
 
@@ -708,7 +807,7 @@ void LaterEngine::signIn(const Common::String &name) {
 		}
 	}
 
-	Player player;
+	Player player(puzzleCount());
 
 	player.name = name;
 	_player = _players.size();
@@ -718,23 +817,26 @@ void LaterEngine::signIn(const Common::String &name) {
 
 // The puzzles
 
-uint LaterEngine::firstPuzzle(uint category) {
-	return kFirstPuzzles[MIN<uint>(category, kPuzzleCategories)];
+uint LaterEngine::firstPuzzle(uint category) const {
+	return (isLatest() ? kLatestFirstPuzzles : kFirstPuzzles)[MIN<uint>(category, kPuzzleCategories)];
 }
 
-uint LaterEngine::categoryOf(uint puzzle) {
+uint LaterEngine::categoryOf(uint puzzle) const {
 	uint category = 0;
 
-	while (category + 1 < kPuzzleCategories && kFirstPuzzles[category + 1] <= puzzle)
+	while (category + 1 < kPuzzleCategories && firstPuzzle(category + 1) <= puzzle)
 		category++;
 
 	return category;
 }
 
-Common::String LaterEngine::puzzleFile(uint puzzle) {
+Common::String LaterEngine::puzzleFile(uint puzzle) const {
 	const uint category = categoryOf(puzzle);
 
-	return Common::String::format("%s%u.LEV", kPuzzleNames[category], puzzle - kFirstPuzzles[category] + 1);
+	if (isLatest())
+		return Common::String::format("CTRP%02u%02u.LEV", category, puzzle - firstPuzzle(category));
+
+	return Common::String::format("%s%u.LEV", kPuzzleNames[category], puzzle - firstPuzzle(category) + 1);
 }
 
 bool LaterEngine::loadPuzzle(uint puzzle, Level &level) {

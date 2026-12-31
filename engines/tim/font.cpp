@@ -31,8 +31,56 @@ namespace Tim {
 GameFont::GameFont() : _maxWidth(0), _height(0), _first(0) {
 }
 
+bool GameFont::loadSmooth(Common::SeekableReadStream &stream) {
+	static const uint kLetters = 256;
+
+	stream.readUint32LE(); // size
+	stream.readUint16LE(); // version
+	stream.readString();   // what it is called
+	stream.readUint32LE();
+
+	int height = 0;
+
+	_letters.resize(kLetters);
+
+	for (uint i = 0; i < kLetters; i++) {
+		Letter &letter = _letters[i];
+
+		letter.at = stream.readUint32LE();
+		letter.x = stream.readSint16LE();
+		letter.y = stream.readSint16LE();
+		letter.width = stream.readUint16LE();
+		letter.height = stream.readUint16LE();
+		letter.advance = stream.readUint16LE();
+		height = MAX<int>(height, stream.readUint16LE());
+		_maxWidth = MAX<int>(_maxWidth, letter.advance);
+	}
+
+	stream.readUint32LE(); // how much there is of all the letters
+
+	if (stream.err() || stream.eos())
+		return false;
+
+	_shades.resize(stream.size() - stream.pos());
+	stream.read(_shades.data(), _shades.size());
+
+	for (uint i = 0; i < kLetters; i++) {
+		if (_letters[i].at + (uint32)_letters[i].width * _letters[i].height > _shades.size())
+			_letters[i].width = _letters[i].height = 0;
+	}
+
+	_height = height;
+
+	return !stream.err();
+}
+
 bool GameFont::load(Common::SeekableReadStream &stream) {
-	if (stream.readUint32BE() != MKTAG('F', 'N', 'T', ':')) {
+	const uint32 tag = stream.readUint32BE();
+
+	if (tag == MKTAG('T', 'B', 'F', ':'))
+		return loadSmooth(stream);
+
+	if (tag != MKTAG('F', 'N', 'T', ':')) {
 		warning("GameFont::load: this is not a font");
 		return false;
 	}
@@ -84,10 +132,50 @@ bool GameFont::load(Common::SeekableReadStream &stream) {
 }
 
 int GameFont::getCharWidth(uint32 chr) const {
+	if (!_letters.empty())
+		return chr < _letters.size() ? _letters[chr].advance : 0;
+
 	return has(chr) ? _widths[chr - _first] : 0;
 }
 
 void GameFont::drawChar(Graphics::Surface *dst, uint32 chr, int x, int y, uint32 color) const {
+	if (!_letters.empty()) {
+		if (chr >= _letters.size() || dst->format.bytesPerPixel != 4)
+			return;
+
+		const Letter &letter = _letters[chr];
+		byte r, g, b;
+
+		dst->format.colorToRGB(color, r, g, b);
+
+		for (int row = 0; row < letter.height; row++) {
+			const int toY = y + letter.y + row;
+
+			if (toY < 0 || toY >= dst->h)
+				continue;
+
+			const byte *const shades = &_shades[letter.at + row * letter.width];
+			uint32 *const line = (uint32 *)dst->getBasePtr(0, toY);
+
+			for (int i = 0; i < letter.width; i++) {
+				const int toX = x + letter.x + i;
+
+				if (toX < 0 || toX >= dst->w || !shades[i])
+					continue;
+
+				byte behindR, behindG, behindB;
+
+				dst->format.colorToRGB(line[toX], behindR, behindG, behindB);
+
+				const auto mix = [&](int front, int behind) { return (front * shades[i] + behind * (0xff - shades[i])) / 0xff; };
+
+				line[toX] = dst->format.RGBToColor(mix(r, behindR), mix(g, behindG), mix(b, behindB));
+			}
+		}
+
+		return;
+	}
+
 	if (!has(chr))
 		return;
 

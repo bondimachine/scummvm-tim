@@ -44,7 +44,7 @@ static const int kEdgeStep = 6;
 /** There is some room round what is shown by itself. */
 static const int kMargin = 6;
 
-TallScreen::TallScreen(const Touch &touch, int width, int height) : _touch(touch), _fullWidth(width), _fullHeight(height),
+TallScreen::TallScreen(const Touch &touch, int width, int height, bool canBeTall) : _touch(touch), _fullWidth(width), _fullHeight(height), _canBeTall(canBeTall),
 	_width(width), _height(height), _nextFixed(0), _below(0), _scroll(0), _lastTime(0), _down(false), _sliding(false) {
 }
 
@@ -53,7 +53,7 @@ TallScreen::~TallScreen() {
 }
 
 bool TallScreen::isTall() const {
-	return _touch && g_system->getOverlayHeight() > g_system->getOverlayWidth();
+	return _canBeTall && _touch && g_system->getOverlayHeight() > g_system->getOverlayWidth();
 }
 
 void TallScreen::showArea(const Common::Rect &area) {
