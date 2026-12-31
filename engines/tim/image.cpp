@@ -736,6 +736,7 @@ bool Bitmap::addPointers(const Common::Path &program, byte transparentColor, con
 		const Graphics::Cursor &cursor = *group->cursors[0].cursor;
 		const byte *from = cursor.getSurface();
 		const byte *const colors = cursor.getPalette();
+		const byte *mask = cursor.getMask(); // only where the system has use for one
 
 		_frames[i]->create(cursor.getWidth(), cursor.getHeight(), Graphics::PixelFormat::createFormatCLUT8());
 
@@ -743,7 +744,9 @@ bool Bitmap::addPointers(const Common::Path &program, byte transparentColor, con
 			for (int x = 0; x < _frames[i]->w; x++, from++) {
 				const byte *const color = colors + (*from - cursor.getPaletteStartIndex()) * 3;
 
-				_frames[i]->setPixel(x, y, *from == cursor.getKeyColor() ? transparentColor : visibleColor(palette, transparentColor, color[0], color[1], color[2]));
+				const bool clear = mask ? *mask++ == kCursorMaskTransparent : *from == cursor.getKeyColor();
+
+				_frames[i]->setPixel(x, y, clear ? transparentColor : visibleColor(palette, transparentColor, color[0], color[1], color[2]));
 			}
 		}
 	}
