@@ -713,7 +713,11 @@ bool LauncherDialog::doGameDetection(const Common::Path &path) {
 		g_system->logMessage(LogMessageType::kInfo, report.encode().c_str());
 	}
 
-	Common::Array<DetectedGame> candidates = detectionResults.listDetectedGames();
+	// Unknown variants only matter if there is nothing that is known. Games of
+	// other engines may have files of the same names.
+	Common::Array<DetectedGame> candidates = detectionResults.listRecognizedGames();
+	if (candidates.empty())
+		candidates = detectionResults.listDetectedGames();
 
 	int idx;
 	if (candidates.empty()) {
