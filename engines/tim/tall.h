@@ -32,10 +32,10 @@ namespace Tim {
 class Touch;
 
 /**
- * What is on a screen that is held upright. The games draw on a wide one, as
- * they always do, and pieces of it are put one below the other here. The board
- * is larger than that has room for, so it moves from side to side. Where there
- * is a mouse, or the screen is wide, everything is shown as it is.
+ * What is on a screen that is held upright, or in a window like that. The games
+ * draw on a wide one, as they always do, and pieces of it are put one below the
+ * other here. The board is larger than that has room for, so it moves from side
+ * to side. Where the screen is wide, everything is shown as it is.
  *
  * With two fingers the board, and only that, is made larger or smaller, also
  * on a wide screen.

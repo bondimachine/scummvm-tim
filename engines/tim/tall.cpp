@@ -62,7 +62,7 @@ TallScreen::~TallScreen() {
 }
 
 bool TallScreen::isTall() const {
-	return _touch && g_system->getOverlayHeight() > g_system->getOverlayWidth();
+	return g_system->getOverlayHeight() > g_system->getOverlayWidth();
 }
 
 void TallScreen::showArea(const Common::Rect &area) {
@@ -453,7 +453,7 @@ void TallScreen::show(const Graphics::Surface &screen, uint32 dark, uint32 light
 
 	// Of what is not as large as it was drawn there has to be enough left.
 	// In true colour the wide screen is large already, and is smoothed.
-	const int density = _touch && (tall || _format.bytesPerPixel == 1) ? 2 : 1;
+	const int density = tall || (_touch && _format.bytesPerPixel == 1) ? 2 : 1;
 
 	if (!tall) {
 		resize(_fullWidth, _fullHeight, density);
@@ -655,13 +655,14 @@ bool TallScreen::translate(Common::Event &event, bool carrying) {
 		if (isDown)
 			_sliding = onBar;
 
-		if (_sliding || (isMove && !_down && onBar)) {
+		// A mouse also moves with nothing pressed, and then it only points at things.
+		if (_sliding || (_touch && isMove && !_down && onBar)) {
 			scrollTo((at.x - all.left) * _board.width() / all.width() - _from.width() / 2, _top);
 			return false;
 		}
 
 		// Nothing goes along with the finger, so the board does.
-		if (isMove && (!_down || _downOnBoard) && !carrying && _view.contains(at)) {
+		if (isMove && (_down ? _downOnBoard : (bool)_touch) && !carrying && _view.contains(at)) {
 			_moved = true;
 
 			// While it is down it is the same one, however fast it goes.
@@ -688,7 +689,10 @@ bool TallScreen::translate(Common::Event &event, bool carrying) {
 bool TallScreen::carry(Common::Point &mouse) {
 	// A finger that is not there any more does not take it any further.
 	// Nor do two of them.
-	if (_board.isEmpty() || !_view.contains(_last) || (!_down && _lastTime == _pinchTime) || (!_down && g_system->getMillis() - _lastTime > kSameFinger))
+	if (_board.isEmpty() || !_view.contains(_last))
+		return false;
+
+	if (_touch && !_down && (_lastTime == _pinchTime || g_system->getMillis() - _lastTime > kSameFinger))
 		return false;
 
 	const Common::Rect was = _from;
