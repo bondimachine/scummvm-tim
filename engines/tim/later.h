@@ -38,6 +38,7 @@
 #include "tim/kinds.h"
 #include "tim/level.h"
 #include "tim/sound.h"
+#include "tim/touch.h"
 
 namespace Common {
 class MemoryWriteStreamDynamic;
@@ -248,6 +249,7 @@ private:
 	bool readMachine(Common::SeekableReadStream &stream, Level &level);
 
 	const TimGameDescription *_gameDescription;
+	TouchDefaults _touchDefaults;
 	TimArchive *_archive;
 	Renderer *_renderer;
 	Toolkit *_toolkit;

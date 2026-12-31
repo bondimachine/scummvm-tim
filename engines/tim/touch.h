@@ -24,6 +24,7 @@
 
 #include "common/rect.h"
 #include "common/scummsys.h"
+#include "common/str.h"
 
 namespace Tim {
 
@@ -55,6 +56,24 @@ public:
 private:
 	bool _on;
 	bool _keyboard;
+};
+
+/**
+ * What the backend does with a finger unless the player chose otherwise. It
+ * has to go straight to what is pressed, and nothing may lie over the board
+ * but the button for the menu. The board is wide, and so is the screen.
+ * It is put back when the engine goes, as it is the same for all games.
+ */
+class TouchDefaults {
+public:
+	TouchDefaults();
+	~TouchDefaults();
+
+private:
+	static const int kSettings = 5;
+
+	bool _changed[kSettings];
+	Common::String _previous[kSettings];
 };
 
 /** Picks out the nearest of a few things to press, as long as it is near enough. */

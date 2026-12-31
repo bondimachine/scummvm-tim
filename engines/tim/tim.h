@@ -377,6 +377,7 @@ private:
 	bool _freeform;      ///< building something of one's own
 	bool _typingGoal;    ///< saying what it is to do
 	Touch _touch;        ///< with a finger, and not with a mouse
+	TouchDefaults _touchDefaults;
 	uint _adjustTop;     ///< the first of the parts to put in the bin that show
 	bool _replaying;     ///< the points for it have been given already
 

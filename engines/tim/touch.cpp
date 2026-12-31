@@ -19,6 +19,7 @@
  *
  */
 
+#include "common/config-manager.h"
 #include "common/system.h"
 #include "common/util.h"
 
@@ -28,6 +29,14 @@ namespace Tim {
 
 /** How much a finger may shake. */
 static const int kTapReach = 8;
+
+static const char *const kTouchSettings[][2] = {
+	{"touch_mode_2d_games", "direct"},
+	{"onscreen_only_menu", "true"},
+	{"orientation_games", "landscape"},
+	{"keyboard_auto_show", "false"},
+	{"keyboard_fn_bar", "false"}
+};
 
 Touch::Touch() : _on(g_system->hasFeature(OSystem::kFeatureTouchscreen)), _keyboard(false) {
 }
@@ -45,6 +54,29 @@ void Touch::showKeyboard(bool show) {
 
 	g_system->setFeatureState(OSystem::kFeatureVirtualKeyboard, show);
 	_keyboard = show;
+}
+
+TouchDefaults::TouchDefaults() {
+	for (int i = 0; i < kSettings; i++) {
+		_changed[i] = false;
+
+#ifdef IPHONE
+		// What the player chose goes before it, and hides what the default was.
+		if (ConfMan.hasKey(kTouchSettings[i][0]))
+			continue;
+
+		_changed[i] = true;
+		_previous[i] = ConfMan.get(kTouchSettings[i][0]);
+		ConfMan.registerDefault(kTouchSettings[i][0], kTouchSettings[i][1]);
+#endif
+	}
+}
+
+TouchDefaults::~TouchDefaults() {
+	for (int i = 0; i < kSettings; i++) {
+		if (_changed[i])
+			ConfMan.registerDefault(kTouchSettings[i][0], _previous[i]);
+	}
 }
 
 void Nearest::add(int id, const Common::Rect &box) {

@@ -102,6 +102,7 @@ void LaterDialog::type(const Common::KeyState &key) {
 uint16 LaterDialog::run() {
 	Graphics::Surface &screen = _engine.screen();
 	Graphics::Surface before;
+	bool typing = false;
 
 	if (!_ui.loaded())
 		return 0;
@@ -121,7 +122,7 @@ uint16 LaterDialog::run() {
 	}
 
 	while (!_finished) {
-		_toolkit.touch().showKeyboard(_field != 0);
+		_toolkit.touch().showKeyboard(typing && _field);
 		_engine.setPointer(_asking ? kPointerWhat : kPointerPlain);
 		screen.copyRectToSurface(_behind, 0, 0, Common::Rect(_behind.w, _behind.h));
 
@@ -194,6 +195,14 @@ uint16 LaterDialog::run() {
 
 				press(id);
 			}
+		}
+
+		// The keyboard is for who presses what can be written. A button leaves it
+		// as it is, or all would move from under the finger.
+		if (input.pressed && !over) {
+			const InterfaceItem *const field = _field ? _ui.item(_field) : nullptr;
+
+			typing = field && field->box.contains(input.mouse);
 		}
 
 		for (uint i = 0; i < input.keys.size() && !_finished; i++) {
