@@ -47,6 +47,15 @@ EM_JS(bool, hasTouchscreen, (), {
 	return navigator.maxTouchPoints > 0 && window.matchMedia("(pointer: coarse)").matches;
 });
 
+// A page only gets the keyboard of a touchscreen for a field of its own, so it is for the page to have one
+EM_JS(bool, hasVirtualKeyboard, (), {
+	return typeof Module["showKeyboard"] === "function";
+});
+
+EM_JS(void, showVirtualKeyboard, (bool show), {
+	Module["showKeyboard"](!!show);
+});
+
 EM_JS(void, toggleFullscreen, (bool enable), {
 	let canvas = document.getElementById('canvas');
 	if (enable && !document.fullscreenElement) {
@@ -154,6 +163,8 @@ bool OSystem_Emscripten::hasFeature(Feature f) {
 		return true;
 	if (f == kFeatureTouchscreen || f == kFeatureTouchDrag || f == kFeaturePinchGesture)
 		return hasTouchscreen();
+	if (f == kFeatureVirtualKeyboard)
+		return hasVirtualKeyboard();
 	return OSystem_POSIX::hasFeature(f);
 }
 
@@ -164,6 +175,8 @@ bool OSystem_Emscripten::getFeatureState(Feature f) {
 		return ((EmscriptenSdlEventSource *)_eventSource)->isTouchDrag();
 	} else if (f == kFeaturePinchGesture) {
 		return ((EmscriptenSdlEventSource *)_eventSource)->isPinchToGame();
+	} else if (f == kFeatureVirtualKeyboard) {
+		return _virtualKeyboard;
 	} else {
 		return OSystem_POSIX::getFeatureState(f);
 	}
@@ -176,6 +189,11 @@ void OSystem_Emscripten::setFeatureState(Feature f, bool enable) {
 		((EmscriptenSdlEventSource *)_eventSource)->setTouchDrag(enable);
 	} else if (f == kFeaturePinchGesture) {
 		((EmscriptenSdlEventSource *)_eventSource)->setPinchToGame(enable);
+	} else if (f == kFeatureVirtualKeyboard) {
+		if (_virtualKeyboard != enable && hasVirtualKeyboard()) {
+			_virtualKeyboard = enable;
+			showVirtualKeyboard(enable);
+		}
 	} else {
 		OSystem_POSIX::setFeatureState(f, enable);
 	}

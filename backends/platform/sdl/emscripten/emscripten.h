@@ -69,6 +69,8 @@ protected:
 
 private:
 	void updateTimers();
+
+	bool _virtualKeyboard = false;
 };
 
 #endif
