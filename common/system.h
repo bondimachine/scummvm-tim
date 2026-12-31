@@ -612,6 +612,15 @@ public:
 		kFeaturePinchGesture,
 
 		/**
+		* Press the left button as soon as a finger goes somewhere, where it was
+		* put down, and not only once it has been held still for a while. That is
+		* only where the pointer goes to the finger.
+		*
+		* This feature has an associated state, which is off by default.
+		*/
+		kFeatureTouchDrag,
+
+		/**
 		* Arm-v8 requires NEON extensions, but before that, NEON was just
 		* optional, so this signifies that the processor can use NEON.
 		*/

@@ -722,8 +722,9 @@ bool iOS7_fetchEvent(InternalEvent *event) {
 			break;
 			
 		default:
-			if (touchesBegan.x != touchesMoved.x ||
-				touchesBegan.y != touchesMoved.y) {
+			// With drags of their own it is the touch controller that knows
+			if (!_touchDrag && (touchesBegan.x != touchesMoved.x ||
+				touchesBegan.y != touchesMoved.y)) {
 				[oneFingerTapGesture setState:UIGestureRecognizerStateCancelled];
 				[twoFingerTapGesture setState:UIGestureRecognizerStateCancelled];
 			}
@@ -861,7 +862,22 @@ bool iOS7_fetchEvent(InternalEvent *event) {
 	}
 }
 
+- (BOOL)isLongPressing {
+	const UIGestureRecognizerState state = oneFingerLongPressGesture.state;
+
+	return state == UIGestureRecognizerStateBegan || state == UIGestureRecognizerStateChanged;
+}
+
+- (void)cancelTap {
+	[oneFingerTapGesture setState:UIGestureRecognizerStateCancelled];
+	[twoFingerTapGesture setState:UIGestureRecognizerStateCancelled];
+}
+
 - (void)oneFingerLongPress:(UILongPressGestureRecognizer *)recognizer {
+	// The button is down already
+	if (_isTouchDragging)
+		return;
+
 	if (recognizer.state == UIGestureRecognizerStateBegan) {
 		[self addEvent:InternalEvent(kInputLongPress, UIViewLongPressStarted, 1)];
 	} else if (recognizer.state == UIGestureRecognizerStateEnded) {

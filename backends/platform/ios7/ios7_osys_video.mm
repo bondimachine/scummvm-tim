@@ -194,6 +194,16 @@ void OSystem_iOS7::setPinchToGame(bool toGame) {
 bool OSystem_iOS7::isPinchToGame() const {
 	return [[iOS7AppDelegate iPhoneView] pinchToGame];
 }
+
+void OSystem_iOS7::setTouchDrag(bool enable) {
+	execute_on_main_thread(^ {
+		[[iOS7AppDelegate iPhoneView] setTouchDrag:enable];
+	});
+}
+
+bool OSystem_iOS7::isTouchDrag() const {
+	return [[iOS7AppDelegate iPhoneView] touchDrag];
+}
 #endif
 
 void OSystem_iOS7::setShowKeyboard(bool show) {

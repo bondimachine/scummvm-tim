@@ -172,6 +172,8 @@ protected:
 #if TARGET_OS_IOS
 	void setPinchToGame(bool toGame);
 	bool isPinchToGame() const;
+	void setTouchDrag(bool enable);
+	bool isTouchDrag() const;
 #endif
 
 	void suspendLoop();

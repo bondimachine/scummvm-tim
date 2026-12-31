@@ -27,6 +27,8 @@
 
 @implementation TouchController {
 	UITouch *_touch;
+	CGPoint _start; ///< where that was put down, as the view has it
+	BOOL _mayDrag;  ///< it is on its own, and has not gone far yet
 }
 
 @dynamic view;
@@ -55,7 +57,56 @@
 #endif
 }
 
+#if TARGET_OS_IOS
+- (BOOL)isDragging {
+	return [[self view] isTouchDragging];
+}
+
+- (void)endDrag {
+	if ([self isDragging]) {
+		[[self view] addEvent:InternalEvent(kInputMouseLeftButtonUp, 0, 0)];
+		[[self view] setIsTouchDragging:NO];
+	}
+
+	_mayDrag = NO;
+}
+
+/** Whether what a finger does next is only for the button that it may press. */
+- (BOOL)waitsForDrag:(UITouch *)touch {
+	// As far as a finger may go while it is held still
+	const CGFloat reach = 10;
+
+	if (![[self view] touchDrag] || iOS7_getCurrentTouchMode() != kTouchModeDirect || [self isDragging] || [[self view] isLongPressing])
+		return NO;
+
+	if (!_mayDrag)
+		return YES;
+
+	const CGPoint p = [touch locationInView:[self view]];
+
+	if (hypot(p.x - _start.x, p.y - _start.y) <= reach)
+		return YES;
+
+	// The pointer is still where it was put down
+	_mayDrag = NO;
+	[[self view] cancelTap];
+	[[self view] setIsTouchDragging:YES];
+	[[self view] addEvent:InternalEvent(kInputMouseLeftButtonDown, 0, 0)];
+
+	return NO;
+}
+#endif
+
 - (void)touchesBegan:(NSSet *)touches withEvent:(UIEvent *)event {
+#if TARGET_OS_IOS
+	// Another finger does not take it from the one that drags something
+	if ([self isDragging])
+		return;
+
+	_mayDrag = [[event allTouches] count] == 1;
+	_start = [[touches anyObject] locationInView:[self view]];
+#endif
+
 	_touch = [touches anyObject];
 
 	if ([self shouldHandleTouch:_touch]) {
@@ -65,7 +116,7 @@
 }
 
 - (void)touchesMoved:(NSSet *)touches withEvent:(UIEvent *)event {
-	UITouch *t = [touches anyObject];
+	UITouch *t = [touches containsObject:_touch] ? _touch : [touches anyObject];
 
 	if (t != _touch) {
 		// We shouldn't end up here but if we do bail out
@@ -73,16 +124,33 @@
 	}
 	_touch = t;
 	if ([self shouldHandleTouch:_touch]) {
+#if TARGET_OS_IOS
+		if ([self waitsForDrag:_touch])
+			return;
+#endif
+
 		CGPoint p = [self getLocationInView:_touch];
 		[[self view] addEvent:InternalEvent(kInputTouchMoved, p.x, p.y)];
 	}
 }
 
 - (void)touchesEnded:(NSSet *)touches withEvent:(UIEvent *)event {
+#if TARGET_OS_IOS
+	if ([self isDragging] && ![touches containsObject:_touch])
+		return;
+
+	[self endDrag];
+#endif
 	_touch = nil;
 }
 
 - (void)touchesCancelled:(NSSet *)touches withEvent:(UIEvent *)event {
+#if TARGET_OS_IOS
+	if ([self isDragging] && ![touches containsObject:_touch])
+		return;
+
+	[self endDrag];
+#endif
 	_touch = nil;
 }
 

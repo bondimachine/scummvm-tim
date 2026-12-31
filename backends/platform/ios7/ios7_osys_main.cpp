@@ -186,6 +186,7 @@ bool OSystem_iOS7::hasFeature(Feature f) {
 	case kFeatureVirtualKeyboard:
 #if TARGET_OS_IOS
 	case kFeaturePinchGesture:
+	case kFeatureTouchDrag:
 	case kFeatureClipboardSupport:
 #endif
 	case kFeatureOpenUrl:
@@ -212,6 +213,10 @@ void OSystem_iOS7::setFeatureState(Feature f, bool enable) {
 	case kFeaturePinchGesture:
 		setPinchToGame(enable);
 		break;
+
+	case kFeatureTouchDrag:
+		setTouchDrag(enable);
+		break;
 #endif
 
 	default:
@@ -228,6 +233,9 @@ bool OSystem_iOS7::getFeatureState(Feature f) {
 #if TARGET_OS_IOS
 	case kFeaturePinchGesture:
 		return isPinchToGame();
+
+	case kFeatureTouchDrag:
+		return isTouchDrag();
 #endif
 
 	default:

@@ -63,6 +63,10 @@ uint getSizeNextPOT(uint size);
 
 @property (nonatomic, assign) BOOL isInGame;
 @property (nonatomic, assign) BOOL pinchToGame;
+/** Whether a finger that goes somewhere presses the button at once. */
+@property (nonatomic, assign) BOOL touchDrag;
+/** Whether one has. */
+@property (nonatomic, assign) BOOL isTouchDragging;
 @property (nonatomic, assign) UIInterfaceOrientationMask supportedScreenOrientations;
 
 - (id)initWithFrame:(struct CGRect)frame;
@@ -78,6 +82,8 @@ uint getSizeNextPOT(uint size);
 #if TARGET_OS_IOS
 - (void)interfaceOrientationChanged:(UIInterfaceOrientation)orientation;
 - (void)updateTouchMode;
+- (BOOL)isLongPressing;
+- (void)cancelTap;
 - (BOOL)isiOSAppOnMac;
 #endif
 
