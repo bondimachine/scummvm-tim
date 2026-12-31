@@ -74,13 +74,13 @@ TouchDefaults::TouchDefaults() : _pinch(g_system->hasFeature(OSystem::kFeaturePi
 		_changed[i] = false;
 
 #ifdef IPHONE
-		// What the player chose goes before it, and hides what the default was.
-		if (ConfMan.hasKey(kTouchSettings[i][0]))
+		// Only what the player chose for this game goes before it. The options
+		// for all games store every value they show, chosen or not.
+		if (ConfMan.hasKey(kTouchSettings[i][0], ConfMan.getActiveDomainName()))
 			continue;
 
 		_changed[i] = true;
-		_previous[i] = ConfMan.get(kTouchSettings[i][0]);
-		ConfMan.registerDefault(kTouchSettings[i][0], kTouchSettings[i][1]);
+		ConfMan.set(kTouchSettings[i][0], kTouchSettings[i][1], Common::ConfigManager::kTransientDomain);
 #endif
 	}
 }
@@ -94,7 +94,7 @@ TouchDefaults::~TouchDefaults() {
 
 	for (int i = 0; i < kSettings; i++) {
 		if (_changed[i])
-			ConfMan.registerDefault(kTouchSettings[i][0], _previous[i]);
+			ConfMan.removeKey(kTouchSettings[i][0], Common::ConfigManager::kTransientDomain);
 	}
 }
 

@@ -24,7 +24,6 @@
 
 #include "common/rect.h"
 #include "common/scummsys.h"
-#include "common/str.h"
 
 namespace Tim {
 
@@ -63,10 +62,10 @@ private:
 };
 
 /**
- * What the backend does with a finger unless the player chose otherwise. It
- * has to go straight to what is pressed, and nothing may lie over the board
- * but the button for the menu. It is put back when the engine goes, as it is
- * the same for all games.
+ * What the backend does with a finger unless the player chose otherwise for
+ * the game. It has to go straight to what is pressed, and nothing may lie over
+ * the board but the button for the menu. It is gone when the engine goes, so
+ * that other games keep what is set for them.
  */
 class TouchDefaults {
 public:
@@ -79,7 +78,6 @@ private:
 	bool _pinch;
 	bool _drag;
 	bool _changed[kSettings];
-	Common::String _previous[kSettings];
 };
 
 /** Picks out the nearest of a few things to press, as long as it is near enough. */
