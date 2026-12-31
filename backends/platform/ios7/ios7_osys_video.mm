@@ -184,6 +184,18 @@ bool OSystem_iOS7::isiOSAppOnMac() const {
 	return isiOSAppOnMac;
 }
 
+#if TARGET_OS_IOS
+void OSystem_iOS7::setPinchToGame(bool toGame) {
+	execute_on_main_thread(^ {
+		[[iOS7AppDelegate iPhoneView] setPinchToGame:toGame];
+	});
+}
+
+bool OSystem_iOS7::isPinchToGame() const {
+	return [[iOS7AppDelegate iPhoneView] pinchToGame];
+}
+#endif
+
 void OSystem_iOS7::setShowKeyboard(bool show) {
 	if (show) {
 #if TARGET_OS_IOS

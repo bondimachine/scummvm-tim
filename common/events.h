@@ -126,6 +126,13 @@ enum EventType {
 	EVENT_HOTSPOTS_HIDE = 39,
 
 	/**
+	 * Two fingers went apart, or towards each other. The amount is in Event::pinch,
+	 * and Event::mouse is the point between them. It is only sent
+	 * while OSystem::kFeaturePinchGesture is enabled.
+	 */
+	EVENT_PINCH = 40,
+
+	/**
 	 * We reserve some event ids for custom events.
 	 * 
 	 * This is used for example by Asylum and Bagel engines.
@@ -258,7 +265,13 @@ struct Event {
 	 */
 	JoystickState joystick;
 
-	Event() : type(EVENT_INVALID), kbdRepeat(false), customType(0) {
+	/**
+	 * How far apart two fingers are, in thousandths of how far they were at the
+	 * last such event. Only valid for EVENT_PINCH events.
+	 */
+	int pinch;
+
+	Event() : type(EVENT_INVALID), kbdRepeat(false), customType(0), pinch(1000) {
 	}
 };
 

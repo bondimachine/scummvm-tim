@@ -48,7 +48,8 @@ enum InputEvent {
 	kInputJoystickButtonDown,
 	kInputJoystickButtonUp,
 	kInputScreenChanged,
-	kInputTouchModeChanged
+	kInputTouchModeChanged,
+	kInputPinch
 };
 
 enum ScreenOrientation {

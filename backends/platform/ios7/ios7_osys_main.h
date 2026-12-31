@@ -169,6 +169,10 @@ protected:
 	void updateTouchMode();
 	void setShowKeyboard(bool);
 	bool isKeyboardShown() const;
+#if TARGET_OS_IOS
+	void setPinchToGame(bool toGame);
+	bool isPinchToGame() const;
+#endif
 
 	void suspendLoop();
 	void saveState();
@@ -183,6 +187,7 @@ protected:
 	void handleEvent_keyPressed(Common::Event &event, int keyPressed, int modifierFlags);
 	void handleEvent_orientationChanged(int orientation);
 	void handleEvent_touchModeChanged();
+	void handleEvent_pinch(Common::Event &event, int pinch, int position);
 	void handleEvent_applicationSuspended();
 	void handleEvent_applicationResumed();
 	void handleEvent_applicationSaveState();

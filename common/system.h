@@ -604,6 +604,14 @@ public:
 		kFeatureTouchscreen,
 
 		/**
+		* Send EVENT_PINCH when two fingers go apart or towards each other, in
+		* place of what the backend does by itself with that.
+		*
+		* This feature has an associated state, which is off by default.
+		*/
+		kFeaturePinchGesture,
+
+		/**
 		* Arm-v8 requires NEON extensions, but before that, NEON was just
 		* optional, so this signifies that the processor can use NEON.
 		*/

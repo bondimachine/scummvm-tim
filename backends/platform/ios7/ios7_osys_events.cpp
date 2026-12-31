@@ -150,6 +150,10 @@ bool OSystem_iOS7::pollEvent(Common::Event &event) {
 			handleEvent_touchModeChanged();
 			break;
 
+		case kInputPinch:
+			handleEvent_pinch(event, internalEvent.value1, internalEvent.value2);
+			break;
+
 		default:
 			break;
 		}
@@ -285,6 +289,15 @@ void  OSystem_iOS7::handleEvent_keyPressed(Common::Event &event, int keyPressed,
 	event.kbd.keycode = _queuedInputEvent.kbd.keycode = (Common::KeyCode)keyPressed;
 	event.kbd.ascii = _queuedInputEvent.kbd.ascii = ascii;
 	_queuedEventTime = getMillis() + kQueuedInputEventDelay;
+}
+
+void OSystem_iOS7::handleEvent_pinch(Common::Event &event, int pinch, int position) {
+	Common::Point mouse(position >> 16, position & 0xffff);
+
+	dynamic_cast<iOSGraphicsManager *>(_graphicsManager)->notifyMousePosition(mouse);
+	event.type = Common::EVENT_PINCH;
+	event.mouse = mouse;
+	event.pinch = pinch;
 }
 
 bool OSystem_iOS7::handleEvent_swipe(Common::Event &event, int direction, int touches) {

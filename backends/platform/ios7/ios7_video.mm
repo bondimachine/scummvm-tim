@@ -608,7 +608,7 @@ bool iOS7_fetchEvent(InternalEvent *event) {
 	[oneFingerTapGesture setEnabled:enabled];
 	[twoFingerTapGesture setEnabled:enabled];
 	[oneFingerLongPressGesture setEnabled:enabled];
-	[twoFingerLongPressGesture setEnabled:enabled];
+	[twoFingerLongPressGesture setEnabled:enabled && !_pinchToGame];
 	[pencilThreeTapGesture setEnabled:enabled];
 	[pencilTwoTapLongTouchGesture setEnabled:enabled];
 	[pinchKeyboard setEnabled:enabled];
@@ -810,7 +810,27 @@ bool iOS7_fetchEvent(InternalEvent *event) {
 	}
 }
 
+- (void)setPinchToGame:(BOOL)toGame {
+	_pinchToGame = toGame;
+	// Two fingers that take their time to go apart are not held still
+	[twoFingerLongPressGesture setEnabled:!toGame && [pinchKeyboard isEnabled]];
+}
+
 - (void)keyboardPinch:(UIPinchGestureRecognizer *)recognizer {
+	if (_pinchToGame) {
+		// When one of the fingers is gone the middle is somewhere else
+		if (recognizer.numberOfTouches < 2 || (recognizer.state != UIGestureRecognizerStateBegan && recognizer.state != UIGestureRecognizerStateChanged))
+			return;
+
+		const CGPoint p = [recognizer locationInView:self];
+		const int x = MAX(0, (int)(p.x * self.contentScaleFactor));
+		const int y = MAX(0, (int)(p.y * self.contentScaleFactor));
+
+		[self addEvent:InternalEvent(kInputPinch, (int)lround(recognizer.scale * 1000), x << 16 | (y & 0xffff))];
+		[recognizer setScale:1.0];
+		return;
+	}
+
 	if ([recognizer scale] < 0.8)
 		[self showKeyboard];
 	else if ([recognizer scale] > 1.25)

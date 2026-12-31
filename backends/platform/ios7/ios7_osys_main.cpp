@@ -185,6 +185,7 @@ bool OSystem_iOS7::hasFeature(Feature f) {
 	case kFeatureFilteringMode:
 	case kFeatureVirtualKeyboard:
 #if TARGET_OS_IOS
+	case kFeaturePinchGesture:
 	case kFeatureClipboardSupport:
 #endif
 	case kFeatureOpenUrl:
@@ -207,6 +208,12 @@ void OSystem_iOS7::setFeatureState(Feature f, bool enable) {
 		setShowKeyboard(enable);
 		break;
 
+#if TARGET_OS_IOS
+	case kFeaturePinchGesture:
+		setPinchToGame(enable);
+		break;
+#endif
+
 	default:
 		ModularGraphicsBackend::setFeatureState(f, enable);
 		break;
@@ -217,6 +224,11 @@ bool OSystem_iOS7::getFeatureState(Feature f) {
 	switch (f) {
 	case kFeatureVirtualKeyboard:
 		return isKeyboardShown();
+
+#if TARGET_OS_IOS
+	case kFeaturePinchGesture:
+		return isPinchToGame();
+#endif
 
 	default:
 		return ModularGraphicsBackend::getFeatureState(f);

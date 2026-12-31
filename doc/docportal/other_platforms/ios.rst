@@ -46,7 +46,7 @@ Controls
         Two finger swipe (top to bottom), Global Main Menu
         Three finger swipe, Arrow keys
 
-        Pinch gesture, Enables/disables keyboard
+        Pinch gesture, Enables/disables keyboard. Zooms the board in The Incredible Machine games
         Keyboard spacebar, Pause
 
 .. csv-table::
@@ -90,7 +90,7 @@ For a two finger double tap, hold one finger down and then double tap with a sec
 Keyboard
 ^^^^^^^^^^^^^^^^^^^^
 
-If no external keyboard is connected, the pinch gesture shows and hides the onscreen keyboard. When an external keyboard is connected, input from the external keyboard is enabled by default.
+If no external keyboard is connected, the pinch gesture shows and hides the onscreen keyboard, except in the few games that use it to zoom. When an external keyboard is connected, input from the external keyboard is enabled by default.
 External keyboards are supported and from iOS 13.4 most of the special keys, e.g. function keys, Home and End, are mapped.
 For external keyboards missing the special keys, e.g. the Apple Magic Keyboard for iPads, the special keys can be triggered using the following key combinations:
 
