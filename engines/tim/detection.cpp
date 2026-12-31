@@ -33,6 +33,7 @@ static const PlainGameDescriptor timGames[] = {
 	{"tim", "The Incredible Machine"},
 	{"tim2", "The Incredible Machine 2"},
 	{"tim3", "The Incredible Machine 3"},
+	{"contraptions", "Return of the Incredible Machine: Contraptions"},
 	{nullptr, nullptr}
 };
 
@@ -106,6 +107,20 @@ static const TimGameDescription gameDescriptions[] = {
 		GID_TIM3
 	},
 
+	{
+		{
+			"contraptions",
+			"There are no screens for it yet",
+			AD_ENTRY2s("Levels.tbv", "8ef6f07f937837b2fe0296ea4553b9df", 653933,
+					   "Parts.tbv", "06570b3643b962048ebbef8f7b6bd276", 11106854),
+			Common::EN_ANY,
+			Common::kPlatformWindows,
+			ADGF_UNSUPPORTED,
+			GUIO0()
+		},
+		GID_CONTRAPTIONS
+	},
+
 	{AD_TABLE_END_MARKER, GID_TIM}
 };
 
@@ -121,6 +136,19 @@ static TimGameDescription g_fallbackDesc = {
 		GUIO0()
 	},
 	GID_TIM
+};
+
+static TimGameDescription g_fallbackDescContraptions = {
+	{
+		"contraptions",
+		"There are no screens for it yet",
+		AD_ENTRY1(nullptr, nullptr),
+		Common::UNK_LANG,
+		Common::kPlatformWindows,
+		ADGF_UNSUPPORTED,
+		GUIO0()
+	},
+	GID_CONTRAPTIONS
 };
 
 static TimGameDescription g_fallbackDesc2 = {
@@ -217,9 +245,17 @@ static bool listArchive(const Common::FSNode &mapNode, const Common::FSList &fsl
 
 } // End of namespace Tim
 
+/** Where the files are on the disc of Contraptions. */
+static const char *const directoryGlobs[] = {
+	"Files",
+	nullptr
+};
+
 class TimMetaEngineDetection : public AdvancedMetaEngineDetection<Tim::TimGameDescription> {
 public:
 	TimMetaEngineDetection() : AdvancedMetaEngineDetection(Tim::gameDescriptions, timGames) {
+		_directoryGlobs = directoryGlobs;
+		_maxScanDepth = 2;
 	}
 
 	const char *getName() const override {
@@ -231,7 +267,7 @@ public:
 	}
 
 	const char *getOriginalCopyright() const override {
-		return "The Incredible Machine (C) 1992-1994 Dynamix, Inc.";
+		return "The Incredible Machine (C) 1992-2000 Dynamix, Inc.";
 	}
 
 	const DebugChannelDef *getDebugChannels() const override {
@@ -255,8 +291,12 @@ ADDetectedGame TimMetaEngineDetection::fallbackDetect(const FileMap &allFiles, c
 		}
 	}
 
-	if (!haveMap)
+	if (!haveMap) {
+		if (allFiles.contains("System.tbv") && allFiles.contains("Levels.tbv") && allFiles.contains("Parts.tbv"))
+			return ADDetectedGame(&Tim::g_fallbackDescContraptions.desc);
+
 		return ADDetectedGame();
+	}
 
 	Common::StringArray names;
 

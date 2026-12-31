@@ -40,7 +40,8 @@ struct AnimationStep {
 		kBox = 3,
 		kLine = 4,
 		kSound = 5,
-		kLaterSound = 8 ///< Turned into kSound as it is read
+		kLatestSound = 6,
+		kLaterSound = 8 ///< Turned into kSound as they are read
 	};
 
 	Kind kind;

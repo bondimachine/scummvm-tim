@@ -1276,8 +1276,10 @@ int LaterSimulation::funnelWay(const Body *funnel) const {
 /** Where a pipe is gone into going one way, and where that comes out and going which. */
 int LaterSimulation::pipeEnds(const Body *pipe, int way, Common::Point &in, Common::Point &out) const {
 	static const int kNone = -100;
-	const int width = pipe->solidWidth;
-	const int height = pipe->solidHeight;
+	// What the picture has past the last whole piece of pipe does not count.
+	static const int kPiece = 16;
+	const int width = pipe->solidWidth / kPiece * kPiece;
+	const int height = pipe->solidHeight / kPiece * kPiece;
 	int after = way;
 
 	in = Common::Point(kNone, 0);
@@ -1304,7 +1306,7 @@ int LaterSimulation::pipeEnds(const Body *pipe, int way, Common::Point &in, Comm
 			out = Common::Point(bend.outX, bend.outY);
 		}
 	} else if (pipe->type == 0x61 || pipe->type == 0x58) {
-		if (width % 16 == 0) {
+		if (pipe->solidWidth > pipe->solidHeight) {
 			if (way == kWayRight) {
 				in.x = 0;
 				out.x = width;
@@ -2124,7 +2126,16 @@ void LaterSimulation::workCue(Body *body) {
 			if (!met)
 				continue;
 
-			launch(other, angleOf(tip.x - other->x - (other->width >> 1), other->y + (other->height >> 1) - tip.y), 0x1c00);
+			int middleX = other->x + (other->width >> 1);
+			int middleY = other->y + (other->height >> 1);
+
+			// It would not go straight otherwise.
+			if (other->type == kPartEightBall && _renderer->isDrawnAnew()) {
+				middleX++;
+				middleY--;
+			}
+
+			launch(other, angleOf(tip.x - middleX, middleY - tip.y), 0x1c00);
 			stun(other);
 		}
 	}

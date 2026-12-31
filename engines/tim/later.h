@@ -251,6 +251,10 @@ private:
 	/** The main menu, and wherever it leads. */
 	void runMenu(bool signIn = true);
 	bool open();
+	bool openArchive();
+
+	/** Whether it is one of those for Windows, which have a file for each noise and all the colours. */
+	bool isForWindows() const;
 	bool loadPalette();
 	void loadPlayers();
 	void drawTip();

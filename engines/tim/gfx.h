@@ -29,6 +29,7 @@
 #include "common/str.h"
 
 namespace Graphics {
+class Palette;
 struct Surface;
 }
 
@@ -43,7 +44,8 @@ struct RopeRun;
 class TimArchive;
 
 /**
- * Draws parts onto an 8bpp surface.
+ * Draws parts onto a surface, which has 8 bits a pixel but for Contraptions,
+ * whose pictures are in true colour.
  *
  * Part artwork lives in one "PARTnn.BMP" container per part type, so the
  * containers are decoded on first use and kept for the lifetime of the
@@ -56,6 +58,15 @@ public:
 
 	/** Where the playfield starts on screen. Set from the level being shown. */
 	void setOrigin(int x, int y);
+
+	/** The colours that what is not a picture goes by, where the surface has more than those. */
+	void setPalette(const Graphics::Palette *palette) { _palette = palette; }
+
+	/** Whether the parts have the pictures of Contraptions, which are not quite as large. */
+	bool isDrawnAnew() const;
+
+	/** What one of the colours of the palette is on a surface. */
+	uint32 color(const Graphics::Surface &dest, byte index) const;
 
 	/** Whether the board is drawn small, as it is on the control panel. */
 	void setShrunk(bool shrunk) { _shrunk = shrunk; }
@@ -116,6 +127,8 @@ public:
 private:
 	/** Where something on the board shows, across or down. */
 	int shownAt(int position) const;
+	void blitBlended(Graphics::Surface &dest, const Graphics::Surface &src, int x, int y,
+					 bool flipHoriz, bool flipVert) const;
 	void blitShrunk(Graphics::Surface &dest, const Graphics::Surface &src, int x, int y,
 					bool flipHoriz, bool flipVert) const;
 
@@ -132,6 +145,9 @@ private:
 
 	const Bitmap *bitmapNamed(const Common::String &name);
 
+	/** What a file of a part is called, which Contraptions has other endings for. */
+	Common::String partFile(uint16 type, bool animation) const;
+
 	/**
 	 * Draw a frame of an animation, turned about within some size.
 	 *
@@ -140,6 +156,7 @@ private:
 	void drawFrame(Graphics::Surface &dest, const Animation &animation, uint index, int x, int y,
 				   int width, int height, bool flipHoriz, bool flipVert, int only = -1);
 	void drawAnimatedPart(Graphics::Surface &dest, const Part &part, int only = -1);
+	void drawBoxSide(Graphics::Surface &dest, const Part &part, bool near);
 	void drawTiles(Graphics::Surface &dest, const Part &part, const Animation &animation);
 
 	/** Draw what shows where a wall comes up against others. */
@@ -147,6 +164,7 @@ private:
 
 	TimArchive &_archive;
 	byte _transparentColor;
+	const Graphics::Palette *_palette;
 	int _originX;
 	int _originY;
 	bool _shrunk;

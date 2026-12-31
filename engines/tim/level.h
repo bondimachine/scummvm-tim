@@ -49,6 +49,9 @@ enum PartPlacement {
 	kPlacementBin
 };
 
+/** How many kinds of box there are, going by their pictures. */
+static const uint kBoxKinds = 5;
+
 /** Part types that need special handling when drawing or parsing. */
 enum PartType {
 	kPartBowlingBall = 0,
@@ -113,6 +116,7 @@ enum PartType {
 	kPartEightBall = 63,
 	kPartBumper = 64,
 	kPartTitleBall = 65,
+	kPartBox = 71,        ///< or a basket: other things go into it
 	kPartSteelCable = 76,
 	kPartSnips = 77,
 	kPartFlint = 78,

@@ -31,17 +31,20 @@ namespace Tim {
 /** Size of the NUL padded file name fields in both the map and the data files. */
 static const uint kNameFieldSize = 13;
 
-/** char[13] name plus uint32 size. */
-static const uint kEntryHeaderSize = kNameFieldSize + 4;
+/** And in the volumes. */
+static const uint kLongNameFieldSize = 24;
+
+static const char kVolumeMagic[] = "TBVolume";
+static const uint kVolumeUnusedSize = 28;
 
 /**
  * Read a NUL padded, fixed width name field and return it without the padding.
  */
-static Common::String readNameField(Common::SeekableReadStream &stream) {
-	char buf[kNameFieldSize + 1];
+static Common::String readNameField(Common::SeekableReadStream &stream, uint size = kNameFieldSize) {
+	char buf[kLongNameFieldSize + 1];
 
-	stream.read(buf, kNameFieldSize);
-	buf[kNameFieldSize] = 0;
+	stream.read(buf, size);
+	buf[size] = 0;
 
 	return Common::String(buf);
 }
@@ -87,30 +90,75 @@ bool TimArchive::open(const Common::Path &mapName) {
 			map.readUint32LE(); // name hash, unused - we index by name
 			const uint32 headerOffset = map.readUint32LE();
 
-			if (!data.seek(headerOffset)) {
-				warning("TimArchive::open: bad offset %u in %s", headerOffset, dataFileName.c_str());
+			if (!addEntry(data, headerOffset, kNameFieldSize))
 				return false;
-			}
-
-			Entry entry;
-			entry.name = readNameField(data);
-			entry.size = data.readUint32LE();
-			entry.offset = headerOffset + kEntryHeaderSize;
-			entry.dataFile = i;
-
-			if (entry.offset + entry.size > (uint32)data.size()) {
-				warning("TimArchive::open: entry %s runs past the end of %s",
-						entry.name.c_str(), dataFileName.c_str());
-				continue;
-			}
-
-			_entries[entry.name] = entry;
 		}
 	}
 
 	debug(1, "TimArchive::open: indexed %d entries across %d data file(s)", _entries.size(), numDataFiles);
 
 	return !_entries.empty();
+}
+
+bool TimArchive::addEntry(Common::SeekableReadStream &data, uint32 headerOffset, uint nameSize) {
+	const Common::String fileName = _dataFiles.back().toString();
+
+	if (!data.seek(headerOffset)) {
+		warning("TimArchive: bad offset %u in %s", headerOffset, fileName.c_str());
+		return false;
+	}
+
+	Entry entry;
+
+	entry.name = readNameField(data, nameSize);
+	entry.size = data.readUint32LE();
+	entry.offset = headerOffset + nameSize + 4;
+	entry.dataFile = _dataFiles.size() - 1;
+
+	if (data.err() || data.eos() || entry.offset > (uint32)data.size() || entry.size > (uint32)data.size() - entry.offset)
+		warning("TimArchive: entry %s runs past the end of %s", entry.name.c_str(), fileName.c_str());
+	else if (nameSize == kNameFieldSize || !_entries.contains(entry.name))
+		_entries[entry.name] = entry;
+
+	return true;
+}
+
+bool TimArchive::addVolume(const Common::Path &volumeName) {
+	Common::File data;
+	char magic[sizeof(kVolumeMagic)];
+
+	if (!data.open(volumeName) || data.read(magic, sizeof(magic)) != sizeof(magic)
+		|| memcmp(magic, kVolumeMagic, sizeof(magic))) {
+		warning("TimArchive::addVolume: no use in %s", volumeName.toString().c_str());
+		return false;
+	}
+
+	data.readUint16LE(); // version
+
+	const uint numEntries = data.readUint16LE();
+
+	data.skip(kVolumeUnusedSize);
+
+	Common::Array<uint32> offsets;
+
+	for (uint i = 0; i < numEntries; i++) {
+		data.readUint32LE(); // name hash
+		offsets.push_back(data.readUint32LE());
+	}
+
+	if (data.err() || data.eos()) {
+		warning("TimArchive::addVolume: the index of %s ends early", volumeName.toString().c_str());
+		return false;
+	}
+
+	_dataFiles.push_back(volumeName);
+
+	for (uint i = 0; i < numEntries; i++) {
+		if (!addEntry(data, offsets[i], kLongNameFieldSize))
+			return false;
+	}
+
+	return true;
 }
 
 const TimArchive::Entry *TimArchive::findEntry(const Common::Path &path) const {

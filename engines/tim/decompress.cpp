@@ -20,6 +20,7 @@
  */
 
 
+#include "common/endian.h"
 #include "common/scummsys.h"
 #include "common/util.h"
 
@@ -511,6 +512,61 @@ uint32 decompressLzw(byte *dest, uint32 destSize, const byte *src, uint32 srcSiz
 	LzwDecoder decoder(src, srcSize);
 
 	return decoder.decode(dest, destSize);
+}
+
+uint32 decompressLzss(byte *dest, uint32 destSize, const byte *src, uint32 srcSize) {
+	static const uint kLeastCopied = 3;
+
+	if (!srcSize || src[0] > 2)
+		return 0;
+
+	const uint countSize = 1 << src[0];
+	uint32 at = 1 + countSize;
+
+	if (srcSize < at)
+		return 0;
+
+	uint32 count = 0;
+
+	for (uint i = 0; i < countSize; i++)
+		count = count << 8 | src[1 + i];
+
+	const byte *const flags = src + at;
+	const uint32 flagsSize = count / 8 + (count % 8 ? 1 : 0);
+
+	if (flagsSize > srcSize - at)
+		return 0;
+
+	at += flagsSize;
+
+	uint32 done = 0;
+
+	for (uint32 i = 0; i < count && done < destSize; i++) {
+		if (!(flags[i / 8] & (0x80 >> (i % 8)))) {
+			if (at >= srcSize)
+				break;
+
+			dest[done++] = src[at++];
+			continue;
+		}
+
+		if (srcSize - at < 2)
+			break;
+
+		const uint16 copied = READ_BE_UINT16(src + at);
+		const uint32 back = (copied >> 6) + 1;
+
+		at += 2;
+
+		if (back > done)
+			break;
+
+		// What is copied can go on into what it has just put there.
+		for (uint k = (copied & 0x3f) + kLeastCopied; k && done < destSize; k--, done++)
+			dest[done] = dest[done - back];
+	}
+
+	return done;
 }
 
 } // End of namespace Tim

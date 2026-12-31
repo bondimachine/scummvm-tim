@@ -25,6 +25,8 @@
 
 #include "common/config-manager.h"
 #include "common/events.h"
+#include "common/file.h"
+#include "common/fs.h"
 #include "common/memstream.h"
 #include "common/savefile.h"
 #include "common/system.h"
@@ -97,7 +99,7 @@ bool LaterEngine::hasFeature(EngineFeature f) const {
 }
 
 bool LaterEngine::loadPalette() {
-	const bool full = _gameDescription->gameId == GID_TIM3;
+	const bool full = isForWindows();
 	Common::SeekableReadStream *const stream = _archive->createReadStreamForMember(Common::Path(full ? "TIM.PAL" : "TIM2.PAL"));
 	int transparent = -1;
 
@@ -125,10 +127,37 @@ bool LaterEngine::loadPalette() {
 	return ok;
 }
 
+bool LaterEngine::isForWindows() const {
+	return _gameDescription->gameId >= GID_TIM3;
+}
+
+bool LaterEngine::openArchive() {
+	if (_gameDescription->gameId != GID_CONTRAPTIONS)
+		return _archive->open(Common::Path("RESOURCE.MAP"));
+
+	static const char *const needed[] = {"System.tbv", "Levels.tbv", "Parts.tbv"};
+	static const char *const others[] = {"Interfaces.tbv", "Sounds.tbv", "Music.tbv", "Voice.tbv", "Intro.tbv"};
+
+	SearchMan.addSubDirectoryMatching(Common::FSNode(ConfMan.getPath("path")), "Files");
+
+	for (uint i = 0; i < ARRAYSIZE(needed); i++) {
+		if (!_archive->addVolume(Common::Path(needed[i])))
+			return false;
+	}
+
+	// Not everything has to be installed.
+	for (uint i = 0; i < ARRAYSIZE(others); i++) {
+		if (Common::File::exists(Common::Path(others[i])))
+			_archive->addVolume(Common::Path(others[i]));
+	}
+
+	return true;
+}
+
 bool LaterEngine::open() {
 	_archive = new TimArchive();
 
-	if (!_archive->open(Common::Path("RESOURCE.MAP"))) {
+	if (!openArchive()) {
 		delete _archive;
 		_archive = nullptr;
 		return false;
@@ -136,11 +165,17 @@ bool LaterEngine::open() {
 
 	SearchMan.add("tim-archive", _archive, 0, false);
 
-	if (!loadPalette() || !_kinds.load(*_archive, _gameDescription->gameId == GID_TIM3))
+	if (!loadPalette() || !_kinds.load(*_archive, isForWindows()))
 		return false;
 
 	_renderer = new Renderer(*_archive, _transparentColor);
 	_renderer->setOrigin(0, 0);
+	_renderer->setPalette(&_palette);
+
+	// What it has for its screens is nothing like that of the others.
+	if (_gameDescription->gameId == GID_CONTRAPTIONS)
+		return true;
+
 	_toolkit = new Toolkit(*_archive, *_renderer);
 	_tall = new TallScreen(_toolkit->touch(), kScreenWidth, kScreenHeight);
 
@@ -148,20 +183,24 @@ bool LaterEngine::open() {
 }
 
 Common::Error LaterEngine::run() {
-	initGraphics(kScreenWidth, kScreenHeight);
+	if (_gameDescription->gameId != GID_CONTRAPTIONS)
+		initGraphics(kScreenWidth, kScreenHeight);
 
 	if (!open())
 		return Common::Error(Common::kReadingFailed, "Could not read the game's files");
+
+	if (_gameDescription->gameId == GID_CONTRAPTIONS)
+		return Common::Error(Common::kUnsupportedGameidError, "There are no screens for it yet");
 
 	g_system->getPaletteManager()->setPalette(_palette);
 	_screen.create(kScreenWidth, kScreenHeight, Graphics::PixelFormat::createFormatCLUT8());
 	_shown.create(kScreenWidth, kScreenHeight, Graphics::PixelFormat::createFormatCLUT8());
 
 	// It can be played without a sound.
-	if (_gameDescription->gameId != GID_TIM3)
+	if (!isForWindows())
 		_sounds.open(*_archive, "TIM2.SX");
 
-	_sound.open(_gameDescription->gameId == GID_TIM3);
+	_sound.open(isForWindows());
 	syncSoundSettings();
 
 	loadPlayers();
@@ -538,7 +577,7 @@ void LaterEngine::playSound(uint id) {
 	if (rank < _noiseRank && _mixer->isSoundHandleActive(_noise))
 		return;
 
-	const bool wave = _gameDescription->gameId == GID_TIM3;
+	const bool wave = isForWindows();
 	Common::SeekableReadStream *const file = _archive->createReadStreamForMember(Common::Path(Common::String::format(wave ? "SX_%04u.WAV" : "SX_%04u.RAW", id)));
 	Audio::AudioStream *noise = nullptr;
 

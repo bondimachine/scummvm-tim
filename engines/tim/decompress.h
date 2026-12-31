@@ -59,6 +59,17 @@ uint32 decompressLzw(byte *dest, uint32 destSize, const byte *src, uint32 srcSiz
  */
 uint32 decompressLzHuf(byte *dest, uint32 destSize, const byte *src, uint32 srcSize);
 
+/**
+ * Decompress a block of Contraptions, whose method three is a plain LZSS.
+ *
+ * It starts with how many things there are to put out, in as many bytes as
+ * the first one says, and a bit for each: a byte, or two that have how far
+ * back to go in their upper ten bits and how much to copy in the other six.
+ *
+ * @returns the number of bytes actually produced.
+ */
+uint32 decompressLzss(byte *dest, uint32 destSize, const byte *src, uint32 srcSize);
+
 } // End of namespace Tim
 
 #endif

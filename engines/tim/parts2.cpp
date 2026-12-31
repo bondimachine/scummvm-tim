@@ -171,6 +171,31 @@ int LaterSimulation::sequenceAt(const Body *body) const {
 	return animation ? animation->sequenceAt(body->picture) : -1;
 }
 
+/** Where a belt goes around the parts that Contraptions has drawn anew. */
+static const struct {
+	uint16 type;
+	byte x;
+	byte turnedX;
+	byte y;
+	byte size;
+} kNewWheels[] = {
+	{0x0d, 0x10, 0x0f, 0x14, 7}, {0x0e, 0x0f, 0x0f, 0x10, 3}, {0x1a, 0x4a, 0x4a, 0x12, 7},
+	{0x1f, 0x29, 0x3c, 0x42, 7}, {0x28, 0x17, 0x1a, 0x1d, 3}, {0x32, 0x09, 0x38, 0x1d, 7},
+	{0x56, 0x06, 0x06, 0x07, 1}, {0x59, 0x2e, 0x23, 0x1e, 6}
+};
+
+void LaterSimulation::setUp(Body *body) {
+	(this->*routinesOf(body->type).setUp)(body);
+
+	for (uint i = 0; _renderer->isDrawnAnew() && i < ARRAYSIZE(kNewWheels); i++) {
+		if (kNewWheels[i].type == body->type) {
+			body->beltX = body->is(kBodyTurned) ? kNewWheels[i].turnedX : kNewWheels[i].x;
+			body->beltY = kNewWheels[i].y;
+			body->beltSize = kNewWheels[i].size;
+		}
+	}
+}
+
 int LaterSimulation::nthStart(const Body *body, int count, int from) const {
 	const Animation *const animation = _renderer->animationForPart(body->type);
 	int frame = from;
@@ -237,7 +262,7 @@ Body *LaterSimulation::create(uint16 type, int x, int y, bool loose) {
 
 	add(body, loose);
 	body->state |= kBodyTemporary;
-	(this->*routinesOf(type).setUp)(body);
+	setUp(body);
 	setPlace(body, x, y);
 	return body;
 }
@@ -1750,6 +1775,8 @@ bool LaterSimulation::givesLight(const Body *body) const {
 }
 
 void LaterSimulation::workSolarPanel(Body *body) {
+	static const int kStillPanels = 8;
+
 	body->looks |= kBodyWorked;
 
 	if ((_steps & 7) == 4) {
@@ -1762,6 +1789,21 @@ void LaterSimulation::workSolarPanel(Body *body) {
 		}
 
 		body->picture = (body->picture & ~4) | (body->run ? 4 : 0);
+	}
+
+	// Some of them shine as well.
+	if (startOf(body, -1) > kStillPanels) {
+		const int start = nthStart(body, plugsIn(body) + 1);
+		const int end = nthStart(body, plugsIn(body) + 2);
+
+		if (!body->run)
+			body->picture = plugsIn(body);
+		else if (body->picture1 < start || body->picture1 + 1 >= end)
+			body->picture = start;
+		else
+			body->picture = body->picture1 + 1;
+
+		place(body);
 	}
 
 	passPower(body);
@@ -2604,11 +2646,17 @@ void LaterSimulation::workExplosion(Body *body) {
 	if (body->picture != 1 || body->gone())
 		return;
 
-	body->picture = 0;
-	place(body);
+	// It reaches as far whatever size it is drawn.
+	const auto setReach = [&](int picture, int width, int height) {
+		body->picture = picture;
+		place(body);
+		body->width = width;
+		body->height = height;
+	};
+
+	setReach(0, 0x48, 0x42);
 	findNear(body, kAllOnes, -40, 0x14, -24, 8);
-	body->picture = 1;
-	place(body);
+	setReach(1, 0x85, 0x79);
 
 	for (Body *other = body->near, *next; other; other = next) {
 		next = other->near;
@@ -2665,6 +2713,8 @@ void LaterSimulation::workExplosion(Body *body) {
 			}
 		}
 	}
+
+	place(body);
 }
 
 /** Take out the bit of a wall that something blew up at. */

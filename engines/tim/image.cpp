@@ -21,6 +21,7 @@
 
 #include "common/debug.h"
 #include "common/endian.h"
+#include "common/memstream.h"
 #include "common/stream.h"
 #include "common/substream.h"
 #include "common/textconsole.h"
@@ -361,11 +362,240 @@ bool Bitmap::loadPlain(Common::SeekableReadStream &stream) {
 	return !stream.err();
 }
 
+/** The tags of the pictures of Contraptions. */
+static const uint32 kStretchesTag = MKTAG('C', 'P', 'L', ':');
+static const uint32 kBlocksTag = MKTAG('I', 'N', 'F', ':');
+static const uint32 kPaletteTag = MKTAG('P', 'A', 'L', ':');
+static const uint32 kMostUnpacked = 0x1000000;
+
+static const Graphics::PixelFormat trueColorFormat() {
+	return Graphics::PixelFormat::createFormatARGB32();
+}
+
+/** Turn one of five bits a colour into one of eight. */
+static uint32 fromHighColor(uint16 color, byte alpha) {
+	const byte r = (color >> 10) & 0x1f, g = (color >> 5) & 0x1f, b = color & 0x1f;
+
+	return trueColorFormat().ARGBToColor(alpha, r << 3 | r >> 2, g << 3 | g >> 2, b << 3 | b >> 2);
+}
+
+/** Read a block that says how it is packed, how much of it there is, and what it unpacks to. */
+static bool unpackBlock(Common::SeekableReadStream &stream, Common::Array<byte> &block) {
+	const byte method = stream.readByte() & 0x7f;
+	const uint32 size = stream.readUint32LE() - 4;
+	const uint32 unpackedSize = stream.readUint32LE();
+
+	if (stream.err() || stream.eos() || size > (uint32)(stream.size() - stream.pos()) || unpackedSize > kMostUnpacked)
+		return false;
+
+	block.resize(unpackedSize);
+
+	if (!method)
+		return size == unpackedSize && stream.read(block.data(), size) == size;
+
+	Common::Array<byte> packed;
+
+	packed.resize(size);
+
+	return method == 3 && stream.read(packed.data(), size) == size
+		&& decompressLzss(block.data(), unpackedSize, packed.data(), size) == unpackedSize;
+}
+
+/** Go to a chunk of a file of them, or say that there is none. */
+static bool findChunk(Common::SeekableReadStream &stream, uint32 tag) {
+	stream.seek(0);
+
+	while (stream.pos() + 8 <= stream.size()) {
+		const uint32 found = stream.readUint32BE();
+		const uint32 size = stream.readUint32LE();
+
+		if (found == tag)
+			return true;
+
+		if (size > (uint32)(stream.size() - stream.pos()))
+			break;
+
+		stream.skip(size);
+	}
+
+	return false;
+}
+
+/** Draw some of the stretches of a picture: those that are solid, or else those that are not. */
+static bool drawStretches(Graphics::Surface &surface, Common::SeekableReadStream &stream, bool solid) {
+	const uint32 count = stream.readUint32LE();
+
+	for (uint32 i = 0; i < count; i++) {
+		const uint y = stream.readUint16LE();
+		const uint from = stream.readUint16LE();
+		const uint to = stream.readUint16LE();
+
+		if (stream.err() || stream.eos() || from > to)
+			return false;
+
+		for (uint x = from; x <= to; x++) {
+			const uint16 color = stream.readUint16LE();
+			const byte alpha = solid ? 0xff : stream.readByte();
+
+			// The edge of a few of them goes past the side or the bottom.
+			if (x < (uint)surface.w && y < (uint)surface.h)
+				*(uint32 *)surface.getBasePtr(x, y) = fromHighColor(color, alpha);
+		}
+	}
+
+	return !stream.err() && !stream.eos();
+}
+
+bool Bitmap::loadStretches(Common::SeekableReadStream &stream) {
+	static const uint kSolidAt = 0x24;
+
+	Common::Array<uint32> offsets;
+
+	stream.readUint16LE(); // version
+	offsets.resize(stream.readUint16LE());
+	stream.readUint16LE(); // bits a pixel
+
+	for (uint i = 0; i < offsets.size(); i++)
+		offsets[i] = stream.readUint32LE();
+
+	for (uint i = 0; i < offsets.size(); i++) {
+		Common::Array<byte> block;
+
+		stream.seek(offsets[i]);
+		stream.readUint32LE(); // what it unpacks to, which is said again
+
+		if (!unpackBlock(stream, block) || block.size() < kSolidAt) {
+			warning("Bitmap::load: picture %d of %d does not unpack", i, offsets.size());
+			return false;
+		}
+
+		const uint32 width = READ_LE_UINT32(&block[12]);
+		const uint32 height = READ_LE_UINT32(&block[16]);
+		const uint32 edge = READ_LE_UINT32(&block[32]);
+
+		if (width > 4096 || height > 4096 || edge > block.size()) {
+			warning("Bitmap::load: picture %d of %d is not supported", i, offsets.size());
+			return false;
+		}
+
+		Graphics::Surface *const surface = new Graphics::Surface();
+		Common::MemoryReadStream pixels(block.data(), block.size());
+
+		_frames.push_back(surface);
+
+		if (!width || !height)
+			continue;
+
+		surface->create(width, height, trueColorFormat());
+		pixels.seek(kSolidAt);
+
+		bool ok = drawStretches(*surface, pixels, true);
+
+		if (ok && edge) {
+			pixels.seek(edge);
+			ok = drawStretches(*surface, pixels, false);
+		}
+
+		if (!ok) {
+			warning("Bitmap::load: picture %d of %d ends early", i, offsets.size());
+			return false;
+		}
+	}
+
+	return true;
+}
+
+bool Bitmap::loadBlocks(Common::SeekableReadStream &stream) {
+	Common::Array<uint32> offsets;
+	uint32 colors[256];
+
+	stream.readUint16LE(); // version
+	offsets.resize(stream.readUint16LE());
+
+	const uint bytes = stream.readUint16LE() / 8;
+
+	for (uint i = 0; i < offsets.size(); i++)
+		offsets[i] = stream.readUint32LE();
+
+	if (bytes != 1 && bytes != 2) {
+		warning("Bitmap::load: pictures of %d bytes a pixel are not supported", bytes);
+		return false;
+	}
+
+	if (bytes == 1) {
+		if (!findChunk(stream, kPaletteTag))
+			return false;
+
+		for (uint i = 0; i < ARRAYSIZE(colors); i++) {
+			const byte r = stream.readByte();
+			const byte g = stream.readByte();
+			const byte b = stream.readByte();
+
+			stream.readByte();
+			colors[i] = trueColorFormat().ARGBToColor(0xff, r, g, b);
+		}
+	}
+
+	for (uint i = 0; i < offsets.size(); i++) {
+		Common::Array<byte> block;
+
+		stream.seek(offsets[i]);
+
+		const uint width = stream.readUint16LE();
+		const uint height = stream.readUint16LE();
+
+		if (width > 4096 || height > 4096 || !unpackBlock(stream, block) || block.size() < width * height * bytes) {
+			warning("Bitmap::load: picture %d of %d does not unpack", i, offsets.size());
+			return false;
+		}
+
+		Graphics::Surface *const surface = new Graphics::Surface();
+
+		_frames.push_back(surface);
+
+		if (!width || !height)
+			continue;
+
+		surface->create(width, height, trueColorFormat());
+
+		// Rows are padded to four bytes, unless the block is too small for it.
+		const uint padded = (width * bytes + 3) & ~3;
+		const uint pitch = block.size() >= padded * height ? padded : width * bytes;
+
+		for (uint y = 0; y < height; y++) {
+			const byte *const from = &block[y * pitch];
+			uint32 *const line = (uint32 *)surface->getBasePtr(0, y);
+
+			for (uint x = 0; x < width; x++) {
+				if (bytes == 1) {
+					line[x] = colors[from[x]];
+				} else {
+					const uint16 color = READ_LE_UINT16(from + x * 2);
+
+					// Nothing is quite black but for what is not there.
+					line[x] = fromHighColor(color, color ? 0xff : 0);
+				}
+			}
+		}
+	}
+
+	return true;
+}
+
 bool Bitmap::load(Common::SeekableReadStream &stream, byte transparentColor) {
 	// What pictures of 256 colours have in place of their first chunk.
 	static const uint16 kPlain = 1000;
 
 	clear();
+
+	const uint32 tag = stream.readUint32BE();
+
+	if (tag == kStretchesTag || tag == kBlocksTag) {
+		stream.readUint32LE();
+		return tag == kStretchesTag ? loadStretches(stream) : loadBlocks(stream);
+	}
+
+	stream.seek(-4, SEEK_CUR);
 
 	uint32 bmpSize, infSize, scnSize, offSize;
 

@@ -55,6 +55,17 @@ namespace Tim {
  *   char[13] entry name, NUL padded
  *   uint32   size of the entry payload
  *   the payload follows immediately.
+ *
+ * Contraptions has volumes instead, which hold their own index:
+ *   char[9]  "TBVolume"
+ *   uint16   version
+ *   uint16   number of entries
+ *   uint32   not known
+ *   char[24] who made it, NUL padded
+ *   for each entry:
+ *     uint32 name hash
+ *     uint32 offset of the entry header
+ * The entries are the same but for the name, which is 24 long.
  */
 class TimArchive : public Common::Archive {
 public:
@@ -64,6 +75,9 @@ public:
 	/** Read RESOURCE.MAP and index the data files it references. */
 	bool open(const Common::Path &mapName);
 
+	/** Add all that is in a volume. What there already is by the same name stays. */
+	bool addVolume(const Common::Path &volumeName);
+
 	// Common::Archive
 	bool hasFile(const Common::Path &path) const override;
 	int listMembers(Common::ArchiveMemberList &list) const override;
@@ -71,6 +85,9 @@ public:
 	Common::SeekableReadStream *createReadStreamForMember(const Common::Path &path) const override;
 
 private:
+	/** Index what is at an offset of the data file that was added last. */
+	bool addEntry(Common::SeekableReadStream &data, uint32 headerOffset, uint nameSize);
+
 	struct Entry {
 		Common::String name;
 		uint dataFile;

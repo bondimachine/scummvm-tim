@@ -288,6 +288,7 @@ private:
 	void setUpGlove(Body *body);
 	void setUpRocket(Body *body);
 	void setUpScissors(Body *body);
+	void setUp(Body *body);
 	void setUpSolarPanel(Body *body);
 	void setUpWindmill(Body *body);
 	void setUpBare(Body *body);

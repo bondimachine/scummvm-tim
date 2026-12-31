@@ -32,6 +32,7 @@ static const uint32 kFilesChunk = MKTAG('T', 'A', 'G', ':');
 
 /** From this version on there is some more to say in a few places. */
 static const uint16 kLaterVersion = 0x3ea;
+static const uint16 kLatestVersion = 0x3ed;
 
 bool Animation::load(Common::SeekableReadStream &stream) {
 	_order.clear();
@@ -74,7 +75,7 @@ bool Animation::loadFrames(Common::SeekableReadStream &stream, uint32 size) {
 	stream.skip(6); // how much there is of steps, and the size of it all
 
 	if (version >= kLaterVersion)
-		stream.skip(6);
+		stream.skip(version >= kLatestVersion ? 8 : 6);
 
 	if (stream.pos() + numOrder * 2 + numFrames * 10 + numSequences * 4 > end)
 		return false;
@@ -161,6 +162,12 @@ bool Animation::loadSteps(Common::SeekableReadStream &stream, AnimationFrame &fr
 
 		case AnimationStep::kSound:
 			step.file = stream.readUint16LE();
+			break;
+
+		case AnimationStep::kLatestSound:
+			step.kind = AnimationStep::kSound;
+			step.file = stream.readUint16LE();
+			stream.skip(2); // always 0
 			break;
 
 		case AnimationStep::kLaterSound:

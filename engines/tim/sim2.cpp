@@ -46,6 +46,33 @@ static const int kLastRolling = 0x14;
 static const int kBoardWidth = 640;
 static const int kBoardHeight = 400;
 
+/**
+ * Where some sequences of the animations began when the puzzles were made.
+ *
+ * Goals go by the number of a picture. Contraptions has the puzzles of the
+ * games before it, but not as many pictures of these parts.
+ */
+static const struct {
+	uint16 type;
+	uint16 sequence;
+	uint16 start;
+} kFormerStarts[] = {
+	{0x0c, 10, 324}, {0x0c, 14, 314}, {0x0c, 13, 262}, {0x0c, 12, 245}, {0x0c, 11, 171},
+	{0x0c, 9, 170}, {0x0c, 5, 160}, {0x0c, 4, 149}, {0x0c, 6, 97}, {0x0c, 7, 75},
+	{0x0d, 13, 29},
+	{0x0f, 14, 299}, {0x0f, 9, 255}
+};
+
+/** What the picture that a goal has is by now. */
+static int pictureNow(const Animation *animation, uint16 type, int picture) {
+	for (uint i = 0; animation && i < ARRAYSIZE(kFormerStarts); i++) {
+		if (kFormerStarts[i].type == type && picture >= kFormerStarts[i].start)
+			return picture - kFormerStarts[i].start + animation->startOf(kFormerStarts[i].sequence);
+	}
+
+	return picture;
+}
+
 Rope::Rope() : owner(nullptr) {
 	for (int i = 0; i < 2; i++) {
 		end[i] = startEnd[i] = nullptr;
@@ -189,10 +216,32 @@ static bool isPictureSized(uint16 type) {
 	return type == 4 || type == kPulley || type == 0x39 || type == 0x3a || type == 0x47 || type == 0x58;
 }
 
+/**
+ * How large Mel is, for so many pictures at a time.
+ *
+ * It is what they were before Contraptions drew them smaller: that would
+ * have Mel fall off things or not reach them.
+ */
+static const struct {
+	byte count;
+	byte width;
+	byte height;
+} kMelSizes[] = {
+	{1, 24, 26}, {23, 16, 28}, {23, 17, 27}, {48, 16, 28}, {14, 16, 29}, {3, 17, 28}, {6, 19, 29},
+	{10, 17, 28}, {6, 16, 29}, {1, 24, 26}, {2, 24, 27}, {2, 32, 26}, {6, 24, 27}, {2, 32, 26},
+	{4, 24, 27}, {2, 24, 26}, {1, 32, 24}, {2, 24, 26}, {1, 32, 26}, {1, 32, 23}, {2, 24, 26},
+	{1, 24, 30}, {1, 16, 34}, {2, 24, 32}, {1, 16, 34}, {1, 24, 34}, {2, 24, 32}, {1, 48, 24},
+	{1, 56, 13}, {1, 24, 33}, {1, 16, 42}, {1, 24, 33}, {3, 24, 27}, {2, 24, 26}, {2, 32, 27},
+	{2, 24, 26}, {2, 24, 27}, {2, 24, 26}, {2, 32, 27}, {2, 24, 26}, {2, 24, 27}, {2, 24, 26},
+	{2, 32, 27}, {2, 24, 26}, {13, 16, 29}, {2, 32, 26}, {3, 32, 21}, {13, 24, 25}, {3, 32, 23},
+	{1, 40, 20}, {1, 40, 15}, {1, 40, 11}, {4, 40, 20}, {3, 40, 30}, {12, 40, 43}, {22, 40, 11}
+};
+
 void LaterSimulation::place(Body *body) const {
 	const Kind &kind = (*_kinds)[body->type];
 	const Animation *const animation = _renderer->animationForPart(body->type);
 	const AnimationFrame *const frame = animation ? animation->frame(animation->frameFor(body->picture)) : nullptr;
+	const AnimationFrame *const other = animation && body->type == kPartBox ? animation->frame(body->picture + kBoxKinds) : nullptr;
 
 	if (body->type == kBelt || body->type == kRope || body->type == kCable) {
 		body->width = body->height = body->turnWidth = body->turnHeight = 0;
@@ -204,6 +253,25 @@ void LaterSimulation::place(Body *body) const {
 		if (frame || !animation) {
 			body->width = frame ? frame->width : 0;
 			body->height = frame ? frame->height : 0;
+		}
+
+		if (body->type == kPartMel && _renderer->isDrawnAnew()) {
+			int picture = body->picture;
+
+			for (uint i = 0; i < ARRAYSIZE(kMelSizes); i++) {
+				body->width = kMelSizes[i].width;
+				body->height = kMelSizes[i].height;
+				picture -= kMelSizes[i].count;
+
+				if (picture < 0)
+					break;
+			}
+		}
+
+		// A box is as large as its two sides together.
+		if (frame && other) {
+			body->width = MAX(frame->x + frame->width, other->x + other->width) - MIN(frame->x, other->x);
+			body->height = MAX(frame->y + frame->height, other->y + other->height) - MIN(frame->y, other->y);
 		}
 
 		body->turnWidth = body->width;
@@ -363,6 +431,13 @@ void LaterSimulation::build(Renderer &renderer, Kinds &kinds, const Level &level
 		goal.body = bodies[from.part];
 		goal.from = from.from;
 		goal.to = from.to;
+
+		if (goal.body) {
+			const Animation *const animation = renderer.animationForPart(goal.body->type);
+
+			goal.from = pictureNow(animation, goal.body->type, from.from);
+			goal.to = pictureNow(animation, goal.body->type, from.to);
+		}
 		goal.count = from.count;
 		goal.x = from.x;
 		goal.y = from.y;
@@ -463,14 +538,14 @@ void LaterSimulation::reset() {
 			body->link[1] = body->startLink[1];
 		}
 
-		(this->*routinesOf(body->type).setUp)(body);
+		setUp(body);
 		body->startPicture = body->picture;
 	}
 
 	// Where the light goes hangs on how all the mirrors are.
 	for (Body *body = _fixed; body; body = body->next) {
 		if (!body->beam.empty())
-			(this->*routinesOf(body->type).setUp)(body);
+			setUp(body);
 	}
 
 	for (uint i = 0; i < _ropes.size(); i++) {

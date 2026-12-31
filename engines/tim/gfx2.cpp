@@ -66,7 +66,7 @@ const Animation *Renderer::animationForPart(uint16 type) {
 		return it->_value;
 
 	Animation *animation = nullptr;
-	const Common::String name = Common::String::format("PART%d.ANM", type);
+	const Common::String name = partFile(type, true);
 	Common::SeekableReadStream *stream = _archive.createReadStreamForMember(Common::Path(name));
 
 	if (stream) {
@@ -166,11 +166,11 @@ void Renderer::drawFrame(Graphics::Surface &dest, const Animation &animation, ui
 			const int top = y + (flipVert ? height - above - step.y2 : above);
 			const Common::Rect box(left, top, left + step.x2, top + step.y2);
 
-			dest.fillRect(box, step.color);
-			dest.frameRect(box, step.borderColor);
+			dest.fillRect(box, color(dest, step.color));
+			dest.frameRect(box, color(dest, step.borderColor));
 		} else if (step.kind == AnimationStep::kLine) {
 			dest.drawLine(x + frame->x + step.x, y + frame->y + step.y, x + frame->x + step.x2, y + frame->y + step.y2,
-						  step.color);
+						  color(dest, step.color));
 		}
 	}
 }
@@ -288,14 +288,14 @@ void Renderer::drawAnimatedPart(Graphics::Surface &dest, const Part &part, int o
 	const Common::Rect shown = place.findIntersectingRect(Common::Rect(dest.w, dest.h));
 
 	if (part.type == kPartBackgroundColor) {
-		const byte color = part.behavior & 0x0f;
-		const byte other = (part.behavior >> 4) & 0x0f;
+		const byte index = part.behavior & 0x0f;
+		const byte otherIndex = (part.behavior >> 4) & 0x0f;
+		const uint32 one = color(dest, index);
+		const uint32 other = color(dest, otherIndex);
 
 		for (int y = shown.top; y < shown.bottom; y++) {
-			byte *const line = (byte *)dest.getBasePtr(0, y);
-
 			for (int x = shown.left; x < shown.right; x++)
-				line[x] = other && !((x + y) & 1) ? other : color;
+				dest.setPixel(x, y, otherIndex && !((x + y) & 1) ? other : one);
 		}
 
 		return;
@@ -334,6 +334,29 @@ void Renderer::drawAnimatedPart(Graphics::Surface &dest, const Part &part, int o
 
 	drawFrame(dest, *animation, index, place.left, place.top, part.width2, part.height2,
 			  part.flipHoriz(), part.flipVert(), only);
+}
+
+/** What is in a box is between its two sides. */
+void Renderer::drawBoxSide(Graphics::Surface &dest, const Part &part, bool near) {
+	const Animation *const animation = animationForPart(part.type);
+	Part side = part;
+
+	if (!animation)
+		return;
+
+	// Either all of them have the far side as well, after the near ones, or it
+	// is the near side that comes after, and the last of them is closed.
+	if (animation->frameCount() >= 2 * kBoxKinds) {
+		if (!near)
+			side.appearance += kBoxKinds;
+	} else if (part.appearance == kBoxKinds - 1) {
+		if (!near)
+			return;
+	} else if (near) {
+		side.appearance += kBoxKinds;
+	}
+
+	drawAnimatedPart(dest, side);
 }
 
 /** How far forward a part is shown, from the back. */
@@ -394,7 +417,7 @@ static Depth depthOf(const Part &part) {
 
 void Renderer::drawAnimatedParts(Graphics::Surface &dest, const Common::Array<Part> &parts,
 		const Common::Array<LightRun> *lights) {
-	const Bitmap *const knot = bitmapNamed("PART10.BMP");
+	const Bitmap *const knot = bitmapNamed(partFile(kPartRope, false));
 
 	_animated = true;
 
@@ -425,13 +448,17 @@ void Renderer::drawAnimatedParts(Graphics::Surface &dest, const Common::Array<Pa
 			if (parts[order[i]].type == kPartBirdcage)
 				continue;
 
-			drawAnimatedPart(dest, parts[order[i]]);
+			if (parts[order[i]].type == kPartBox)
+				drawBoxSide(dest, parts[order[i]], false);
+			else
+				drawAnimatedPart(dest, parts[order[i]]);
 
 			for (uint j = 0; lights && j < lights->size(); j++) {
 				const LightRun &light = (*lights)[j];
 
 				for (uint k = 1; k < light.points.size() && light.part == order[i]; k++)
-					dest.drawLine(light.points[k - 1].x, light.points[k - 1].y, light.points[k].x, light.points[k].y, light.color);
+					dest.drawLine(light.points[k - 1].x, light.points[k - 1].y, light.points[k].x, light.points[k].y,
+								  color(dest, light.color));
 			}
 		}
 
@@ -444,6 +471,11 @@ void Renderer::drawAnimatedParts(Graphics::Surface &dest, const Common::Array<Pa
 			if (parts[i].placement != kPlacementBin)
 				drawJoints(dest, parts, parts[i]);
 		}
+	}
+
+	for (int i = (int)parts.size() - 1; i >= 0; i--) {
+		if (parts[i].type == kPartBox && parts[i].placement != kPlacementBin)
+			drawBoxSide(dest, parts[i], true);
 	}
 
 	drawLinks(dest, parts, knot ? knot->frame(0) : nullptr);

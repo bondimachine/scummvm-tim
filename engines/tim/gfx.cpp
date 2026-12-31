@@ -24,6 +24,7 @@
 #include "tim/detection.h"
 #include "common/stream.h"
 #include "common/textconsole.h"
+#include "graphics/palette.h"
 #include "graphics/surface.h"
 
 #include "tim/anm.h"
@@ -63,7 +64,7 @@ static const int kShrunkWidth = 256;
 static const int kShrunkFrom = 560;
 
 Renderer::Renderer(TimArchive &archive, byte transparentColor) :
-		_archive(archive), _transparentColor(transparentColor), _originX(8), _originY(8), _shrunk(false), _animated(false) {
+		_archive(archive), _transparentColor(transparentColor), _palette(nullptr), _originX(8), _originY(8), _shrunk(false), _animated(false) {
 }
 
 Renderer::~Renderer() {
@@ -82,6 +83,31 @@ void Renderer::setOrigin(int x, int y) {
 	_originY = y;
 }
 
+uint32 Renderer::color(const Graphics::Surface &dest, byte index) const {
+	if (dest.format.bytesPerPixel == 1 || !_palette)
+		return index;
+
+	byte r = 0, g = 0, b = 0;
+
+	if (index < _palette->size())
+		_palette->get(index, r, g, b);
+
+	return dest.format.RGBToColor(r, g, b);
+}
+
+Common::String Renderer::partFile(uint16 type, bool animation) const {
+	const Common::String name = Common::String::format("PART%d.%s", type, animation ? "TBA" : "TBB");
+
+	if (_archive.hasFile(Common::Path(name)))
+		return name;
+
+	return Common::String::format("PART%d.%s", type, animation ? "ANM" : "BMP");
+}
+
+bool Renderer::isDrawnAnew() const {
+	return partFile(kPartBowlingBall, true).hasSuffix(".TBA");
+}
+
 const Bitmap *Renderer::bitmapForPart(uint16 type) {
 	Common::HashMap<uint16, Bitmap *>::iterator it = _bitmaps.find(type);
 
@@ -90,7 +116,7 @@ const Bitmap *Renderer::bitmapForPart(uint16 type) {
 
 	// Cache the failure as well, so a missing file is only reported once.
 	Bitmap *bitmap = nullptr;
-	const Common::String name = Common::String::format("PART%d.BMP", type);
+	const Common::String name = partFile(type, false);
 	Common::SeekableReadStream *stream = _archive.createReadStreamForMember(Common::Path(name));
 
 	if (!stream) {
@@ -162,8 +188,46 @@ void Renderer::blitShrunk(Graphics::Surface &dest, const Graphics::Surface &src,
 	}
 }
 
+void Renderer::blitBlended(Graphics::Surface &dest, const Graphics::Surface &src, int x, int y,
+						   bool flipHoriz, bool flipVert) const {
+	const int fromX = MAX(0, -x), toX = MIN<int>(src.w, dest.w - x);
+	const int fromY = MAX(0, -y), toY = MIN<int>(src.h, dest.h - y);
+
+	for (int row = fromY; row < toY; row++) {
+		const uint32 *const srcLine = (const uint32 *)src.getBasePtr(0, flipVert ? src.h - 1 - row : row);
+		uint32 *const destLine = (uint32 *)dest.getBasePtr(0, y + row);
+
+		for (int column = fromX; column < toX; column++) {
+			byte a, r, g, b;
+
+			src.format.colorToARGB(srcLine[flipHoriz ? src.w - 1 - column : column], a, r, g, b);
+
+			if (!a)
+				continue;
+
+			uint32 &pixel = destLine[x + column];
+
+			if (a != 0xff) {
+				byte behindR, behindG, behindB;
+
+				dest.format.colorToRGB(pixel, behindR, behindG, behindB);
+				r = (r * a + behindR * (0xff - a)) / 0xff;
+				g = (g * a + behindG * (0xff - a)) / 0xff;
+				b = (b * a + behindB * (0xff - a)) / 0xff;
+			}
+
+			pixel = dest.format.RGBToColor(r, g, b);
+		}
+	}
+}
+
 void Renderer::blit(Graphics::Surface &dest, const Graphics::Surface &src, int x, int y,
 					bool flipHoriz, bool flipVert) const {
+	if (src.format.bytesPerPixel == 4 && dest.format.bytesPerPixel == 4) {
+		blitBlended(dest, src, x, y, flipHoriz, flipVert);
+		return;
+	}
+
 	if (_shrunk) {
 		blitShrunk(dest, src, x, y, flipHoriz, flipVert);
 		return;
@@ -372,7 +436,7 @@ void Renderer::ropeAnchor(const Part &part, int &x, int &y, uint slot) {
  * It is made of stretches across, or down if it is steep, that each begin
  * where the one before ended, so that it never goes from corner to corner.
  */
-static void drawLine(Graphics::Surface &dest, int x1, int y1, int x2, int y2, byte color) {
+static void drawLine(Graphics::Surface &dest, int x1, int y1, int x2, int y2, uint32 color) {
 	if (x1 > x2) {
 		SWAP(x1, x2);
 		SWAP(y1, y2);
@@ -411,7 +475,7 @@ static void drawLine(Graphics::Surface &dest, int x1, int y1, int x2, int y2, by
 
 void Renderer::drawStretch(Graphics::Surface &dest, int x1, int y1, int x2, int y2, const byte *colors) const {
 	if (!_animated) {
-		drawLine(dest, x1, y1, x2, y2, kRopeColor);
+		drawLine(dest, x1, y1, x2, y2, color(dest, kRopeColor));
 		return;
 	}
 
@@ -420,9 +484,9 @@ void Renderer::drawStretch(Graphics::Surface &dest, int x1, int y1, int x2, int 
 	const int aside = steep ? 1 : 0;
 	const int down = steep ? 0 : 1;
 
-	drawLine(dest, x1 - aside, y1 - down, x2 - aside, y2 - down, colors[0]);
-	drawLine(dest, x1 + aside, y1 + down, x2 + aside, y2 + down, colors[2]);
-	drawLine(dest, x1, y1, x2, y2, colors[1]);
+	drawLine(dest, x1 - aside, y1 - down, x2 - aside, y2 - down, color(dest, colors[0]));
+	drawLine(dest, x1 + aside, y1 + down, x2 + aside, y2 + down, color(dest, colors[2]));
+	drawLine(dest, x1, y1, x2, y2, color(dest, colors[1]));
 }
 
 void Renderer::drawRope(Graphics::Surface &dest, const RopeRun &run, const Graphics::Surface *knot) const {
@@ -485,10 +549,10 @@ void Renderer::drawThickBelt(Graphics::Surface &dest, const Part &from, const Pa
 void Renderer::drawLinks(Graphics::Surface &dest, const Common::Array<Part> &parts,
 						 const Graphics::Surface *knot, const Common::Array<RopeRun> *ropes) {
 	const auto belt = [&](int fromX, int fromY, int toX, int toY) {
-		drawLine(dest, shownAt(fromX), shownAt(fromY), shownAt(toX), shownAt(toY), kBeltColor);
+		drawLine(dest, shownAt(fromX), shownAt(fromY), shownAt(toX), shownAt(toY), color(dest, kBeltColor));
 	};
 
-	const Bitmap *const cableEnds = _animated ? bitmapNamed("PART76.BMP") : nullptr;
+	const Bitmap *const cableEnds = _animated ? bitmapNamed(partFile(kPartSteelCable, false)) : nullptr;
 	const Graphics::Surface *const cableKnot = cableEnds ? cableEnds->frame(0) : nullptr;
 
 	for (uint i = 0; i < parts.size(); i++) {

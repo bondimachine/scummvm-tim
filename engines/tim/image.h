@@ -56,6 +56,10 @@ bool decodeScn(Graphics::Surface &surface, Common::SeekableReadStream &stream);
  *   "INF:" size, then uint16 count, count widths, count heights
  *   "SCN:" size, then the encoded pixels of every sub-image back to back
  *   "OFF:" size, then one uint32 per sub-image, its offset into the SCN chunk
+ *
+ * Contraptions has its pictures in thousands of colours, and these come out
+ * with 32 bits a pixel. Those of the parts are kept as the stretches that they
+ * cover, and have an edge that what is behind shows through.
  */
 class Bitmap {
 public:
@@ -75,6 +79,8 @@ private:
 
 	/** Read the packed form some of the interface artwork is kept in. */
 	bool loadPlain(Common::SeekableReadStream &stream);
+	bool loadStretches(Common::SeekableReadStream &stream);
+	bool loadBlocks(Common::SeekableReadStream &stream);
 	bool loadBinChunk(Common::SeekableReadStream &stream, uint32 size,
 					  const Common::Array<uint16> &widths,
 					  const Common::Array<uint16> &heights, byte transparentColor);
