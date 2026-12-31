@@ -25,16 +25,18 @@
 #include "common/array.h"
 #include "common/rect.h"
 
+#include "tim/touch.h"
 #include "tim/workbench.h"
 
 namespace Tim {
-
-class Touch;
 
 /**
  * What the player has in their hands, and what they have picked out on the
  * board, in any of the games. Things are carried by dragging them, or else
  * by taking them with a click and letting go of them with another.
+ *
+ * A finger only does the latter with what comes out of the bin. On the board
+ * it picks out what it taps, and moves what it drags.
  */
 class Hands {
 public:
@@ -52,7 +54,8 @@ public:
 		kDropped, ///< it is on the board
 		kHooked,  ///< there is one end of it, or some more, on something
 		kBlocked, ///< it cannot be there
-		kGone     ///< it is back in the bin
+		kGone,    ///< it is back in the bin
+		kReturned ///< it is where it was on the board
 	};
 
 	Hands(Workbench &bench, const Touch &touch);
@@ -66,6 +69,9 @@ public:
 	Holding holding() const { return _holding; }
 	bool isEmpty() const { return _holding == kNothing; }
 	int held() const { return _held; }
+
+	/** Whether it is a finger that has it, or it waits for one to say where it goes. */
+	bool isWaiting() const { return isByFinger() && _holding != kNothing && !_dragging; }
 
 	/** Whether it has just come out of the bin. */
 	bool isNew() const { return _isNew; }
@@ -87,6 +93,12 @@ public:
 
 	/** The pointer is somewhere else, or what is held has changed. */
 	void move(const Common::Point &mouse, bool outside);
+
+	/**
+	 * A finger is down again, with something in hand from before. It is still
+	 * to be moved there if it did nothing.
+	 */
+	Outcome touchAgain(const Common::Point &mouse, bool outside);
 
 	/** Something was pressed with that in hand. */
 	Outcome press(const Common::Point &mouse);
@@ -117,6 +129,9 @@ private:
 	void holdLink(uint part, const Common::Point &mouse, bool outside);
 	void letGo();
 	Outcome drop(const Common::Point &mouse);
+	/** A tour has a pointer of its own, whatever there is to press. */
+	bool isByFinger() const { return _touch && _mayDrag; }
+	Outcome comeBack();
 	Outcome linkTo(const Common::Point &mouse);
 
 	Workbench &_bench;
@@ -135,6 +150,7 @@ private:
 	ToolKind _side;
 	Common::Point _pressedAt;
 	bool _dragging; ///< the button has not been let go of since it was taken
+	bool _tapped; ///< it was taken without going anywhere with it, by a finger
 	bool _outside;
 	bool _fits;
 

@@ -53,7 +53,7 @@ static const float kAsItWas = 0.07f;
 
 TallScreen::TallScreen(Touch &touch, int width, int height, const Graphics::PixelFormat &format) : _touch(touch), _fullWidth(width), _fullHeight(height), _format(format),
 	_width(width), _height(height), _density(1), _nextBackdrop(nullptr), _backdrop(nullptr), _nextFixed(0), _nextWidth(kWidth), _below(0), _zoom(1), _left(0), _top(0), _wasTall(false), _pinchTime(0),
-	_lastTime(0), _down(false), _sliding(false) {
+	_lastTime(0), _down(false), _downOnBoard(false), _moved(false), _sliding(false) {
 }
 
 TallScreen::~TallScreen() {
@@ -624,7 +624,8 @@ bool TallScreen::translate(Common::Event &event, bool carrying) {
 	const Common::Point at(event.mouse.x / _density, event.mouse.y / _density);
 
 	if (isPinch) {
-		if (!_board.isEmpty() && !carrying)
+		// What only waits for a finger to say where it goes is not in the way.
+		if (!_board.isEmpty() && !(carrying && _down))
 			pinch(at, event.pinch / 1000.0f);
 
 		return false;
@@ -636,6 +637,11 @@ bool TallScreen::translate(Common::Event &event, bool carrying) {
 
 	_last = at;
 	_lastTime = now;
+
+	if (isDown) {
+		_downOnBoard = !_board.isEmpty() && _view.contains(at);
+		_moved = false;
+	}
 
 	if (!_board.isEmpty() && (_wasTall || isPart())) {
 		const Common::Rect all = bar();
@@ -655,8 +661,11 @@ bool TallScreen::translate(Common::Event &event, bool carrying) {
 		}
 
 		// Nothing goes along with the finger, so the board does.
-		if (isMove && !_down && !carrying && _view.contains(at)) {
-			if (same && _view.contains(last))
+		if (isMove && (!_down || _downOnBoard) && !carrying && _view.contains(at)) {
+			_moved = true;
+
+			// While it is down it is the same one, however fast it goes.
+			if ((same || _down) && _view.contains(last))
 				scrollTo(_left - (at.x - last.x) / zoom(), _top - (at.y - last.y) / zoom());
 
 			return false;
@@ -678,7 +687,8 @@ bool TallScreen::translate(Common::Event &event, bool carrying) {
 
 bool TallScreen::carry(Common::Point &mouse) {
 	// A finger that is not there any more does not take it any further.
-	if (_board.isEmpty() || !_view.contains(_last) || (!_down && g_system->getMillis() - _lastTime > kSameFinger))
+	// Nor do two of them.
+	if (_board.isEmpty() || !_view.contains(_last) || (!_down && _lastTime == _pinchTime) || (!_down && g_system->getMillis() - _lastTime > kSameFinger))
 		return false;
 
 	const Common::Rect was = _from;

@@ -97,7 +97,7 @@ TimEngine::TimEngine(OSystem *syst, const TimGameDescription *gameDesc) :
 		_score(0), _heldSteps(0), _frame(0), _nextTick(0), _listTop(0), _listPick(0), _saving(false),
 		_scene(kSceneMaker), _sceneStep(0), _creditsMusic(0), _sceneLevel(nullptr), _makerArt(nullptr), _corners(nullptr),
 		_bench(nullptr), _hands(nullptr), _binTop(0),
-		_pointer(kFramePointer), _mode(kModeBuild), _heldButton(kButtonNone), _quit(false) {
+		_pointer(kFramePointer), _mode(kModeBuild), _heldButton(kButtonNone), _pressedPart(-1), _takenSlot(-1), _stopsOnUp(false), _quit(false) {
 }
 
 TimEngine::~TimEngine() {
@@ -457,9 +457,6 @@ void TimEngine::enterFreeform() {
 	openPanel();
 }
 
-/** How far below the pointer the picture of what is in hand is carried. */
-static const int kHeldLinkOffset = 6;
-
 /** The picture the game uses for each of the tools. */
 static uint toolFrame(ToolKind tool) {
 	switch (tool) {
@@ -498,6 +495,14 @@ void TimEngine::hover() {
 	if (!_hands->isEmpty())
 		return;
 
+	// A finger is not anywhere unless it is down.
+	if (_touch && _mode == kModeBuild && _view == kViewBoard && _dialog.kind == kDialogNone)
+		return;
+
+	pick();
+}
+
+void TimEngine::pick() {
 	// Only what the player put down can be fiddled with.
 	if (_mode != kModeBuild || _view != kViewBoard || _dialog.kind != kDialogNone || isOverBin() || _mouse.y >= kPlayfieldHeight) {
 		_hands->choose(-1);
@@ -521,7 +526,7 @@ void TimEngine::hover() {
 	if (part < 0 && _hands->chosen() >= 0 && _hands->toolAt(_mouse.x, _mouse.y))
 		return;
 
-	_hands->choose(part < 0 ? _bench->partWithToolAt(_mouse.x, _mouse.y) : part);
+	_hands->choose(part < 0 && !_touch ? _bench->partWithToolAt(_mouse.x, _mouse.y) : part);
 }
 
 void TimEngine::turnChosen(bool over) {
@@ -549,6 +554,41 @@ void TimEngine::useTool(ToolKind tool) {
 		_bench->setLocked(part, tool == kToolLock);
 }
 
+void TimEngine::dragPressed() {
+	if (_pressedPart < 0 || !_touch.hasMoved(_pressedAt, _mouse, 0))
+		return;
+
+	const uint part = _pressedPart;
+
+	_pressedPart = -1;
+
+	if (_bench->parts()[part].isLink())
+		_hands->takeOff(part, _bench->pickedEnd(), _pressedAt, false);
+	else
+		_hands->pickUp(part, _pressedAt, false);
+}
+
+/** A finger is down with something in hand from before. Whether that is all it is for. */
+bool TimEngine::handleTouchAgain() {
+	const int slot = isOverBin() && _mouse.y < kBoardHeight ? slotAtBinPosition(_mouse.y) : -1;
+
+	if (_hands->touchAgain(_mouse, isOverBin()) == Hands::kDidNothing) {
+		// It lets go of a part where it is lifted, and not where it comes down.
+		if (_hands->holding() != Hands::kPart)
+			return false;
+
+		_hands->move(_mouse, isOverBin());
+		return true;
+	}
+
+	if (slot >= 0 && slot != _takenSlot) {
+		_takenSlot = slot;
+		_hands->take(slot, -1, _mouse, true);
+	}
+
+	return slot >= 0 || !isOverBin();
+}
+
 void TimEngine::handleBoardClick() {
 	// A click anywhere while the machine runs stops it, the way the game does it.
 	if (_mode == kModePaused) {
@@ -557,7 +597,13 @@ void TimEngine::handleBoardClick() {
 	}
 
 	if (_mode != kModeBuild) {
-		stopMachine();
+		// A finger may look at another part of the board meanwhile.
+		_stopsOnUp = _touch && !isOverBin();
+		_pressedAt = _mouse;
+
+		if (!_stopsOnUp)
+			stopMachine();
+
 		return;
 	}
 
@@ -569,25 +615,38 @@ void TimEngine::handleBoardClick() {
 	if (isOverBin()) {
 		const int slot = _mouse.y < kBoardHeight ? slotAtBinPosition(_mouse.y) : -1;
 
-		if (slot >= 0)
+		if (slot >= 0) {
+			_takenSlot = slot;
 			_hands->take(slot, -1, _mouse, true);
+		} else if (_touch) {
+			_hands->choose(-1);
+		}
 
 		return;
 	}
 
 	// With a finger only the tools that can be seen are there to be used, but
 	// it need not be right on them.
-	const int shown = _hands->chosen();
-	const BoardTool *tool = _touch ? _hands->toolAt(_mouse.x, _mouse.y) : nullptr;
-
-	if (!tool) {
-		hover();
-		tool = _hands->toolAt(_mouse.x, _mouse.y);
-
-		if (_touch && tool && _hands->chosen() != shown)
+	if (_touch) {
+		if (const BoardTool *const tool = _hands->toolAt(_mouse.x, _mouse.y)) {
+			useTool(tool->kind);
 			return;
+		}
+
+		pick();
+
+		// It is only picked out, unless the finger goes somewhere with it.
+		if (_hands->chosen() >= 0 && !_bench->isLocked(_hands->chosen())) {
+			_pressedPart = _hands->chosen();
+			_pressedAt = _mouse;
+		}
+
+		return;
 	}
 
+	hover();
+
+	const BoardTool *const tool = _hands->toolAt(_mouse.x, _mouse.y);
 	const int chosen = _hands->chosen();
 
 	if (tool)
@@ -775,11 +834,6 @@ void TimEngine::drawHeld() {
 	}
 }
 
-void TimEngine::drawHeldIcon() {
-	if (const Graphics::Surface *const icon = _icons->frame(_bench->parts()[_hands->held()].type))
-		_renderer->blit(_screen, *icon, _mouse.x + kHeldLinkOffset, _mouse.y + kHeldLinkOffset);
-}
-
 void TimEngine::drawPendingLink(const Part &link) {
 	// Either a new one whose first end is somewhere already, or one that has
 	// been taken off at one end. It trails from what it is still hooked on.
@@ -920,7 +974,7 @@ void TimEngine::redraw() {
 		drawScores();
 
 		// Likewise what is on its way back to the drawer.
-		if (_view == kViewBoard && !_hands->isEmpty() && _hands->isOutside() && !_hands->isNew())
+		if (_view == kViewBoard && !_hands->isEmpty() && _hands->isOutside() && (!_hands->isNew() || _touch))
 			drawHeldIcon();
 
 		if (_view == kViewPanel)
@@ -952,8 +1006,11 @@ void TimEngine::handleEvent(const Common::Event &event) {
 
 		if ((_heldButton == kButtonGravity || _heldButton == kButtonAir) && _freeform)
 			moveSlider(_heldButton);
-		else if (_view == kViewBoard && _dialog.kind == kDialogNone)
+		else if (_view == kViewBoard && _dialog.kind == kDialogNone) {
+			dragPressed();
 			_hands->move(_mouse, isOverBin());
+		}
+
 		break;
 
 	case Common::EVENT_LBUTTONDOWN: {
@@ -970,6 +1027,11 @@ void TimEngine::handleEvent(const Common::Event &event) {
 
 		_mouse = event.mouse;
 		_hands->setDragging((bool)_touch);
+		_pressedPart = -1;
+		_stopsOnUp = false;
+
+		if (_touch && !_hands->isEmpty() && _view == kViewBoard && _dialog.kind == kDialogNone && handleTouchAgain())
+			break;
 
 		if (moved && _view == kViewBoard && _dialog.kind == kDialogNone)
 			_hands->move(_mouse, isOverBin());
@@ -1020,10 +1082,20 @@ void TimEngine::handleEvent(const Common::Event &event) {
 
 			_heldButton = kButtonNone;
 			pressButton(button);
-		} else if (_hands->release(_mouse)) {
-			// Dragged there in one go, instead of the two clicks of the original.
-			_hands->move(_mouse, isOverBin());
-			_hands->press(_mouse);
+		} else if (_stopsOnUp) {
+			_stopsOnUp = false;
+
+			if (_mode == kModeRun && !_tall.wasMoved() && !_touch.hasMoved(_pressedAt, _mouse, 0))
+				stopMachine();
+		} else {
+			dragPressed();
+			_pressedPart = -1;
+
+			if (_hands->release(_mouse)) {
+				// Dragged there in one go, instead of the two clicks of the original.
+				_hands->move(_mouse, isOverBin());
+				_hands->press(_mouse);
+			}
 		}
 
 		break;
@@ -1153,7 +1225,7 @@ Common::Error TimEngine::run() {
 		Common::Event event;
 
 		while (g_system->getEventManager()->pollEvent(event)) {
-			if (_tall.translate(event, !_hands->isEmpty()))
+			if (_tall.translate(event, !_hands->isEmpty() || _pressedPart >= 0))
 				handleEvent(event);
 		}
 

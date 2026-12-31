@@ -77,6 +77,7 @@ private:
 	static const int kSettings = 4;
 
 	bool _pinch;
+	bool _drag;
 	bool _changed[kSettings];
 	Common::String _previous[kSettings];
 };

@@ -85,6 +85,7 @@ private:
 
 	/** Put it all one below the other, for a screen that is held upright. */
 	void layOutTall(bool running = false);
+	int addTallSorts(int y);
 	int addTallGoal(const Common::String &text, bool cursor, int y, int left = 0);
 	void drawHints();
 	void drawIcon(uint16 type, int x, int y);
@@ -108,7 +109,9 @@ private:
 	void pressPanel(uint16 id);
 	void pickFromBin(uint entry);
 	void takeAnother(uint16 type, int like = -1);
-	void pickUp(uint part);
+	void pickUp(uint part, const Common::Point &from);
+	void takeOff(uint link, uint end, const Common::Point &from);
+	void drawTaken();
 
 	/** Let the player know what became of what was in their hands. */
 	void seeTo(Hands::Outcome outcome);
@@ -178,6 +181,7 @@ private:
 	Interface _panelUi;
 	Interface _goalUi;
 	bool _tallBin; ///< the parts are for a screen that is held upright
+	Graphics::Surface _tallSorts[kSortCount]; ///< what the parts are sorted by, each with its name
 	Graphics::Surface _tallGoal; ///< what the puzzle is about, in lines that are not as wide
 	bool _panelOpen;
 	uint _goalLine; ///< the first one that shows, where they do not all fit
@@ -210,6 +214,9 @@ private:
 	// What is being done.
 	Common::Point _grab;
 	Common::Point _pressedAt;
+	int _pressedPart; ///< what a finger is on, and takes along if it goes anywhere, or -1
+	int _pressedEnd;  ///< likewise, which end of a belt or rope, or -1
+	int _turnBefore;  ///< what _turnPart was before the last one was taken
 	uint _ticks;
 	uint16 _button;
 	bool _buttonHeld;

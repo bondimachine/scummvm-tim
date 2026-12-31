@@ -87,6 +87,9 @@ static const int kBinWidth = 56;
 static const int kBinTop = 100;
 static const int kBinRowHeight = 52;
 static const int kBinIconHeight = 42;
+
+/** How far below the pointer the picture of what is in hand is carried. */
+static const int kHeldLinkOffset = 6;
 static const int kLowestCount = 353;
 
 /** The wheels that show the points, which are as wide as the pictures. */
@@ -879,6 +882,47 @@ void TimEngine::drawPartsBin() {
 		_panels->text(count, x - 2, y + 1, kColorBlack);
 		_panels->text(count, x - 1, y, kColorYellow);
 	}
+}
+
+void TimEngine::drawHeldIcon() {
+	static const int kRoom = 2;
+
+	const Graphics::Surface *const icon = _icons->frame(_bench->parts()[_hands->held()].type);
+
+	if (icon && _touch && _hands->isOutside()) {
+		// There is no pointer to say what was taken out of the bin, so it is
+		// marked there until a finger says where it goes.
+		Common::Rect box(icon->w, icon->h);
+		Common::Array<BinEntry> kinds;
+		int x = _mouse.x;
+		int y = _mouse.y;
+
+		if (_hands->isWaiting())
+			_bench->listBin(kinds);
+
+		// The last one is not there any more, so it stays where it was pressed.
+		for (uint row = 0; row < kBinRows && _binTop + row < kinds.size(); row++) {
+			if ((int)kinds[_binTop + row].type == _takenSlot) {
+				x = kBinX + kBinWidth / 2;
+				y = kBinTop + row * kBinRowHeight + kBinIconHeight / 2;
+			}
+		}
+
+		box.translate(x - icon->w / 2, y - icon->h / 2);
+
+		const Common::Point at(box.left, box.top);
+
+		box.grow(kRoom);
+		box.clip(Common::Rect(_screen.w, _screen.h));
+
+		if (_hands->isWaiting() && !box.isEmpty()) {
+			_screen.fillRect(box, kColorYellow);
+			_screen.frameRect(box, kColorBlack);
+		}
+
+		_renderer->blit(_screen, *icon, at.x, at.y);
+	} else if (icon)
+		_renderer->blit(_screen, *icon, _mouse.x + kHeldLinkOffset, _mouse.y + kHeldLinkOffset);
 }
 
 void TimEngine::drawNumber(uint value, int turn, int digits, int x) {

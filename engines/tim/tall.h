@@ -113,10 +113,13 @@ public:
 	 * Say where on the wide screen something happened. What only moves the
 	 * board is not for the game.
 	 *
-	 * @param carrying  there is something in the player's hands
+	 * @param carrying  there is something in the player's hands, or the button is for something else
 	 * @return whether the game is to know
 	 */
 	bool translate(Common::Event &event, bool carrying);
+
+	/** Whether the board went along with the finger that is or was down. */
+	bool wasMoved() const { return _moved; }
 
 	/** What is carried to the edge moves the board. Whether it did, and where the pointer is then. */
 	bool carry(Common::Point &mouse);
@@ -197,6 +200,8 @@ private:
 	Common::Point _last;
 	uint32 _lastTime;
 	bool _down;
+	bool _downOnBoard;
+	bool _moved;
 	bool _sliding;
 };
 

@@ -162,7 +162,7 @@ BoardScreen::BoardScreen(LaterEngine &engine, BoardMode mode) : _engine(engine),
 	_panelUi(engine.toolkit(), "CNTRLPNL"), _goalUi(engine.toolkit(), mode == kModeTwoPlayers ? "GOALHBAR" : "GOALBAR"), _tallBin(false), _panelOpen(false), _goalLine(0), _puzzle(0),
 	_homeMade(false), _changed(false), _testing(false), _page(0), _sceneryPage(false), _sort(kSortAll), _binMost(0), _goalRight(0),
 	_ticks(0), _button(0), _buttonHeld(false), _hintsShown(false),
-	_heldHint(-1), _chosenHint(-1), _turn(0), _turnStarted(false), _games(3), _clock(0), _turnPart(-1),
+	_heldHint(-1), _chosenHint(-1), _turn(0), _turnStarted(false), _games(3), _clock(0), _turnPart(-1), _pressedPart(-1), _pressedEnd(-1), _turnBefore(-1),
 	_step(0), _tried(false), _saved(false), _advanced(false), _steps(0), _asking(false) {
 	_wins[0] = _wins[1] = 0;
 	_times[0] = _times[1] = 0;
@@ -199,6 +199,9 @@ BoardScreen::~BoardScreen() {
 	_engine.setMachine(nullptr);
 	_engine.setCarrying(false);
 	_tallGoal.free();
+
+	for (uint i = 0; i < kSortCount; i++)
+		_tallSorts[i].free();
 }
 
 void showBoard(LaterEngine &engine, BoardMode mode, uint tour) {
@@ -217,7 +220,7 @@ void BoardScreen::open(const Level &level, bool workshop) {
 	_engine.kinds().setGravity(level.gravity(), level.airPressure());
 	_bench.open(level, workshop);
 	_hands.forget();
-	_turnPart = -1;
+	_turnPart = _pressedPart = -1;
 	_page = 0;
 	_goalLine = 0;
 	_changed = false;
@@ -365,8 +368,10 @@ void BoardScreen::drawBoard(const Common::Array<Part> &parts, const Common::Arra
 
 void BoardScreen::draw(bool withParts) {
 	// There are less of them next to each other when it is held upright.
-	if (_together && _tallBin != _engine.tall().isTall())
+	if (_together && _tallBin != _engine.tall().isTall()) {
+		setUpBin();
 		layOutBin();
+	}
 
 	// Everything else is around the board, and in one piece.
 	if (_together)
@@ -392,8 +397,12 @@ void BoardScreen::draw(bool withParts) {
 	drawGoal();
 
 	// What is taken over there goes over everything.
-	if (!_hands.isEmpty() && _hands.isOutside())
-		drawIcon(_bench.parts()[_hands.held()].type, _engine.input().mouse.x, _engine.input().mouse.y);
+	if (!_hands.isEmpty() && _hands.isOutside()) {
+		if (_hands.isWaiting())
+			drawTaken();
+		else
+			drawIcon(_bench.parts()[_hands.held()].type, _engine.input().mouse.x, _engine.input().mouse.y);
+	}
 
 	layOutTall();
 }
@@ -411,7 +420,7 @@ void BoardScreen::layOutTall(bool running) {
 	static const byte kPanelColor = 6;
 	static const int kBinEdge = 2;
 
-	_engine.setCarrying(!running && (!_hands.isEmpty() || _heldHint >= 0));
+	_engine.setCarrying(!running && (!_hands.isEmpty() || _heldHint >= 0 || _pressedPart >= 0 || _button || isAtPanel()));
 
 	if (!_engine.tall().isTall()) {
 		// All of it is there, but the board may be looked at from nearer.
@@ -571,7 +580,7 @@ void BoardScreen::layOutLatestTall(bool running) {
 		const int half = kRowCells / kPartRows * rowPitch(list->box);
 		const Graphics::PixelFormat &format = _engine.screen().format;
 
-		tall.addTray(Common::Rect(0, parts - 4, half + 2 * kTrayEdge, parts + kPartRows * kRowHeight + 4), format.RGBToColor(0, 228, 255),
+		tall.addTray(Common::Rect(0, parts - 4, half + 2 * kTrayEdge, parts + kPartRows * kRowHeight + 4), format.RGBToColor(197, 214, 214),
 					 format.RGBToColor(255, 214, 0), format.RGBToColor(120, 92, 0));
 
 		for (int i = 0; i < kPartRows; i++) {
@@ -597,6 +606,10 @@ void BoardScreen::layOutLatestTall(bool running) {
 	}
 
 	int y = parts + kPartRows * kRowHeight + kGap;
+
+	if (isBuilding())
+		y = addTallSorts(y + kGap / 2) + kGap;
+
 	int below = y;
 	int left = 0;
 
@@ -630,6 +643,63 @@ void BoardScreen::layOutLatestTall(bool running) {
 
 	if (const InterfaceItem *const start = find(kBinPlay, running))
 		tall.setRound(start->box);
+}
+
+/**
+ * What the parts can be sorted by, for the bin of Contraptions. On the wide
+ * screen the names are in the picture behind the lamps, and too close to each
+ * other to be cut out. Where the room below it starts.
+ */
+int BoardScreen::addTallSorts(int y) {
+	static const char *const kNames[kSortCount] = {
+		"All", "Scenery", "Gear", "Rope", "Balls", "Walls", "Electric", "Fire", "Laser", "Critter", "Program", "Misc."
+	};
+	static const int kInRow = 6;
+	static const int kPitch = TallScreen::kWidth / kInRow;
+	static const int kHeight = 34;
+	static const int kLamp = 20;
+	static const int kBetween = 2;
+	static const uint kFont = 2;
+
+	const Graphics::Surface &screen = _engine.screen();
+
+	for (int i = 0; i < kSortCount; i++) {
+		const InterfaceItem *const item = _binUi.item(kBinSorts + i);
+
+		if (!item || item->hidden)
+			return y;
+
+		Graphics::Surface &cell = _tallSorts[i];
+		const Common::Rect all(kPitch - kBetween, kHeight);
+
+		if (!cell.getPixels())
+			cell.create(all.width(), all.height(), screen.format);
+
+		cell.fillRect(all, _sort == (BinSort)i ? cell.format.RGBToColor(0, 228, 255) : cell.format.RGBToColor(197, 214, 214));
+		cell.frameRect(all, cell.format.RGBToColor(110, 110, 110));
+
+		// Only what is round of the lamp, without the wire to the next one
+		Graphics::Surface *const lamp = screen.getSubArea(item->box).scale(kLamp, kLamp, true);
+		const int left = (all.width() - kLamp) / 2;
+
+		for (int down = 0; down < kLamp; down++) {
+			for (int across = 0; across < kLamp; across++) {
+				if (Common::Point(across * 2 + 1, down * 2 + 1).sqrDist(Common::Point(kLamp, kLamp)) <= kLamp * kLamp)
+					memcpy(cell.getBasePtr(left + across, 2 + down), lamp->getBasePtr(across, down), cell.format.bytesPerPixel);
+			}
+		}
+
+		lamp->free();
+		delete lamp;
+
+		TextStyle style;
+
+		style.font = kFont;
+		_toolkit.drawText(cell, kNames[i], Common::Rect(0, kLamp - 2, all.width(), kHeight - 3), style);
+		_engine.tall().add(cell, item->box, i % kInRow * kPitch + kBetween, y + i / kInRow * (kHeight + kBetween));
+	}
+
+	return y + kSortCount / kInRow * (kHeight + kBetween);
 }
 
 /** What the puzzle is about, in lines that are not as wide. Where the room below it starts. */
@@ -953,6 +1023,43 @@ void BoardScreen::drawIcon(uint16 type, int x, int y) {
 		_renderer.blit(_engine.screen(), *picture, x - picture->w / 2, y - picture->h / 2);
 }
 
+/** With a finger there is no pointer to say what was taken out of the bin, so it is marked there. */
+void BoardScreen::drawTaken() {
+	static const int kRoom = 3;
+
+	const uint16 type = _bench.parts()[_hands.held()].type;
+	const Graphics::Surface *const picture = icon(type);
+
+	if (!picture)
+		return;
+
+	Graphics::Surface &screen = _engine.screen();
+	Common::Point at = _engine.input().mouse;
+	Common::Rect box(picture->w, picture->h);
+	Common::Rect room(screen.w, screen.h);
+
+	// The last one is not there any more, so it stays where it was pressed.
+	for (uint i = 0; i < _cells.size(); i++) {
+		if (_cells[i].entry.type == type) {
+			at = Common::Point((_cells[i].box.left + _cells[i].box.right) / 2, _cells[i].box.top + picture->h / 2);
+
+			// What is above it may be somewhere else on an upright screen.
+			room.top = MAX<int>(_cells[i].box.top, 0);
+		}
+	}
+
+	box.translate(at.x - picture->w / 2, at.y - picture->h / 2);
+	box.grow(kRoom);
+	box.clip(room);
+
+	if (box.isEmpty())
+		return;
+
+	screen.fillRect(box, screen.format.bytesPerPixel == 1 ? _renderer.color(screen, 14) : screen.format.RGBToColor(255, 255, 0));
+	screen.frameRect(box, _renderer.color(screen, 0));
+	drawIcon(type, at.x, at.y);
+}
+
 void BoardScreen::setUpBin() {
 	static const uint16 kModes[] = {kBinPuzzle, kBinWorkshop, kBinTwoPlayers, kBinEndTurn, kBinTour, kBinBuilder};
 	static const int kTurnHeight = 30;
@@ -969,7 +1076,8 @@ void BoardScreen::setUpBin() {
 
 		for (uint i = 0; i < kSortCount; i++) {
 			if (InterfaceItem *const button = _binUi.item(kBinSorts + i)) {
-				button->hidden = !_panelOpen;
+				// Held upright there is room for them next to the parts.
+				button->hidden = !_panelOpen && !(isBuilding() && _engine.tall().isTall());
 				button->on = _sort == (BinSort)i;
 			}
 		}
@@ -1403,14 +1511,25 @@ void BoardScreen::takeAnother(uint16 type, int like) {
 	layOutBin();
 }
 
-void BoardScreen::pickUp(uint part) {
+void BoardScreen::pickUp(uint part, const Common::Point &from) {
 	if (!mayMove(part))
 		return;
 
 	_engine.playSound(kSoundDrop);
+	_turnBefore = _turnPart;
 	_turnPart = part;
 	_hands.setDragging(!_engine.isTouring());
-	_hands.pickUp(part, mouse(), isOverBin());
+	_hands.pickUp(part, from, isOverBin());
+}
+
+void BoardScreen::takeOff(uint link, uint end, const Common::Point &from) {
+	if (_bench.isLocked(link) || !mayMove(link))
+		return;
+
+	_turnBefore = _turnPart;
+	_turnPart = link;
+	_hands.setDragging(!_engine.isTouring());
+	_hands.takeOff(link, end, from, isOverBin());
 }
 
 void BoardScreen::putBack(uint part) {
@@ -1432,6 +1551,11 @@ void BoardScreen::seeTo(Hands::Outcome outcome) {
 	case Hands::kGone:
 		_engine.playSound(kSoundTrash);
 		_turnPart = -1;
+		break;
+
+	case Hands::kReturned:
+		_engine.playSound(kSoundDrop);
+		_turnPart = _turnBefore;
 		break;
 
 	case Hands::kHooked:
@@ -1704,8 +1828,56 @@ void BoardScreen::update() {
 		return;
 	}
 
+	// What a finger is on goes along with it once it goes anywhere, and is
+	// only picked out if it does not.
+	if (_pressedPart >= 0) {
+		const uint part = _pressedPart;
+
+		if (_toolkit.touch().hasMoved(_pressedAt, mouse, kDragDistance)) {
+			_pressedPart = -1;
+
+			if (_pressedEnd >= 0)
+				takeOff(part, _pressedEnd, _pressedAt);
+			else
+				pickUp(part, _pressedAt);
+		} else if (!input.down) {
+			_pressedPart = -1;
+		}
+
+		if (_hands.isEmpty())
+			return;
+	}
+
+	bool again = false;
+
+	if (!_hands.isEmpty() && input.pressed) {
+		const uint16 type = _bench.parts()[_hands.held()].type;
+		const Hands::Outcome outcome = _hands.touchAgain(mouse, isOverBin());
+
+		if (outcome != Hands::kDidNothing) {
+			// Another one in the bin may be taken in its place, and buttons are
+			// for something else, but the same one is only put back.
+			const int entry = isOverBin() ? binEntryAt(at.x, at.y) : -1;
+			const uint16 other = entry >= 0 ? _cells[entry].entry.type : type;
+
+			seeTo(outcome);
+
+			if (other != type)
+				takeAnother(other);
+
+			if (entry >= 0 || !isOverBin())
+				return;
+		}
+
+		again = _toolkit.touch() && !_engine.isTouring() && _hands.holding() == Hands::kPart;
+	}
+
 	if (!_hands.isEmpty()) {
 		_hands.move(mouse, isOverBin());
+
+		// A finger lets go of it where it is lifted, and not where it comes down.
+		if (again)
+			return;
 
 		// It may be dragged, or else taken with a click and let go of with another.
 		if (input.released ? _hands.release(mouse) : input.pressed)
@@ -1811,6 +1983,10 @@ void BoardScreen::update() {
 		}
 	}
 
+	// A finger is not anywhere unless it is down.
+	if (_toolkit.touch() && !_engine.isTouring() && !input.pressed && !input.copied)
+		return;
+
 	if (link >= 0) {
 		_bench.pickEnd(end);
 		choose(link);
@@ -1825,20 +2001,28 @@ void BoardScreen::update() {
 	if (!input.pressed)
 		return;
 
-	if (link >= 0) {
-		if (_bench.isLocked(link) || !mayMove(link))
-			return;
+	if (_toolkit.touch() && !_engine.isTouring()) {
+		if (link < 0 && near)
+			choose(-1);
 
-		_turnPart = link;
-		_hands.setDragging(!_engine.isTouring());
-		_hands.takeOff(link, end, mouse, isOverBin());
+		if (_hands.chosen() >= 0 && !_bench.isLocked(_hands.chosen())) {
+			_pressedPart = _hands.chosen();
+			_pressedEnd = link >= 0 ? (int)end : -1;
+			_pressedAt = mouse;
+		}
+
+		return;
+	}
+
+	if (link >= 0) {
+		takeOff(link, end, mouse);
 		return;
 	}
 
 	if (near)
 		choose(-1);
 	else if (_hands.chosen() >= 0 && !_bench.isLocked(_hands.chosen()))
-		pickUp(_hands.chosen());
+		pickUp(_hands.chosen(), mouse);
 }
 
 void BoardScreen::explain() {
@@ -1925,6 +2109,11 @@ void BoardScreen::press(uint16 id) {
 	case kBinSorts + 11:
 		_sort = (BinSort)(id - kBinSorts);
 		_page = 0;
+
+		// Held upright, the panel is where the parts are to be seen.
+		if (_panelOpen && _engine.tall().isTall())
+			openPanel(false);
+
 		setUpBin();
 		layOutBin();
 		break;
@@ -2540,6 +2729,8 @@ BoardScreen::Outcome BoardScreen::runMachine(bool untilPressed) {
 	uint after = 0;
 	Outcome outcome = kStopped;
 	Common::Array<LightRun> lights;
+	bool looking = false;
+	Common::Point from;
 
 	_bench.start(_machine);
 	_steps = 0;
@@ -2583,7 +2774,22 @@ BoardScreen::Outcome BoardScreen::runMachine(bool untilPressed) {
 			return outcome;
 		}
 
-		if (outcome != kWon && (_engine.input().pressed || !_engine.input().keys.empty()))
+		// A finger may look at another part of the board meanwhile.
+		const Input &input = _engine.input();
+		bool pressed = input.pressed;
+
+		if (_toolkit.touch() && !_engine.isTouring()) {
+			if (input.pressed && _area.contains(input.mouse)) {
+				looking = true;
+				from = input.mouse;
+				pressed = false;
+			} else if (input.released && looking) {
+				looking = false;
+				pressed = !_engine.tall().wasMoved() && !_toolkit.touch().hasMoved(from, input.mouse, kDragDistance);
+			}
+		}
+
+		if (outcome != kWon && (pressed || !input.keys.empty()))
 			return outcome;
 	}
 }

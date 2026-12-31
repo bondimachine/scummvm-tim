@@ -339,6 +339,9 @@ private:
 	void drawPendingLink(const Part &link);
 	void handleEvent(const Common::Event &event);
 	void handleBoardClick();
+	void pick();
+	bool handleTouchAgain();
+	void dragPressed();
 
 	const TimGameDescription *_gameDescription;
 
@@ -429,6 +432,12 @@ private:
 
 	/** The control the pointer is holding down, so it can be drawn pressed. */
 	Button _heldButton;
+
+	// With a finger.
+	Common::Point _pressedAt;
+	int _pressedPart; ///< what it is on, and takes along if it goes anywhere, or -1
+	int _takenSlot;   ///< of the bin, where what is in hand came from
+	bool _stopsOnUp;  ///< it is on the board while the machine runs
 	bool _quit;
 };
 

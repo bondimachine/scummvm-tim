@@ -62,9 +62,13 @@ void Touch::showKeyboard(bool show) {
 	_keyboard = show;
 }
 
-TouchDefaults::TouchDefaults() : _pinch(g_system->hasFeature(OSystem::kFeaturePinchGesture)) {
+TouchDefaults::TouchDefaults() : _pinch(g_system->hasFeature(OSystem::kFeaturePinchGesture)),
+	_drag(g_system->hasFeature(OSystem::kFeatureTouchDrag)) {
 	if (_pinch)
 		g_system->setFeatureState(OSystem::kFeaturePinchGesture, true);
+
+	if (_drag)
+		g_system->setFeatureState(OSystem::kFeatureTouchDrag, true);
 
 	for (int i = 0; i < kSettings; i++) {
 		_changed[i] = false;
@@ -84,6 +88,9 @@ TouchDefaults::TouchDefaults() : _pinch(g_system->hasFeature(OSystem::kFeaturePi
 TouchDefaults::~TouchDefaults() {
 	if (_pinch)
 		g_system->setFeatureState(OSystem::kFeaturePinchGesture, false);
+
+	if (_drag)
+		g_system->setFeatureState(OSystem::kFeatureTouchDrag, false);
 
 	for (int i = 0; i < kSettings; i++) {
 		if (_changed[i])

@@ -317,7 +317,7 @@ bool LaterEngine::frame(uint ticks) {
 
 		// A click that is over within a frame takes two, so that it is seen.
 		while (!(_input.pressed || _input.released) && g_system->getEventManager()->pollEvent(event)) {
-			if (!_tall->translate(event, _carrying || _input.down))
+			if (!_tall->translate(event, _carrying))
 				continue;
 
 			switch (event.type) {

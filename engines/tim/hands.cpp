@@ -20,7 +20,6 @@
  */
 
 #include "tim/hands.h"
-#include "tim/touch.h"
 
 namespace Tim {
 
@@ -35,6 +34,7 @@ void Hands::letGo() {
 	_isNew = false;
 	_outside = false;
 	_dragging = false;
+	_tapped = false;
 	_fits = true;
 	_linkFrom = -1;
 	_linkSlot = 0;
@@ -186,7 +186,54 @@ bool Hands::release(const Common::Point &mouse) {
 
 	_dragging = false;
 
-	return _touch.hasMoved(_pressedAt, mouse, kDragDistance);
+	const bool moved = _touch.hasMoved(_pressedAt, mouse, kDragDistance);
+
+	if (!_touch)
+		return moved;
+
+	if (!moved)
+		_tapped = true;
+
+	// Only what is still over the bin, and what is tied, is left for later.
+	return moved || _holding == kSide || (_holding == kPart && !_outside);
+}
+
+Hands::Outcome Hands::comeBack() {
+	if (_isNew) {
+		putBack();
+		return kGone;
+	}
+
+	giveUp();
+	return kReturned;
+}
+
+Hands::Outcome Hands::touchAgain(const Common::Point &mouse, bool outside) {
+	static const int kPartSlack = 12;
+
+	if (!isByFinger() || _holding == kNothing || _holding == kSide)
+		return kDidNothing;
+
+	if (outside)
+		return comeBack();
+
+	if (_holding == kPart && !_outside) {
+		// It could not stay where it is. It is taken on from there, and what
+		// is not right on it is to be rid of it.
+		Common::Rect box = _bench.boxOf(_held);
+
+		box.grow(_touch.slack(kPartSlack));
+
+		if (box.contains(mouse))
+			_grab = Common::Point(mouse.x - box.left - _touch.slack(kPartSlack), mouse.y - box.top - _touch.slack(kPartSlack));
+		else if (!_tapped)
+			return comeBack();
+	}
+
+	_dragging = true;
+	_pressedAt = mouse;
+
+	return kDidNothing;
 }
 
 Hands::Outcome Hands::press(const Common::Point &mouse) {
@@ -198,19 +245,18 @@ Hands::Outcome Hands::press(const Common::Point &mouse) {
 		return kGone;
 	}
 
-	return _holding == kLink ? linkTo(mouse) : drop(mouse);
+	if (_holding != kLink)
+		return drop(mouse);
+
+	const Outcome outcome = linkTo(mouse);
+
+	// What was on the board is not left hanging from a finger that is gone.
+	return isByFinger() && outcome == kDidNothing && !_isNew ? comeBack() : outcome;
 }
 
 Hands::Outcome Hands::drop(const Common::Point &mouse) {
-	if (_holding == kPart && !_fits) {
-		// A finger takes it on from here, and lets go of it somewhere else.
-		if (_touch) {
-			_dragging = true;
-			_pressedAt = mouse;
-		}
-
+	if (_holding == kPart && !_fits)
 		return kBlocked;
-	}
 
 	const bool moved = _holding == kPart;
 	const Common::Point grab = _grab;
@@ -226,6 +272,7 @@ Hands::Outcome Hands::drop(const Common::Point &mouse) {
 		hold(mate, grab, mouse, false);
 		_isNew = true;
 		_dragging = false;
+		_tapped = true;
 	}
 
 	return kDropped;
