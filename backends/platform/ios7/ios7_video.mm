@@ -86,6 +86,8 @@ bool iOS7_fetchEvent(InternalEvent *event) {
 #if TARGET_OS_IOS
 	UIButton *_menuButton;
 	UIButton *_toggleTouchModeButton;
+	BOOL _onlyMenuButton;
+	CGFloat _buttonMargin;
 	UITapGestureRecognizer *oneFingerTapGesture;
 	UITapGestureRecognizer *twoFingerTapGesture;
 	UITapGestureRecognizer *pencilThreeTapGesture;
@@ -444,6 +446,23 @@ bool iOS7_fetchEvent(InternalEvent *event) {
 	}
 }
 
+- (void)layoutButtons {
+	const CGSize touchModeSize = _toggleTouchModeButton.imageView.image.size;
+	const CGSize menuSize = _menuButton.imageView.image.size;
+	const CGFloat right = self.frame.size.width - _buttonMargin;
+
+	// Touch mode button on top
+	[_toggleTouchModeButton setFrame:CGRectMake(right - touchModeSize.width, _buttonMargin, touchModeSize.width, touchModeSize.height)];
+
+	if (_onlyMenuButton) {
+		// Out of the way of what the game has in the top right corner
+		[_menuButton setFrame:CGRectMake(_buttonMargin, self.frame.size.height - menuSize.height - _buttonMargin, menuSize.width, menuSize.height)];
+	} else {
+		// Burger menu button below
+		[_menuButton setFrame:CGRectMake(right - menuSize.width, touchModeSize.height + _buttonMargin, menuSize.width, menuSize.height)];
+	}
+}
+
 - (void)updateTouchMode {
 	UIImage *btnImage;
 	TouchMode currentTouchMode = iOS7_getCurrentTouchMode();
@@ -459,8 +478,11 @@ bool iOS7_fetchEvent(InternalEvent *event) {
 
     [_toggleTouchModeButton setImage: btnImage forState:UIControlStateNormal];
 
-	[_toggleTouchModeButton setEnabled:isEnabled];
-	[_toggleTouchModeButton setHidden:!isEnabled];
+	_onlyMenuButton = [self isInGame] && ConfMan.getBool("onscreen_only_menu");
+	[self layoutButtons];
+
+	[_toggleTouchModeButton setEnabled:isEnabled && !_onlyMenuButton];
+	[_toggleTouchModeButton setHidden:!isEnabled || _onlyMenuButton];
 	[_menuButton setEnabled:isEnabled && [self isInGame]];
 	[_menuButton setHidden:!isEnabled || ![self isInGame]];
 }
@@ -537,11 +559,8 @@ bool iOS7_fetchEvent(InternalEvent *event) {
 		// close to the corner. iPads have 90 degrees screen corners and does have
 		// the same problem with cropped images. However add the same margin for
 		// consistency.
-		const CGFloat margin = 20;
-		// Touch mode button on top
-		[_toggleTouchModeButton setFrame:CGRectMake(self.frame.size.width - _toggleTouchModeButton.imageView.image.size.width - margin, margin, _toggleTouchModeButton.imageView.image.size.width, _toggleTouchModeButton.imageView.image.size.height)];
-		// Burger menu button below
-		[_menuButton setFrame:CGRectMake(self.frame.size.width - _menuButton.imageView.image.size.width - margin, _toggleTouchModeButton.imageView.image.size.height + margin, _menuButton.imageView.image.size.width, _menuButton.imageView.image.size.height)];
+		_buttonMargin = 20;
+		[self layoutButtons];
 #endif
 	}
 #endif
@@ -636,18 +655,15 @@ bool iOS7_fetchEvent(InternalEvent *event) {
 
 	// This function is executed also on older device models. The screens
 	// have sharp corners and no safe area insets. Use a constant margin.
-	const CGFloat margin = 10;
-	// Touch mode button on top
-	[_toggleTouchModeButton setFrame:CGRectMake(self.frame.size.width - _toggleTouchModeButton.imageView.image.size.width - margin, margin, _toggleTouchModeButton.imageView.image.size.width, _toggleTouchModeButton.imageView.image.size.height)];
-	// Burger menu button below
-	[_menuButton setFrame:CGRectMake(self.frame.size.width - _menuButton.imageView.image.size.width - margin, _toggleTouchModeButton.imageView.image.size.height + margin, _menuButton.imageView.image.size.width, _menuButton.imageView.image.size.height)];
+	_buttonMargin = 10;
+	[self layoutButtons];
 
 	[self addEvent:InternalEvent(kInputOrientationChanged, screenOrientation, 0)];
 	if (UIInterfaceOrientationIsLandscape(orientation)) {
 		[self hideKeyboard];
 	} else {
 		// Automatically open the keyboard if changing orientation in a game
-		if ([self isInGame])
+		if ([self isInGame] && ConfMan.getBool("keyboard_auto_show"))
 			[self showKeyboard];
 	}
 }

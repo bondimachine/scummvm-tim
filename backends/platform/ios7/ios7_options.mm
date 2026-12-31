@@ -521,12 +521,16 @@ void OSystem_iOS7::registerDefaultSettings(const Common::String &target) const {
 	ConfMan.registerDefault("touch_mode_3d_games", "gamepad");
 
 	ConfMan.registerDefault("keyboard_fn_bar", isiOSAppOnMac() ? false : true);
+	// For engines to change, there is nothing to choose it with
+	ConfMan.registerDefault("keyboard_auto_show", true);
 
 #if TARGET_OS_IOS
 	ConfMan.registerDefault("orientation_menus", "auto");
 	ConfMan.registerDefault("orientation_games", "auto");
 
 	ConfMan.registerDefault("onscreen_control", isiOSAppOnMac() ? false : true);
+	// For engines to change, there is nothing to choose it with
+	ConfMan.registerDefault("onscreen_only_menu", false);
 #endif
 }
 

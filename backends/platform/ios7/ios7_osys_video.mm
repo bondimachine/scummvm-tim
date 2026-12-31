@@ -22,6 +22,7 @@
 // Disable symbol overrides so that we can use system headers.
 #define FORBIDDEN_SYMBOL_ALLOW_ALL
 
+#include "common/config-manager.h"
 #include "backends/platform/ios7/ios7_osys_main.h"
 #include "backends/platform/ios7/ios7_video.h"
 
@@ -96,12 +97,18 @@ void OSystem_iOS7::engineInit() {
 
 #if TARGET_OS_IOS
 	applyOrientationSettings();
-	updateTouchMode();
+	// The game may have settings of its own: not in 3D, not in overlay
+	applyTouchSettings(false, false);
 
 	// Automatically open the keyboard when starting a game and in portrait mode.
 	// This is preferred for text input games and there's a lot of screen space to
 	// utilize for the keyboard anyway.
-	if (_screenOrientation == kScreenOrientationPortrait ||
+	if (!ConfMan.getBool("keyboard_auto_show")) {
+		// It may still be open from the launcher
+		execute_on_main_thread(^ {
+			[[iOS7AppDelegate iPhoneView] hideKeyboard];
+		});
+	} else if (_screenOrientation == kScreenOrientationPortrait ||
 		_screenOrientation == kScreenOrientationFlippedPortrait) {
 		execute_on_main_thread(^ {
 			[[iOS7AppDelegate iPhoneView] showKeyboard];
@@ -194,7 +201,7 @@ void OSystem_iOS7::setShowKeyboard(bool show) {
 	} else {
 		// If in game, do not hide the keyboard in portrait mode as it is shown automatically and not
 		// just when asked with the kFeatureVirtualKeyboard.
-		if (_screenOrientation == kScreenOrientationLandscape || _screenOrientation == kScreenOrientationFlippedLandscape || ![[iOS7AppDelegate iPhoneView] isInGame]) {
+		if (_screenOrientation == kScreenOrientationLandscape || _screenOrientation == kScreenOrientationFlippedLandscape || ![[iOS7AppDelegate iPhoneView] isInGame] || !ConfMan.getBool("keyboard_auto_show")) {
 			execute_on_main_thread(^ {
 				[[iOS7AppDelegate iPhoneView] hideKeyboard];
 			});
