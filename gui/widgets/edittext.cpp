@@ -143,6 +143,14 @@ Common::Rect EditTextWidget::getEditRect() const {
 	return r;
 }
 
+void EditTextWidget::handleMouseDown(int x, int y, int button, int clickCount) {
+	EditableWidget::handleMouseDown(x, y, button, clickCount);
+
+	// The user may have closed the keyboard, and the widget has the focus still
+	if (!g_system->getFeatureState(OSystem::kFeatureVirtualKeyboard))
+		g_system->setFeatureState(OSystem::kFeatureVirtualKeyboard, true);
+}
+
 void EditTextWidget::receivedFocusWidget() {
 	g_system->setFeatureState(OSystem::kFeatureVirtualKeyboard, true);
 }
