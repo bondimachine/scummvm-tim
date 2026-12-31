@@ -18,15 +18,15 @@ MODULE_OBJS = \
 	later.o \
 	level.o \
 	machine.o \
+	maths.o \
 	metaengine.o \
 	panels.o \
 	parts2.o \
 	parts3.o \
 	password.o \
 	physics.o \
-	physics2.o \
 	resource.o \
-	ropes2.o \
+	ropes.o \
 	saveload.o \
 	screens.o \
 	setups.o \

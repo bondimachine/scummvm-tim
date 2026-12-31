@@ -107,6 +107,9 @@ public:
 	 */
 	bool load(TimArchive &archive, bool wide);
 
+	/** Or have those of the first games, which are in the games themselves. */
+	void loadFirst();
+
 	/** Whether sums are done in 32 bits rather than cut down to 16. */
 	bool wide() const { return _wide; }
 

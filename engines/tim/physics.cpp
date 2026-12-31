@@ -21,16 +21,18 @@
 
 #include "common/util.h"
 
-#include "tim/level.h"
+#include "tim/kinds.h"
 #include "tim/maths.h"
-#include "tim/shapes.h"
-#include "tim/sim.h"
+#include "tim/physics.h"
 
 namespace Tim {
 
 /** What a part lying on nothing at one end takes the floor to slope by. */
 static const int kCornerSlope = 0x1000;
 static const int kFlatCeiling = 0x8000;
+
+/** The slope of the few parts that have one but a flat outline. */
+static const int kSlopingTop = 0xf000;
 
 /** What something lying on a surface leans on it with. */
 static const int kSettle = 0x400;
@@ -42,18 +44,8 @@ static const int kDeadBounce = 0x40;
 static const int kRollingLoss = 2;
 static const int kDraggingLoss = 0x20;
 
-/** Two things slower than this are pushed apart instead of leaning on each other. */
-static const int kSluggish = 0x100;
-static const int kPushApart = 0x200;
-static const int kPushHarder = 0x400; ///< in The Even More Incredible Machine
-
-/** A bowling ball is heard to land when it is going faster than this. */
-static const int kLoudLanding = 0x1000;
-static const uint16 kSoundThud = 20;
-
-/** How far things may stray. */
-static const int kFarBefore = -1000;
-static const int kFarBeyond = 6000;
+/** Faster than this along a surface, its corners are not felt. */
+static const int kOverCorners = 0x400;
 
 /** The heaviest a bucket gets by what is in it. */
 static const int kHeaviest = 0x7d00;
@@ -62,166 +54,431 @@ static const int kHeaviest = 0x7d00;
 static const int kBucketWall = 4;
 static const int kBucketMouth = 0x1c;
 static const int kBucketDepth = 0x14;
+static const int kBucketBelow = 4;
 
-/** How far a birdcage jumps when its rope is let go. */
-static const int kBirdcageJump = 20;
-
-static const uint16 kSoundSwitch = 17;
+/** Everything there is to know of what something has met. */
+static const uint16 kBodyContact = kBodyResting | kBodyMet | kBodyDone;
 
 /** The corner an outline is measured from, pushed out one pixel, by side. */
 static const int kOutwardX[4] = {0, -1, 0, 1};
 static const int kOutwardY[4] = {-1, 0, 1, 0};
 
-int16 wrap(int angle) {
-	return (int16)(angle & 0xffff);
+static bool between(int a, int b, int value) {
+	return value >= MIN(a, b) && value <= MAX(a, b);
 }
 
-int cosine(int angle) {
-	return (int)floor(16384.0 * cos(((angle >> 4) & 0xfff) * M_PI / 2048.0) + 1e-6);
+/** Which of the four sides of a part a surface at this angle is. */
+static int sideOf(int angle) {
+	const uint16 around = (uint16)angle;
+
+	if (around == 0x2000)
+		return 0;
+
+	if (around == 0xa000)
+		return 2;
+
+	return ((uint16)(around + 0x2000) >> 14) & 3;
 }
 
-int sine(int angle) {
-	return cosine(angle - 0x4000);
+/** Whether a surface goes on from another, for something that lies on both. */
+static bool carriesOn(int angle, int from) {
+	const uint16 around = (uint16)angle;
+
+	if ((around > 0x2000 && around < 0x6000) || (around > 0xa000 && around < 0xe000))
+		return false;
+
+	if (wrap(angle) == wrap(from))
+		return true;
+
+	if (sideOf(angle) != sideOf(from))
+		return false;
+
+	int a = wrap(angle + 0x2000);
+	int b = wrap(from + 0x2000);
+
+	if (!between(0, 0x4000, a) || !between(0, 0x4000, b)) {
+		a = wrap(angle + 0xa000);
+		b = wrap(from + 0xa000);
+
+		if (!between(0, 0x4000, a) || !between(0, 0x4000, b))
+			return false;
+	}
+
+	return a == 0x2000 || b == 0x2000 || (a < 0x2000) == (b < 0x2000);
 }
 
-/** The angle of a slope given in 1/512, in 1/4096 of a turn. */
-static int slopeAngle(int slope) {
-	return (int)floor(atan(slope / 512.0) * 2048.0 / M_PI + 1e-6);
-}
-
-/** The angle of a line, going anticlockwise from straight down the screen. */
-int angleOf(int dx, int dy) {
-	const int wide = ABS(dx);
-	const int high = ABS(dy);
-	int around;
-
-	// Down to the 1/512 of the slope, and always rounded down, as speeds are
-	// turned by it and the rounding shows.
-	if (!wide && !high)
-		around = 0x400;
-	else if (wide == high)
-		around = 0x200;
-	else if (wide < high)
-		around = 0x400 - slopeAngle(wide * 512 / high);
-	else
-		around = slopeAngle(high * 512 / wide);
-
-	if (dx < 0)
-		around = 0x800 - around;
-
-	if (dy < 0)
-		around = 0x1000 - around;
-
-	return wrap((around - 0x400) * 16);
-}
-
-static void rotate(int &x, int &y, int angle) {
-	const int64 c = cosine(angle);
-	const int64 s = sine(angle);
-	const int64 turnedX = (x * c - y * s) >> 14;
-	const int64 turnedY = (x * s + y * c) >> 14;
-
-	x = (int)turnedX;
-	y = (int)turnedY;
+static int32 fineEdge(int place, bool far) {
+	return far ? (place + 1) * kFraction - 1 : place * kFraction;
 }
 
 static int towardsZero(int value, int by) {
 	return (value < 0) ? MIN(value + by, 0) : MAX(value - by, 0);
 }
 
-/** Which of the four sides of a part a surface at this angle is. */
-static int sideOf(int angle) {
-	angle = wrap(angle);
+Body::Body() :
+		type(0), state(0), looks(0), more(0), next(nullptr), part(-1), picture(0), picture1(0),
+		picture2(0), startPicture(0), run(0), startRun(0), startLooks(0), fineX(0), fineY(0), x(0),
+		y(0), x1(0), y1(0), x2(0), y2(0), startX(0), startY(0), drawX(0), drawY(0), vx(0), vy(0),
+		mass(0), force(0), width(0), height(0), turnWidth(0), turnHeight(0), solidWidth(0),
+		solidHeight(0), belt(nullptr), beltX(0), beltY(0), beltSize(0), fuseX(0), fuseY(0),
+		near(nullptr), nearX(0), nearY(0), outline(nullptr), corners(0), hit(nullptr), hitAngle(0),
+		hitSide(0), heldLeft(false), heldRight(false), count(0), count1(0), count2(0), extra(0),
+		extra1(0), extra2(0), asked(false), own(false), home(false), eaten(false), sucked(false),
+		punched(false), target(nullptr), ownDensity(0), ownBounce(0), ownFriction(0), ownPull(0) {
+	for (uint i = 0; i < ARRAYSIZE(link); i++)
+		link[i] = nullptr;
 
-	if (angle == 0x2000)
-		return 0;
-
-	if (angle == wrap(0xa000))
-		return 2;
-
-	return (wrap(angle + 0x2000) >> 14) & 3;
+	for (int i = 0; i < 2; i++) {
+		startLink[i] = plug[i] = nullptr;
+		rope[i] = nullptr;
+		tieX[i] = tieY[i] = 0;
+	}
 }
 
-/** Whether lying against one surface goes on to lying against another. */
-static bool carriesOn(int angle, int before) {
-	if (sideOf(angle) != sideOf(before))
-		return false;
+Physics::Physics(Rules rules) :
+		_rules(rules), _kinds(nullptr), _fixed(nullptr), _loose(nullptr), _originX(0), _originY(0),
+		_steps(0), _won(false) {}
 
-	int a = wrap(angle + 0x2000);
-	int b = wrap(before + 0x2000);
+Physics::~Physics() {
+	clear();
+}
 
-	if (a < 0 || a > 0x4000 || b < 0 || b > 0x4000) {
-		a = wrap(angle + 0xa000);
-		b = wrap(before + 0xa000);
+void Physics::clear() {
+	for (uint i = 0; i < _bodies.size(); i++)
+		delete _bodies[i];
 
-		if (a < 0 || a > 0x4000 || b < 0 || b > 0x4000)
-			return false;
+	for (uint i = 0; i < _ropes.size(); i++)
+		delete _ropes[i];
+
+	_bodies.clear();
+	_ropes.clear();
+	_tipping.clear();
+	_pendingSounds.clear();
+	_fixed = _loose = nullptr;
+	_steps = 0;
+	_won = false;
+}
+
+void Physics::requestSound(uint16 id) {
+	for (uint i = 0; i < _pendingSounds.size(); i++) {
+		if (_pendingSounds[i] == id)
+			return;
 	}
 
-	if (wrap(angle) == wrap(before) || a == 0x2000 || b == 0x2000)
-		return true;
-
-	return (a < 0x2000) == (b < 0x2000);
+	_pendingSounds.push_back(id);
 }
 
-static bool between(int a, int b, int value) {
-	return value >= MIN(a, b) && value <= MAX(a, b);
+Body *Physics::first(int which) const {
+	if ((which & kFixedOnes) && _fixed)
+		return _fixed;
+
+	return (which & kLooseOnes) ? _loose : nullptr;
 }
 
-/** What the sums are cut down to, in the first games and in the later ones. */
-static int64 narrow(int64 value, bool wide) {
-	return wide ? (int32)value : (int16)value;
+Body *Physics::after(const Body *body, int which) const {
+	if (body->next || !(body->state & kBodyFixed))
+		return body->next;
+
+	return (which & kLooseOnes) ? _loose : nullptr;
 }
 
-bool alongLine(int a, int b, int value) {
-	return (uint16)(value - MIN(a, b)) <= (uint16)ABS(a - b);
+void Physics::setPlace(Body *body, int x, int y) const {
+	body->x = x;
+	body->y = y;
+	body->fineX = x * kFraction;
+	body->fineY = y * kFraction;
+	place(body);
 }
 
-/** Where two lines cross, if they do. */
-bool cross(const Line &a, const Line &b, int &x, int &y, bool wide) {
-	const int64 ay = a.y1 - a.y2, ax = a.x1 - a.x2;
-	const int64 by = b.y2 - b.y1, bx = b.x2 - b.x1;
-	const int64 ac = narrow(a.x2 * ay - a.y2 * ax, wide);
-	const int64 bc = narrow(b.x1 * by - b.y1 * bx, wide);
-	const int64 steepness = narrow(by * ax - ay * bx, wide);
+void Physics::findNear(Body *body, int which, int left, int right, int up, int down) const {
+	const bool here = isWhereItShows(body);
+	const int x1 = here ? body->x : body->drawX;
+	const int x2 = x1 + (here ? body->solidWidth : body->width);
+	const int y1 = here ? body->y : body->drawY;
+	const int y2 = y1 + (here ? body->solidHeight : body->height);
 
-	if (steepness) {
-		const int64 across = bc * ax - ac * bx;
-		const int64 down = bc * ay - ac * by;
+	body->near = nullptr;
 
-		x = (int)((wide ? (int32)across : across) / steepness);
-		y = (int)((wide ? (int32)down : down) / steepness);
-	} else if (a.x1 * by + a.y1 * bx) {
-		x = y = 0;
-	} else {
-		x = a.x2;
-		y = a.y2;
+	for (Body *other = first(which); other; other = after(other, which)) {
+		if (other == body || other->absent())
+			continue;
+
+		const bool shown = isWhereItShows(other);
+		const int ox = shown ? other->x : other->drawX;
+		const int oy = shown ? other->y : other->drawY;
+		const int farX = ox + (shown ? other->solidWidth : other->width) - x1;
+		const int farY = oy + (shown ? other->solidHeight : other->height) - y1;
+		const int nearX = ox - x2;
+		const int nearY = oy - y2;
+
+		if (farX < left || nearX > right || farY < up || nearY > down)
+			continue;
+
+		const int toLeft = farX < 0 ? farX : -1, toRight = nearX > 0 ? nearX : 1;
+		const int above = farY < 0 ? farY : -1, below = nearY > 0 ? nearY : 1;
+
+		other->near = body->near;
+		body->near = other;
+		other->nearX = ABS(nearX) >= ABS(farX) ? toLeft : toRight;
+		other->nearY = ABS(nearY) >= ABS(farY) ? above : below;
+	}
+}
+
+void Physics::findIn(Body *body, int which, int left, int right, int top, int bottom) const {
+	left += body->x;
+	right += body->x;
+	top += body->y;
+	bottom += body->y;
+	body->near = nullptr;
+
+	for (Body *other = first(which); other; other = after(other, which)) {
+		if (other == body || other->absent() || other->x >= right || other->x + roomAcross(other) <= left
+				|| other->y >= bottom || other->y + other->solidHeight <= top)
+			continue;
+
+		other->near = body->near;
+		body->near = other;
+	}
+}
+
+int Physics::pullOn(const Body *body) const {
+	return body->type == kPartProgrammableBall ? body->ownPull : (*_kinds)[body->type].pull;
+}
+
+int Physics::bounceOf(const Body *body) const {
+	return body->type == kPartProgrammableBall ? body->ownBounce : (*_kinds)[body->type].bounce;
+}
+
+int Physics::frictionOf(const Body *body) const {
+	return body->type == kPartProgrammableBall ? body->ownFriction : (*_kinds)[body->type].friction;
+}
+
+void Physics::limitSpeed(Body *body) const {
+	const int top = (*_kinds)[body->type].top;
+
+	body->vx = CLIP<int>(body->vx, -top, top);
+	body->vy = CLIP<int>(body->vy, -top, top);
+}
+
+void Physics::launch(Body *body, int angle, int speed) {
+	body->vx = (int16)((sine(angle) * speed) >> 14);
+	body->vy = (int16)((cosine(angle) * speed) >> 14);
+}
+
+void Physics::turn(int &x, int &y, int angle) {
+	const int64 c = cosine(angle);
+	const int64 s = sine(angle);
+	const int64 across = x * c - y * s;
+	const int64 down = x * s + y * c;
+
+	x = (int)(across >> 14);
+	y = (int)(down >> 14);
+}
+
+void Physics::step() {
+	beginStep();
+
+	for (Body *body = _fixed; body; body = body->next)
+		body->looks &= ~(kBodyWorked | kBodyHeld | kBodyFreed);
+
+	// The see-saws that something fell on go first, the hardest hit before.
+	for (uint i = 0; i < _tipping.size(); i++) {
+		if (!_tipping[i].body->is(kBodyWorked))
+			work(_tipping[i].body);
 	}
 
-	if (wide)
-		return alongLine(a.x1, a.x2, x) && alongLine(b.x1, b.x2, x) && alongLine(a.y1, a.y2, y) && alongLine(b.y1, b.y2, y);
+	_tipping.clear();
 
-	return between(a.x1, a.x2, x) && between(b.x1, b.x2, x)
-		&& between(a.y1, a.y2, y) && between(b.y1, b.y2, y);
+	// Then what turns by itself, the gears, and everything else.
+	for (int turn = 0; turn < 3; turn++) {
+		for (Body *body = _fixed; body; body = body->next) {
+			if (body->is(kBodyGone | kBodyWorked))
+				continue;
+
+			if (turn == 0 ? body->is(kBodyDrives) : turn == 1 ? body->isGear() : !body->is(kBodyDrives))
+				work(body);
+		}
+	}
+
+	for (Body *body = _loose; body; body = body->next) {
+		if (body->type == kPartTeapot)
+			work(body);
+	}
+
+	for (Body *body = _loose; body; body = body->next) {
+		if (!body->absent())
+			fall(body);
+
+		// Until all else has moved, a bucket weighs what it does empty, or
+		// later on what it did the last time.
+		if (_rules < kRulesLater && body->isBucket())
+			body->mass = (*_kinds)[body->type].mass;
+
+		body->state &= ~(kBodyDone | kBodyMoved);
+		body->more &= ~kBodyRiding;
+	}
+
+	for (Body *body = _loose; body; body = body->next) {
+		if (!body->isBucket() && !body->absent())
+			move(body);
+	}
+
+	// A bucket is as heavy as what is in it, and takes it along.
+	for (Body *body = _loose; body; body = body->next) {
+		if (body->isBucket() && !body->absent()) {
+			body->mass = (*_kinds)[body->type].mass;
+			findRiders(body);
+			loadBucket(body);
+		}
+	}
+
+	for (Body *body = _loose; body; body = body->next) {
+		if (body->isBucket() && !body->absent()) {
+			findRiders(body);
+			move(body);
+		}
+	}
+
+	for (Body *body = _loose; body; body = body->next) {
+		if (body->isBucket() && !body->absent()) {
+			findRiders(body);
+			carryRiders(body);
+		}
+	}
+
+	// Now that everything is where it is going, see what it ran into there.
+	for (Body *body = _loose; body; body = body->next) {
+		if (!(body->state & kBodyDone))
+			react(body);
+	}
+
+	endStep();
 }
 
-/** Draw a line out by a pixel, so that it takes in the corner it ends on. */
-void lengthen(Line &line) {
-	line.x2 += (line.x2 > line.x1) - (line.x2 < line.x1);
-	line.y2 += (line.y2 > line.y1) - (line.y2 < line.y1);
+void Physics::fall(Body *body) const {
+	const int pull = pullOn(body);
+
+	body->vy += (body->more & kBodyFallsUp) ? -pull : pull;
+	limitSpeed(body);
+	body->force = (ABS<int>(body->vx) + ABS<int>(body->vy)) * body->mass;
 }
 
-/** How high a line stands at a given x, or false for one straight up. */
-static bool heightAt(const Line &line, int x, int &y) {
-	const int dx = line.x2 - line.x1;
-	const int dy = line.y2 - line.y1;
+void Physics::advance(Body *body) const {
+	body->fineX += body->vx;
+	body->fineY += body->vy;
 
-	if (!dx)
-		return false;
+	if ((body->state & kBodyResting) && !body->is(kBodyTiesRope)) {
+		const int pull = (body->more & kBodyFallsUp) ? -pullOn(body) : pullOn(body);
 
-	y = (int16)(dy * line.x1 - dx * line.y1 - dy * x) / -dx;
-	return true;
+		body->fineY += pull > 0 ? kSettle : -kSettle;
+	}
+
+	body->more &= ~kBodyFallsUp;
+	body->x = body->fineX >> kFractionBits;
+	body->y = body->fineY >> kFractionBits;
+	stray(body);
+	place(body);
 }
+
+void Physics::move(Body *body) {
+	body->state |= kBodyMoved;
+
+	if (body->absent())
+		return;
+
+	// The balls work out how they roll once they have, and a teapot has had
+	// its go already.
+	if (body->type != kPartTeapot && !rollsAfterwards(body))
+		work(body);
+
+	const Body before = *body;
+
+	advance(body);
+	body->state &= ~kBodyContact;
+
+	if (findContact(body) && body->hit && _rules >= kRulesLater) {
+		Body *const other = body->hit;
+
+		// Something that has yet to move may get out of the way.
+		if (other->isLoose() && !(other->state & kBodyMoved) && !other->isBucket()) {
+			body->fineX = before.fineX;
+			body->fineY = before.fineY;
+			body->state = before.state;
+			body->more = before.more;
+			body->hit = before.hit;
+			body->hitAngle = before.hitAngle;
+			body->hitSide = before.hitSide;
+			body->heldLeft = before.heldLeft;
+			body->heldRight = before.heldRight;
+			body->x = body->x1;
+			body->y = body->y1;
+			place(body);
+			move(other);
+			advance(body);
+			body->state &= ~kBodyContact;
+			findContact(body);
+		}
+	}
+
+	if (!body->rope[0])
+		return;
+
+	// Its rope may bring it somewhere else, and there is that to look at too.
+	Body *const hit = body->hit;
+	const bool heldLeft = body->heldLeft;
+	const bool heldRight = body->heldRight;
+	const bool pulled = pullRope(body);
+
+	if (pulled)
+		body->state &= ~kBodyContact;
+	else
+		body->hit = nullptr;
+
+	findContact(body);
+
+	if (!pulled && hit && !body->hit) {
+		body->hit = hit;
+		body->heldLeft = heldLeft;
+		body->heldRight = heldRight;
+	}
+}
+
+struct Physics::Meeting {
+	Body *body;    ///< what is moving
+	Body *other;   ///< and what it may be running into
+	int move;      ///< which way it is going
+	bool had;      ///< whether it was already up against something
+	int hadAngle;  ///< and which way that faced
+	Rules rules;
+
+	bool goesOn(int angle) const { return had && carriesOn(angle, hadAngle); }
+	int dx() const { return body->x - body->x1; }
+	int dy() const { return body->y - body->y1; }
+	void aim() { move = angleOf(body->x1 - body->x, body->y - body->y1); }
+
+	/** Whether the two are anywhere near each other, or at least touch. */
+	bool near(bool touching) const {
+		const int edge = touching ? 1 : 0;
+
+		return other->x < body->x + body->solidWidth + ABS(dx()) + edge
+			&& other->x + other->solidWidth > MIN(body->x, body->x1) - edge
+			&& other->y < body->y + body->solidHeight + ABS(dy()) + edge
+			&& other->y + other->solidHeight > MIN(body->y, body->y1) - edge;
+	}
+
+	void note(int angle, int side) {
+		bool firm = ((body->looks | other->looks) & kBodyFirm) || (other->state & kBodyFirmKind);
+
+		// At first an eight ball is always sent rolling, whatever hits it.
+		if (rules < kRulesLater && other->type == kPartEightBall)
+			firm = false;
+
+		body->state = (body->state & ~kBodyMet) | (firm ? kBodyMetFixed : kBodyMetLoose);
+		body->hit = other;
+		body->hitAngle = wrap(angle);
+		body->hitSide = side;
+	}
+};
 
 /** Whether a surface stops a move, going by which way each of them faces. */
 static bool facesMove(int move, int surface) {
@@ -236,184 +493,65 @@ static bool cornerMeets(int before, int after, int surface) {
 	return (a >= 0 || a == wrap(0x8000)) && b <= 0;
 }
 
-void Simulation::setGravity(const Level &level) {
-	int gravity = level.gravity();
-	int air = level.airPressure();
+/** How high a line stands at a given x, or false for one straight up. */
+static bool heightAt(const Line &line, int x, int &y, bool wide) {
+	const int dx = line.x2 - line.x1;
+	const int dy = line.y2 - line.y1;
 
-	if (gravity < 140)
-		gravity = (gravity >> 2) + 1;
-	else if (gravity > 278)
-		gravity *= 2;
+	if (!dx)
+		return false;
 
-	if (air < 70)
-		air >>= 1;
+	if (wide)
+		y = (dy * line.x1 - dx * line.y1 - dy * x) / -dx;
 	else
-		air <<= 4;
+		y = wrap(wrap(dy * line.x1 - dx * line.y1) - dy * x) / -dx;
 
-	for (uint type = 0; type < kTypeCount; type++) {
-		const int density = materialOf(type).density;
-
-		if (density == air)
-			_pull[type] = 0;
-		else if (density > air)
-			_pull[type] = (int16)(gravity - gravity * air / density);
-		else
-			_pull[type] = (int16)(gravity * density / air - gravity);
-
-		_top[type] = 0x2600 - air;
-	}
-
-	_top[kPartBullet] = _top[kPartCannonball] = 0x3000;
-	_pull[kPartBullet] = _pull[kPartEightBall] = 0;
+	return true;
 }
 
-void Simulation::limitSpeed(Piece *piece) const {
-	const int top = _top[piece->type];
-
-	piece->vx = CLIP(piece->vx, -top, top);
-	piece->vy = CLIP(piece->vy, -top, top);
+uint Physics::sides(const Body *body) const {
+	// A bullet that has hit something has none left, but at first the one it
+	// begins with is felt all the same.
+	return _rules < kRulesLater ? MAX<uint>(body->corners, 1) : body->corners;
 }
 
-void Simulation::fall(Piece *piece) {
-	piece->vy += pullOn(piece);
-	limitSpeed(piece);
-	piece->force = piece->mass * (ABS(piece->vx) + ABS(piece->vy));
-}
-
-int Simulation::angleBetween(const Piece *a, const Piece *b) {
-	return angleOf(a->middleX() - b->middleX(), b->middleY() - a->middleY());
-}
-
-void Simulation::throwOff(Piece *piece, int angle, int speed) const {
-	piece->vx = (speed * sine(angle)) >> 14;
-	piece->vy = (speed * cosine(angle)) >> 14;
-}
-
-void Simulation::move(Piece *piece) {
-	if (piece->gone)
-		return;
-
-	// A teapot has had its go already.
-	if (piece->type != kPartTeapot)
-		work(piece);
-
-	piece->fineX += piece->vx;
-	piece->fineY += piece->vy;
-
-	if (piece->resting)
-		piece->fineY += (pullOn(piece) > 0) ? kSettle : -kSettle;
-
-	piece->x = piece->fineX >> kFractionBits;
-	piece->y = piece->fineY >> kFractionBits;
-
-	if (piece->x < kFarBefore || piece->x > kFarBeyond)
-		setAcross(piece, CLIP(piece->x, kFarBefore, kFarBeyond));
-
-	if (piece->y < kFarBefore || piece->y > kFarBeyond)
-		setDown(piece, CLIP(piece->y, kFarBefore, kFarBeyond));
-
-	place(piece);
-
-	piece->resting = piece->metFixed = piece->metLoose = piece->knocked = false;
-	findContact(piece);
-
-	if (!piece->rope[0])
-		return;
-
-	// Its rope may bring it somewhere else, and there is that to look at too.
-	Piece *const hit = piece->hit;
-	const bool heldLeft = piece->heldLeft;
-	const bool heldRight = piece->heldRight;
-	const bool pulled = pullRope(piece);
-
-	if (pulled)
-		piece->resting = piece->metFixed = piece->metLoose = piece->knocked = false;
-	else
-		piece->hit = nullptr;
-
-	findContact(piece);
-
-	if (!piece->hit && !pulled) {
-		piece->hit = hit;
-		piece->heldLeft = heldLeft;
-		piece->heldRight = heldRight;
-	}
-}
-
-struct Simulation::Meeting {
-	Piece *piece;    ///< what is moving
-	Piece *other;    ///< and what it may be running into
-	int move;        ///< which way it is going
-	bool had;        ///< whether it was already up against something
-	int hadAngle;    ///< and which way that faced
-	bool wholePart;  ///< whether its middle is that of its body, not its picture
-
-	bool goesOn(int angle) const { return had && carriesOn(angle, hadAngle); }
-	int middle() const { return piece->x + (wholePart ? bodyWidth(piece->type, piece->fullWidth) : piece->width) / 2; }
-	int dx() const { return piece->x - piece->lastX; }
-	int dy() const { return piece->y - piece->lastY; }
-
-	void note(int angle, int side) {
-		// An eight ball is always sent rolling, whatever hits it.
-		piece->metFixed = other->type != kPartEightBall && (piece->firm || other->firm || !other->loose);
-		piece->metLoose = !piece->metFixed;
-		piece->hit = other;
-		piece->hitAngle = wrap(angle);
-		piece->hitSide = side;
-	}
-
-	/** Whether the two are anywhere near each other. */
-	bool near(bool touching) const {
-		const int edge = touching ? 1 : 0;
-
-		return other->x < piece->x + piece->width + ABS(dx()) + edge
-			&& other->x + other->width > MIN(piece->x, piece->lastX) - edge
-			&& other->y < piece->y + piece->height + ABS(dy()) + edge
-			&& other->y + other->height > MIN(piece->y, piece->lastY) - edge;
-	}
-};
-
-/** Which corner comes after one, in an outline that may be only partly used. */
-static uint nextCorner(uint corner, uint count) {
-	return (corner && corner + 1 == count) ? 0 : corner + 1;
-}
-
-bool Simulation::meetSides(Meeting &meeting) {
+bool Physics::meetSides(Meeting &meeting) const {
 	// The corners of what is moving, against the sides of what is not.
-	Piece *const piece = meeting.piece;
-	const Piece *const other = meeting.other;
+	Body *const body = meeting.body;
+	const Body *const other = meeting.other;
+	const int otherX = other->x;
+	const int otherY = other->y;
+	const bool wide = _rules >= kRulesLater;
 	bool met = false;
 
-	for (uint i = 0; !i || i < other->corners; i++) {
-		const Piece::Corner &from = other->outline[i];
-		const Piece::Corner &to = other->outline[nextCorner(i, other->corners)];
+	for (uint i = 0; i < sides(other); i++) {
+		const Corner &from = other->outline[i];
+		const Corner &to = other->cornerAfter(i);
 
 		if (!facesMove(meeting.move, from.angle))
 			continue;
 
-		for (uint j = 0; !j || j < piece->corners; j++) {
-			const Piece::Corner &before = piece->outline[j];
-			const Piece::Corner &corner = piece->outline[nextCorner(j, piece->corners)];
+		for (uint j = 0; j < sides(body); j++) {
+			const Corner &corner = body->cornerAfter(j);
+			const int dx = meeting.dx();
+			const int dy = meeting.dy();
 
-			if (!cornerMeets(before.angle, corner.angle, from.angle))
-				continue;
-
-			if (!meeting.dx() && !meeting.dy())
+			if (!cornerMeets(body->outline[j].angle, corner.angle, from.angle) || (!dx && !dy))
 				continue;
 
 			Line path;
 
-			path.x1 = piece->lastX + corner.x - (other->x + from.x);
-			path.y1 = piece->lastY + corner.y - (other->y + from.y);
-			path.x2 = path.x1 + meeting.dx();
-			path.y2 = path.y1 + meeting.dy();
+			path.x1 = body->x1 + corner.x - (otherX + from.x);
+			path.y1 = body->y1 + corner.y - (otherY + from.y);
+			path.x2 = path.x1 + dx;
+			path.y2 = path.y1 + dy;
 
 			Line side = {0, 0, to.x - from.x, to.y - from.y};
 			int x, y;
 
 			lengthen(side);
 
-			if (!cross(path, side, x, y) || (x == side.x2 && y == side.y2))
+			if (!cross(path, side, x, y, wide) || (x == side.x2 && y == side.y2))
 				continue;
 
 			// It comes to rest a pixel clear of the side.
@@ -424,27 +562,30 @@ bool Simulation::meetSides(Meeting &meeting) {
 			side.x2 += kOutwardX[facing];
 			side.y2 += kOutwardY[facing];
 
-			if (meeting.goesOn(from.angle) ? heightAt(side, path.x2, y) : cross(path, side, x, y)) {
-				if (!meeting.goesOn(from.angle))
-					piece->x += x - path.x2;
+			const bool goesOn = meeting.goesOn(from.angle);
 
-				piece->y += y - path.y2;
+			if (goesOn ? heightAt(side, path.x2, y, _kinds->wide()) : cross(path, side, x, y, wide)) {
+				if (!goesOn)
+					body->x += x - path.x2;
+
+				body->y += y - path.y2;
 			} else {
-				piece->x = piece->lastX;
-				piece->y = piece->lastY;
+				body->x = body->x1;
+				body->y = body->y1;
 			}
 
-			place(piece);
+			place(body);
+			body->looks &= ~kBodyByCorners;
 			meeting.note(from.angle, i);
 
-			const int middle = meeting.middle() - (other->x + from.x);
+			const int middle = middleOf(body) - (otherX + from.x);
 
-			if (between(side.x1, side.x2, middle))
-				piece->heldLeft = piece->heldRight = true;
-			else if (side.x1 < side.x2 ? side.x1 > middle : side.x2 <= middle)
-				piece->heldRight = true;
+			if (alongLine(side.x1, side.x2, middle))
+				body->heldLeft = body->heldRight = true;
+			else if (side.x1 < side.x2 ? side.x1 <= middle : side.x2 > middle)
+				body->heldLeft = true;
 			else
-				piece->heldLeft = true;
+				body->heldRight = true;
 
 			met = true;
 		}
@@ -453,63 +594,57 @@ bool Simulation::meetSides(Meeting &meeting) {
 	return met;
 }
 
-bool Simulation::meetCorners(Meeting &meeting) {
+bool Physics::meetCorners(Meeting &meeting) const {
 	// And the other way about: its sides against the corners of the other.
-	Piece *const piece = meeting.piece;
-	const Piece *const other = meeting.other;
-	const Piece::Corner &first = piece->outline[0];
-	const Piece::Corner &second = piece->outline[1];
-	const int startX = piece->x + first.x;
-	const int startY = piece->y + first.y;
-	Line now = {startX, startY, piece->x + second.x, piece->y + second.y};
+	Body *const body = meeting.body;
+	const Body *const other = meeting.other;
+	const int startX = body->x + body->outline[0].x;
+	const int startY = body->y + body->outline[0].y;
+	Line now = {startX, startY, body->x + body->outline[1].x, body->y + body->outline[1].y};
+	const bool wide = _rules >= kRulesLater;
 	bool met = false;
 
-	for (uint i = 0; !i || i < piece->corners; i++) {
-		const Piece::Corner &from = piece->outline[i];
-
+	for (uint i = 0; i < sides(body); i++) {
 		// A corner stays where it was when the side before it was looked at,
 		// whatever that side has run into since.
 		if (i) {
-			const uint next = nextCorner(i, piece->corners);
+			const uint next = (i + 1) % body->corners;
 
 			now.x1 = now.x2;
 			now.y1 = now.y2;
-			now.x2 = next ? piece->x + piece->outline[next].x : startX;
-			now.y2 = next ? piece->y + piece->outline[next].y : startY;
+			now.x2 = next ? body->x + body->outline[next].x : startX;
+			now.y2 = next ? body->y + body->outline[next].y : startY;
 		}
 
-		const int surface = wrap(from.angle + 0x8000);
+		const int angle = body->outline[i].angle;
+		const int surface = wrap(angle + 0x8000);
 
 		if (!facesMove(meeting.move, surface))
 			continue;
 
-		const int left = now.x1;
-		const int top = now.y1;
+		for (uint j = 0; j < sides(other); j++) {
+			const Corner &corner = other->cornerAfter(j);
+			const int dx = meeting.dx();
+			const int dy = meeting.dy();
 
-		for (uint j = 0; !j || j < other->corners; j++) {
-			const Piece::Corner &before = other->outline[j];
-			const Piece::Corner &corner = other->outline[nextCorner(j, other->corners)];
-
-			if (!cornerMeets(before.angle, corner.angle, from.angle))
+			if (!cornerMeets(other->outline[j].angle, corner.angle, angle) || (!dx && !dy))
 				continue;
 
-			if (!meeting.dx() && !meeting.dy())
-				continue;
+			const int cornerX = other->x + corner.x - now.x1;
+			const int cornerY = other->y + corner.y - now.y1;
+			Line path = {cornerX + dx, cornerY + dy, cornerX, cornerY};
 
-			const int middle = meeting.middle() - left;
-			Line path;
+			// It was drawn the other way at first, which shows when a sum
+			// just does not fit into 16 bits.
+			if (!wide)
+				path = {cornerX, cornerY, cornerX + dx, cornerY + dy};
 
-			path.x1 = other->x + corner.x - left;
-			path.y1 = other->y + corner.y - top;
-			path.x2 = path.x1 + meeting.dx();
-			path.y2 = path.y1 + meeting.dy();
-
-			Line side = {0, 0, now.x2 - left, now.y2 - top};
+			Line side = {0, 0, now.x2 - now.x1, now.y2 - now.y1};
 			int x, y;
 
 			lengthen(side);
 
-			if (!cross(path, side, x, y) || (x == side.x2 && y == side.y2))
+			if (!cross(path, side, x, y, wide) || (x == side.x2 && y == side.y2))
 				continue;
 
 			const int facing = sideOf(surface);
@@ -519,23 +654,27 @@ bool Simulation::meetCorners(Meeting &meeting) {
 			side.x2 -= kOutwardX[facing];
 			side.y2 -= kOutwardY[facing];
 
-			if (meeting.goesOn(surface) ? heightAt(side, path.x1, y) : cross(path, side, x, y)) {
-				if (!meeting.goesOn(surface))
-					piece->x -= x - path.x1;
+			const bool goesOn = meeting.goesOn(surface);
+			const int middle = middleOf(body) - now.x1;
 
-				piece->y -= y - path.y1;
+			if (goesOn ? heightAt(side, cornerX, y, _kinds->wide()) : cross(path, side, x, y, wide)) {
+				if (!goesOn)
+					body->x -= x - cornerX;
+
+				body->y -= y - cornerY;
 			} else {
-				piece->x = piece->lastX;
-				piece->y = piece->lastY;
+				body->x = body->x1;
+				body->y = body->y1;
 			}
 
-			place(piece);
+			place(body);
+			body->looks |= kBodyByCorners;
 			meeting.note(surface, j);
 
-			if ((left > now.x2) == (middle > x))
-				piece->heldLeft = true;
+			if ((now.x1 <= now.x2) == (middle <= x))
+				body->heldLeft = true;
 			else
-				piece->heldRight = true;
+				body->heldRight = true;
 
 			met = true;
 		}
@@ -544,629 +683,234 @@ bool Simulation::meetCorners(Meeting &meeting) {
 	return met;
 }
 
-bool Simulation::passesThrough(uint16 type, uint16 other) const {
-	if (type == kPartCat && other == kPartMouse)
-		return true;
-
-	if (!_evenMore)
+bool Physics::findContact(Body *body) {
+	if (!body->outline)
 		return false;
 
-	const uint16 low = MIN(type, other), high = MAX(type, other);
-
-	return (low == kPartCat && high == kPartMouse) || (low == kPartMouse && high == kPartCheese)
-		|| (low == kPartMel && (high == kPartMel || high == kPartMelHouse));
-}
-
-bool Simulation::findContact(Piece *piece) {
-	if (!piece->solid)
-		return false;
-
-	Piece *const had = piece->hit;
 	Meeting meeting;
+	Body *const had = body->hit;
 	bool met = false;
 
-	meeting.piece = piece;
+	meeting.body = body;
 	meeting.had = had != nullptr;
-	meeting.hadAngle = piece->hitAngle;
-	meeting.wholePart = _evenMore;
-	meeting.move = angleOf(piece->lastX - piece->x, piece->y - piece->lastY);
-	piece->heldLeft = piece->heldRight = false;
+	meeting.hadAngle = body->hitAngle;
+	meeting.rules = _rules;
+	body->heldLeft = body->heldRight = false;
+	meeting.aim();
+
+	// Later on, what has not moved stays up against what it was.
+	if (_rules >= kRulesLater && !meeting.dx() && !meeting.dy())
+		return false;
 
 	// What it was lying against is seen to first, and then everything else.
-	Piece *other = had ? had : first(kWhichBoth);
-	bool again = had != nullptr;
+	for (int pass = had ? 0 : 1; pass < 2; pass++) {
+		for (Body *other = pass ? first(kAllOnes) : had; other; other = pass ? after(other, kAllOnes) : nullptr) {
+			if (other == body || !other->outline || other->absent() || rides(body, other))
+				continue;
 
-	while (other) {
-		bool rides = false;
+			if (pass && (other == had || passesThrough(body->type, other->type)))
+				continue;
 
-		if (piece->type == kPartBucket) {
-			for (const Piece *rider = piece->near; rider && !rides; rider = rider->near)
-				rides = rider == other;
-		}
-
-		if (!rides && other != piece && (again || other != had) && other->solid && !other->gone
-			&& (again || !passesThrough(piece->type, other->type))) {
 			meeting.other = other;
 
-			for (int way = 0; way < 2; way++) {
-				if (!meeting.near(way && !again))
-					continue;
+			if (meeting.near(false) && meetSides(meeting)) {
+				meeting.aim();
+				met = true;
+			}
 
-				if (way ? meetCorners(meeting) : meetSides(meeting)) {
-					met = true;
-					meeting.move = angleOf(piece->lastX - piece->x, piece->y - piece->lastY);
-				}
+			if (meeting.near(pass && _rules < kRulesLater) && meetCorners(meeting)) {
+				meeting.aim();
+				met = true;
 			}
 		}
-
-		other = again ? first(kWhichBoth) : after(other, kWhichBoth);
-		again = false;
 	}
 
 	if (!met)
-		piece->hit = nullptr;
-	else if (meeting.goesOn(piece->hitAngle))
-		piece->resting = true;
+		body->hit = nullptr;
+	else if (meeting.goesOn(body->hitAngle))
+		body->state |= kBodyResting;
 
 	return met;
 }
 
-int Simulation::contactSlope(const Piece *piece) const {
-	int angle = piece->hitAngle;
+/** Which way what something is up against faces. */
+static int faceOf(const Body *body) {
+	const int angle = wrap(body->hitAngle);
+
+	return !angle && body->hit->type == kPartMessage ? wrap(kSlopingTop) : angle;
+}
+
+int Physics::contactSlope(const Body *body) const {
+	int angle = faceOf(body);
 
 	// On the flat with nothing under one end, it is slipping off the corner.
-	if (angle == 0 || angle == wrap(kFlatCeiling)) {
-		if (!piece->heldLeft)
+	if (!angle || angle == wrap(kFlatCeiling)) {
+		if (!body->heldLeft)
 			angle += kCornerSlope;
-		else if (!piece->heldRight)
+		else if (!body->heldRight)
 			angle -= kCornerSlope;
 	}
 
 	return wrap(angle);
 }
 
-static int fineEdge(int place, bool far) {
-	return far ? (place + 1) * kFraction - 1 : place * kFraction;
-}
+void Physics::rest(Body *body) const {
+	const Body *const other = body->hit;
+	const bool skims = _rules >= kRulesLater && ABS<int>(body->vx) >= kOverCorners;
+	const int slope = skims ? faceOf(body) : contactSlope(body);
+	int friction = frictionOf(body);
 
-void Simulation::rest(Piece *piece) {
-	const Piece *const other = piece->hit;
-	const int slope = contactSlope(piece);
-	const bool belt = other->type == kPartConveyor && other->run;
-	const int64 friction = belt ? 256 : MAX(materialOf(piece->type).friction, materialOf(other->type).friction);
+	if (other->type == kPartConveyor && other->run)
+		friction = 256;
+	else if (body->type != kPartProgrammableBall)
+		friction = MAX(friction, frictionOf(other));
+
+	const int pull = pullOn(body);
 	const int64 across = cosine(-slope);
 	const int64 along = sine(-slope);
-	const int64 weight = ABS(pullOn(piece));
+	const int64 weight = ABS(pull);
 	const int64 press = (weight * across) >> 14;
-	const bool uphill = (piece->vx > 0 && slope > 0) || (piece->vx < 0 && slope < 0);
-	const int64 climb = uphill ? ((piece->vx * along) >> 14) : 0;
+	int speed = body->vx;
+	const bool uphill = (speed > 0 && slope > 0) || (speed < 0 && slope < 0);
+	const int64 climb = uphill ? ((speed * along) >> 14) : 0;
 	const int64 grip = ((ABS(press) + ABS(climb)) * friction) >> 8;
-	const int loss = piece->drags ? kDraggingLoss : kRollingLoss;
-	const int drag = (int)ABS((grip * across) >> 14) + loss;
+	int drag = ABS((int)((grip * across) >> 14));
 
-	piece->vx += (int)((((weight * along) >> 14) * ABS(across)) >> 14);
-	piece->vx = towardsZero(piece->vx, drag);
+	if (friction || _rules < kRulesLater)
+		drag += (body->state & kBodyDrags) ? kDraggingLoss : kRollingLoss;
 
-	const bool under = wrap(slope + 0x4000) < 0;
+	speed = wrap(speed + (int)((ABS(across) * ((along * weight) >> 14)) >> 14));
+	speed = towardsZero(speed, drag);
+	body->vx = (int16)speed;
+	body->vy = (int16)(((int64)(wrap(slope + 0x4000) < 0 ? -speed : speed) * along) >> 14);
+	limitSpeed(body);
 
-	piece->vy = (int)(((under ? -piece->vx : piece->vx) * along) >> 14);
-	limitSpeed(piece);
-	piece->fineY = fineEdge(piece->y, pullOn(piece) >= 0);
+	if (_rules >= kRulesLater && body->fineX != body->x * kFraction)
+		body->fineX = fineEdge(body->x, speed >= 0);
+
+	body->fineY = fineEdge(body->y, pull >= 0);
 }
 
-void Simulation::thud(const Piece *piece) {
-	if (piece->type == kPartBowlingBall && ABS(piece->vx) + ABS(piece->vy) > kLoudLanding)
-		requestSound(kSoundThud);
+void Physics::settle(Body *body) const {
+	body->fineX = fineEdge(body->x, body->vx >= 0);
+	body->fineY = fineEdge(body->y, pullOn(body) >= 0);
 }
 
-void Simulation::bounce(Piece *piece) {
-	const int slope = contactSlope(piece);
-	int spring = MIN(materialOf(piece->type).bounce, materialOf(piece->hit->type).bounce);
+void Physics::bounce(Body *body) {
+	const int slope = contactSlope(body);
+	int spring = MIN(bounceOf(body), bounceOf(body->hit));
+	int vx = body->vx;
+	int vy = body->vy;
 
 	// A super ball comes off anything that is not soft faster than it went in.
-	if (piece->type == kPartSuperBall && spring >= 0x80)
-		spring = materialOf(piece->type).bounce;
+	if (body->type == kPartSuperBall && spring >= 0x80)
+		spring = bounceOf(body);
 
-	thud(piece);
-	rotate(piece->vx, piece->vy, slope);
-	piece->vy = (piece->type == kPartEightBall) ? -piece->vy
-		: towardsZero(-((piece->vy * spring) >> 8), kDeadBounce);
-	rotate(piece->vx, piece->vy, -slope);
-
-	piece->fineX = fineEdge(piece->x, piece->vx >= 0);
-	piece->fineY = fineEdge(piece->y, pullOn(piece) >= 0);
-	limitSpeed(piece);
+	land(body);
+	turn(vx, vy, slope);
+	vy = isElastic(body) ? -vy : towardsZero(-wrap((int)(((int64)vy * spring) >> 8)), kDeadBounce);
+	turn(vx, vy, -slope);
+	body->vx = (int16)vx;
+	body->vy = (int16)vy;
+	settle(body);
+	limitSpeed(body);
 }
 
-void Simulation::knock(Piece *piece) {
-	Piece *const other = piece->hit;
-	const int angle = wrap(angleBetween(piece, other) - 0x4000);
-	const int64 massA = materialOf(piece->type).mass;
-	const int64 massB = materialOf(other->type).mass;
-
-	thud(piece);
-	piece->knocked = other->knocked = true;
-
-	rotate(piece->vx, piece->vy, angle);
-	rotate(other->vx, other->vy, angle);
-
-	const int64 speedA = piece->vx;
-	const int64 speedB = other->vx;
-
-	piece->vx = (int)((massA * speedA + 2 * massB * speedB - massB * speedA) / (massA + massB));
-	other->vx = (int)((2 * massA * speedA + massB * speedB - massA * speedB) / (massA + massB));
-
-	rotate(piece->vx, piece->vy, -angle);
-	rotate(other->vx, other->vy, -angle);
-
-	piece->vx >>= 1;
-	piece->vy >>= 1;
-	other->vx >>= 1;
-	other->vy >>= 1;
-
-	// Two things all but still would lean on each other for ever.
-	bool push = piece->resting || (ABS(piece->vx) < kSluggish && ABS(other->vx) < kSluggish);
-
-	if (_evenMore && ABS(piece->vx) > ABS(piece->vy))
-		push = false;
-
-	if (push || piece->riding) {
-		const int harder = _evenMore ? kPushHarder : kPushApart;
-		const int apart = (piece->middleX() < other->middleX()) ? -harder : harder;
-
-		piece->vx = (apart < 0) ? MIN(piece->vx, apart) : MAX(piece->vx, apart);
-
-		if (!piece->riding)
-			other->vx = (apart < 0) ? MAX(other->vx, -apart) : MIN(other->vx, -apart);
-	}
-
-	limitSpeed(piece);
-	limitSpeed(other);
-
-	piece->fineX = fineEdge(piece->x, piece->vx >= 0);
-	piece->fineY = fineEdge(piece->y, pullOn(piece) >= 0);
-	other->fineX = fineEdge(other->x, other->vx >= 0);
-	other->fineY = fineEdge(other->y, pullOn(other) >= 0);
-}
-
-void Simulation::findRiders(Piece *bucket) {
-	const int left = bucket->lastX + kBucketWall;
-	const int right = left + kBucketMouth;
-
-	bucket->near = nullptr;
-
-	for (Piece *piece = _loose; piece; piece = piece->next) {
-		if (piece == bucket || piece->gone || piece->type == kPartBirdcage)
-			continue;
-
-		const int middle = piece->lastX + piece->width / 2;
-		const int bottom = piece->lastY + piece->height - ((_evenMore && piece->type == kPartRocket) ? 12 : 0);
-		const int deepest = bucket->lastY + bucket->height + (_evenMore ? 4 : 0);
-
-		if (middle <= left || middle >= right)
-			continue;
-
-		if ((piece->hit == bucket && piece->vy > 0)
-			|| (bottom > bucket->lastY + kBucketDepth && bottom < deepest)) {
-			piece->near = bucket->near;
-			bucket->near = piece;
-			piece->riding = true;
-			piece->vx = bucket->vx;
-			piece->vy = bucket->vy;
-
-			// The later game writes over how long it has been at things as well.
-			if (_evenMore)
-				piece->counter = bucket->y + kBucketDepth;
-		}
-	}
-}
-
-void Simulation::loadBucket(Piece *bucket) const {
-	for (const Piece *piece = bucket->near; piece; piece = piece->near)
-		bucket->mass = MIN(bucket->mass + piece->mass, kHeaviest);
-}
-
-void Simulation::carryRiders(Piece *bucket) {
-	const int dx = bucket->x - bucket->lastX;
-	const int dy = bucket->y - bucket->lastY;
-
-	if (!dx && !dy)
-		return;
-
-	for (Piece *piece = bucket->near; piece; piece = piece->near) {
-		setAcross(piece, piece->x + dx);
-		setDown(piece, piece->y + dy);
-		place(piece);
-	}
-}
-
-static int runLength(int dx, int dy) {
-	const int longer = MAX(ABS(dx), ABS(dy));
-	const int shorter = MIN(ABS(dx), ABS(dy));
-
-	return longer + (shorter >> 2) + (shorter >> 3);
-}
-
-/** Which of the ropes on a part goes to another first, or -1. */
-static int linkTo(const Piece *piece, const Piece *to) {
-	return (piece->link[0] == to) ? 0 : (piece->link[1] == to) ? 1 : -1;
-}
-
-/** Where a rope passes over a pulley, on one side of it or the other. */
-static int pulleyX(const Piece *pulley, int side) {
-	return pulley->x + pulley->tieX[side];
-}
-
-static int pulleyY(const Piece *pulley, int side) {
-	return pulley->y + pulley->tieY[side];
-}
-
-void Simulation::noteEnds(RunningRope *rope) const {
-	for (int end = 0; end < 2; end++) {
-		rope->x[end] = rope->end[end]->drawX + rope->end[end]->tieX[rope->slot[end]];
-		rope->y[end] = rope->end[end]->drawY + rope->end[end]->tieY[rope->slot[end]];
-	}
-}
-
-int Simulation::notedRun(const RunningRope *rope, int end) const {
-	const Piece *const next = rope->end[end]->link[rope->slot[end]];
-
-	if (!next)
-		return 0;
-
-	if (next == rope->end[1 - end])
-		return runLength(rope->x[end] - rope->x[1 - end], rope->y[end] - rope->y[1 - end]);
-
-	return runLength(rope->x[end] - pulleyX(next, end), rope->y[end] - pulleyY(next, end));
-}
-
-void Simulation::tieLengths(RunningRope *rope) const {
-	noteEnds(rope);
-	rope->allowed[0] = notedRun(rope, 0);
-	rope->allowed[1] = notedRun(rope, 1);
-}
-
-int Simulation::ropeRun(const RunningRope *rope, int end, int &dx, int &dy) const {
-	const Piece *const piece = rope->end[end];
-	const Piece *const next = piece->link[rope->slot[end]];
-	const int side = MAX(linkTo(next, piece), 0);
-
-	dx = piece->drawX + piece->tieX[rope->slot[end]];
-	dy = piece->drawY + piece->tieY[rope->slot[end]];
-
-	if (next->type == kPartPulley) {
-		dx -= pulleyX(next, 1 - side);
-		dy -= pulleyY(next, 1 - side);
-	} else {
-		dx -= next->drawX + next->tieX[side];
-		dy -= next->drawY + next->tieY[side];
-	}
-
-	return runLength(dx, dy);
-}
-
-int Simulation::ropeEffect(const RunningRope *rope, int end, bool down) const {
-	const int other = 1 - end;
-	const Piece *const next = rope->end[end]->link[rope->slot[end]];
-	const Piece *const last = rope->end[other]->link[rope->slot[other]];
-	const bool straight = next == rope->end[other];
-	const int nextY = straight ? rope->y[other] : pulleyY(next, other);
-	const int lastX = straight ? rope->x[end] : pulleyX(last, end);
-	const int lastY = straight ? rope->y[end] : pulleyY(last, end);
-
-	if (down ? (rope->y[end] < nextY) : (rope->y[end] > nextY))
-		return kRopeSlack;
-
-	const int sideways = (rope->x[other] > lastX) ? kRopeLeft : kRopeRight;
-
-	if (down)
-		return sideways | ((rope->y[other] < lastY) ? kRopeDown : kRopeUp);
-
-	return sideways | ((rope->y[other] > lastY) ? kRopeUp : kRopeDown);
-}
-
-bool Simulation::queueTipping(Piece *teeter, int force) {
-	uint at = 0;
-
-	for (uint i = 0; i < _tipping.size(); i++) {
-		if (_tipping[i].piece == teeter && _tipping[i].force >= force)
-			return false;
-	}
-
-	// The one in front stays there when another is hit just as hard, but the
-	// rest let the newcomer by.
-	if (!_tipping.empty() && _tipping[0].force >= force) {
-		for (at = 1; at < _tipping.size() && _tipping[at].force > force; at++)
-			;
-	}
-
-	_tipping.insert_at(at, Tipping(teeter, force));
-	return true;
-}
-
-/** Which way a pull on one end of a see-saw tips it, or 0 if it is there already. */
-static int tippedBy(const Piece *teeter, int slot, bool down) {
-	const int way = (down == (slot == 0)) ? -1 : 1;
-
-	return (teeter->picture == ((way < 0) ? kTeeterLeftDown : kTeeterRightDown)) ? 0 : way;
-}
-
-bool Simulation::teeterHeld(Piece *from, Piece *teeter, int trying, int mass, int force) {
-	if (teeter->held)
-		return true;
-
-	bool held = false;
-
-	teeter->asked = true;
-
-	for (int i = 0; i < 2 && !held; i++) {
-		RunningRope *const rope = teeter->rope[i];
-
-		if (!rope)
-			continue;
-
-		const int end = (rope->end[0] == teeter) ? 0 : 1;
-		Piece *const other = rope->end[1 - end];
-
-		if (other == from)
-			continue;
-
-		const bool down = (teeter->run > 0) == (rope->slot[end] != 0);
-
-		held = tug(teeter, other, rope->slot[1 - end], ropeEffect(rope, end, down) | trying, mass, force);
-	}
-
-	teeter->asked = false;
-	return held;
-}
-
-bool Simulation::tugTeeter(Piece *from, Piece *teeter, int slot, int effect, int mass, int force) {
-	RunningRope *const rope = teeter->rope[slot];
-	const bool trying = (effect & kRopeTrying) != 0;
-	const int way = effect & (kRopeSlack | kRopeUp | kRopeDown);
-
-	// What was let out has to be taken up again first.
-	if (way != kRopeSlack && rope->slack) {
-		if (!trying)
-			rope->slack--;
-
+bool Physics::rides(const Body *bucket, const Body *body) {
+	if (!bucket->isBucket())
 		return false;
+
+	for (const Body *rider = bucket->near; rider; rider = rider->near) {
+		if (rider == body)
+			return true;
 	}
-
-	if (way != kRopeSlack) {
-		const int run = teeter->run;
-		const int tips = tippedBy(teeter, slot, way == kRopeDown);
-		bool held = !tips;
-
-		if (!held && teeter->asked) {
-			// See-saws tied in a ring come back to where the pull began. It
-			// goes round if that is the way this one is going already.
-			held = tips != run;
-		} else if (!held) {
-			teeter->run = tips;
-			held = teeterHeld(from, teeter, effect & kRopeTrying, mass, force);
-
-			if (trying)
-				teeter->run = run;
-			else if (!held)
-				teeter->freed = true;
-		}
-
-		if (held)
-			teeter->held = true;
-	}
-
-	if (teeter->held)
-		return true;
-
-	if (way == kRopeSlack && !trying)
-		rope->slack++;
 
 	return false;
 }
 
-bool Simulation::tug(Piece *from, Piece *piece, int slot, int effect, int mass, int force) {
-	const bool trying = (effect & kRopeTrying) != 0;
-	const int way = effect & (kRopeUp | kRopeDown);
+void Physics::standsAt(const Body *body, int &middle, int &foot) const {
+	middle = body->width >> 1;
+	foot = body->height;
+}
 
-	switch (piece->type) {
-	case kPartTeeter:
-		return tugTeeter(from, piece, slot, effect, mass, force);
+void Physics::findRiders(Body *bucket) const {
+	const int left = bucket->x1 + kBucketWall;
+	const int right = left + kBucketMouth;
+	const int bottom = bucket->y1 + bucket->height + (_rules >= kRulesEvenMore ? kBucketBelow : 0);
 
-	case kPartBalloon:
-	case kPartBucket:
-	case kPartBirdcage:
-	case kPartCredit:
-		if (effect == kRopeSlack) {
-			piece->rope[0]->slack++;
-			return false;
-		}
+	bucket->near = nullptr;
 
-		// A see-saw has only to match what hangs from it; anything else has
-		// to be twice as strong.
-		if (((from->type == kPartTeeter) ? piece->force : 2 * (int64)piece->force) > force)
-			return true;
+	for (Body *body = _loose; body; body = body->next) {
+		if (body == bucket || body->absent() || body->type == kPartBirdcage)
+			continue;
 
-		if (piece->type == kPartBirdcage && effect == kRopeUp) {
-			piece->y -= kBirdcageJump;
-			piece->run++;
-			place(piece);
-		}
+		int middle, foot;
 
-		return false;
+		standsAt(body, middle, foot);
+		middle += body->x1;
+		foot += body->y1;
 
-	case kPartPistol: {
-		const int fires = piece->turned ? kRopeRight : kRopeLeft;
-		const int sideways = effect & (kRopeLeft | kRopeRight);
+		if (middle <= left || middle >= right)
+			continue;
 
-		if (effect == kRopeSlack) {
-			piece->rope[0]->slack++;
-			return false;
-		}
+		if ((body->hit != bucket || body->vy <= 0) && (foot <= bucket->y1 + kBucketDepth || foot >= bottom))
+			continue;
 
-		if (sideways && (sideways != fires || piece->run))
-			return true;
+		body->near = bucket->near;
+		bucket->near = body;
+		body->more |= kBodyRiding;
+		body->vx = bucket->vx;
+		body->vy = bucket->vy;
 
-		if (sideways && !trying)
-			piece->run = 1;
-
-		return false;
-	}
-
-	case kPartPlunger:
-	case kPartBulb:
-	case kPartMonkey: {
-		if (effect == kRopeSlack) {
-			piece->rope[0]->slack++;
-			return false;
-		}
-
-		const bool spent = (piece->type == kPartPlunger) ? piece->picture == 2
-			: piece->run || (piece->type == kPartMonkey && piece->picture >= 9);
-
-		if (way == kRopeUp || (way == kRopeDown && spent))
-			return true;
-
-		if (way != kRopeDown || trying || piece->run)
-			return false;
-
-		if (piece->type == kPartMonkey) {
-			if (piece->picture >= 5 && piece->picture <= 8)
-				piece->picture += 4;
-			else
-				startMonkey(piece);
-		} else {
-			if (piece->type == kPartBulb)
-				requestSound(kSoundSwitch);
-
-			piece->run = 1;
-		}
-
-		return false;
-	}
-
-	default:
-		// A hook, say, has nothing to give and does not mind.
-		return false;
+		// All but the first game write over how long it has been at things.
+		if (_rules >= kRulesEvenMore)
+			body->count = bucket->y + kBucketDepth;
 	}
 }
 
-void Simulation::slipOffPulley(RunningRope *rope, int end, int &missing) {
-	// A loose end being drawn in goes over the pulley it hung from.
-	Piece *const loose = rope->end[end];
-	const int other = 1 - end;
+void Physics::loadBucket(Body *bucket) const {
+	for (const Body *body = bucket->near; body; body = body->near)
+		bucket->mass = MIN(bucket->mass + body->mass, kHeaviest);
 
-	rope->allowed[end] -= missing;
-
-	if (rope->allowed[end] < 0) {
-		Piece *const pulley = loose->link[rope->slot[end]];
-
-		missing += rope->allowed[end];
-
-		if (pulley && pulley->type == kPartPulley) {
-			Piece *const next = pulley->link[end];
-			const int side = MAX(linkTo(next, pulley), 0);
-
-			loose->link[rope->slot[end]] = next;
-			next->link[side] = loose;
-			pulley->link[0] = pulley->link[1] = nullptr;
-			rope->allowed[end] = notedRun(rope, end);
-		}
-	}
-
-	rope->allowed[other] += missing;
+	if (bucket->type == kPartScale)
+		bucket->mass = MIN(bucket->mass + (bucket->extra >> 1), kHeaviest);
 }
 
-bool Simulation::pullRope(Piece *piece) {
-	RunningRope *const rope = piece->rope[0];
-	const int end = (rope->end[0] == piece) ? 0 : 1;
-	Piece *const other = rope->end[1 - end];
-	const int went = (piece->y > piece->lastY) - (piece->y < piece->lastY);
-	const bool ofRope = piece->type == kPartLooseEnd;
-	int &mine = rope->allowed[end];
-	int &theirs = rope->allowed[1 - end];
-	int dx, dy, unusedX, unusedY;
+void Physics::carryRiders(Body *bucket) const {
+	const int dx = bucket->x - bucket->x1;
+	const int dy = bucket->y - bucket->y1;
 
-	if (!piece->link[0] || !other->link[rope->slot[1 - end]])
-		return false;
+	if (!dx && !dy)
+		return;
 
-	const bool overPulley = piece->link[0]->type == kPartPulley;
-	int spare = theirs - ropeRun(rope, 1 - end, unusedX, unusedY);
-	const int run = ropeRun(rope, end, dx, dy);
-	int missing = run - mine;
+	for (Body *body = bucket->near; body; body = body->near)
+		setPlace(body, body->x + dx, body->y + dy);
+}
 
-	// Whatever the other end is not using is there for this one to have.
-	if (!ofRope && missing > 0 && spare > 0) {
-		const int taken = MIN(missing, spare);
+void Physics::keepHistory() {
+	for (Body *body = first(kAllOnes); body; body = after(body, kAllOnes)) {
+		body->x2 = body->x1;
+		body->y2 = body->y1;
+		body->x1 = body->x;
+		body->y1 = body->y;
 
-		missing -= taken;
-		mine = run - missing;
-		theirs -= taken;
-	}
-
-	// The heavier of the two draws the lighter one in after it.
-	if (missing > 0 && other->loose && other->type != kPartLooseEnd && !ofRope && piece->mass > other->mass) {
-		const int64 pull = (int64)missing * (piece->mass - other->mass) + piece->mass;
-		int drawn = MIN<int>(MAX<int>((int)(pull / piece->mass), 1), ABS(theirs));
-
-		if (drawn) {
-			theirs -= drawn;
-			pullRope(other);
-
-			other->resting = other->metFixed = other->metLoose = other->knocked = false;
-			findContact(other);
-
-			// It may not have been able to come all that way.
-			const int left = ropeRun(rope, 1 - end, unusedX, unusedY) - theirs;
-
-			theirs += left;
-			drawn -= left;
-
-			if (drawn) {
-				mine += drawn;
-				missing = run - mine;
-			}
+		// The third game draws to one page instead of two in turn, and has no
+		// need of where anything was two steps ago.
+		if (_kinds->wide()) {
+			body->x2 = body->x1;
+			body->y2 = body->y1;
 		}
+
+		body->picture2 = body->picture1;
+		body->picture1 = body->picture;
+		body->count2 = body->count1;
+		body->count1 = body->count;
+		body->extra2 = body->extra1;
+		body->extra1 = body->extra;
 	}
 
-	if (missing <= 0)
-		return false;
-
-	if (other->type == kPartLooseEnd && !ofRope) {
-		if (overPulley)
-			slipOffPulley(rope, 1 - end, missing);
-
-		return false;
-	}
-
-	// The rest it cannot have, so it is brought back to where its rope ends.
-	setAcross(piece, piece->x + dx * mine / run - dx);
-	setDown(piece, piece->y + dy * mine / run - dy);
-	place(piece);
-
-	piece->vx = (int16)((piece->x - piece->lastX) * kFraction);
-	limitSpeed(piece);
-
-	if (piece->x == piece->lastX)
-		piece->vy = 0;
-
-	if (ofRope || !went)
-		return true;
-
-	const int effect = ropeEffect(rope, end, went > 0);
-
-	if (other->type == kPartTeeter) {
-		const int tips = tippedBy(other, rope->slot[1 - end], (effect & kRopeDown) != 0);
-
-		if (queueTipping(other, piece->force)) {
-			other->run = tips;
-			other->force = piece->force;
-		}
-	} else {
-		tug(piece, other, 0, effect, materialOf(piece->type).mass, piece->force);
-	}
-
-	return true;
+	for (uint i = 0; i < _ropes.size(); i++)
+		_ropes[i]->keepHistory();
 }
 
 } // End of namespace Tim

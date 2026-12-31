@@ -28,6 +28,7 @@
 #include "tim/kinds.h"
 #include "tim/maths.h"
 #include "tim/resource.h"
+#include "tim/shapes.h"
 
 namespace Tim {
 
@@ -311,6 +312,17 @@ bool Kinds::load(TimArchive &archive, bool wide) {
 	}
 
 	return true;
+}
+
+void Kinds::loadFirst() {
+	for (uint i = 0; i < kKindCount; i++) {
+		const Material &material = materialOf(i);
+
+		_kinds[i].density = material.density;
+		_kinds[i].mass = material.mass;
+		_kinds[i].bounce = material.bounce;
+		_kinds[i].friction = material.friction;
+	}
 }
 
 static int thicknessOf(int airPressure) {

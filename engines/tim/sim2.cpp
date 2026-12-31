@@ -34,7 +34,6 @@ static const uint16 kPulley = 7;
 static const uint16 kCage = 0xb;
 static const uint16 kLooseEnd = 0x31;
 static const uint16 kProgrammable = 0x57;
-static const uint16 kFan = 0x3e;
 static const uint16 kGear = 0xe;
 static const uint16 kSmallGear = 0x56;
 
@@ -73,70 +72,17 @@ static int pictureNow(const Animation *animation, uint16 type, int picture) {
 	return picture;
 }
 
-Rope::Rope() : owner(nullptr) {
-	for (int i = 0; i < 2; i++) {
-		end[i] = startEnd[i] = nullptr;
-		slot[i] = startSlot[i] = 0;
-	}
-
-	for (int i = 0; i < 3; i++)
-		slack[i] = x[i][0] = x[i][1] = y[i][0] = y[i][1] = 0;
-}
-
-Body::Body() :
-		type(0), state(0), looks(0), more(0), next(nullptr), part(-1), picture(0), picture1(0),
-		picture2(0), startPicture(0), run(0), startRun(0), startLooks(0), fineX(0), fineY(0), x(0),
-		y(0), x1(0), y1(0), x2(0), y2(0), startX(0), startY(0), drawX(0), drawY(0), vx(0), vy(0),
-		mass(0), force(0), width(0), height(0), turnWidth(0), turnHeight(0), solidWidth(0),
-		solidHeight(0), belt(nullptr), beltX(0), beltY(0), beltSize(0), fuseX(0), fuseY(0),
-		near(nullptr), nearX(0), nearY(0), outline(nullptr), corners(0), hit(nullptr), hitAngle(0),
-		hitSide(0), heldLeft(false), heldRight(false), count(0), count1(0), count2(0), extra(0),
-		extra1(0), extra2(0), ownDensity(0), ownBounce(0), ownFriction(0), ownPull(0) {
-	for (uint i = 0; i < ARRAYSIZE(link); i++)
-		link[i] = nullptr;
-
-	for (int i = 0; i < 2; i++) {
-		startLink[i] = plug[i] = nullptr;
-		rope[i] = nullptr;
-		tieX[i] = tieY[i] = 0;
-	}
-}
-
 LaterSimulation::LaterSimulation() :
-		_renderer(nullptr), _kinds(nullptr), _fixed(nullptr), _loose(nullptr), _airPressure(0),
-		_gravity(0), _steps(0), _goalSteps(0), _won(false), _goalHold(0), _random("tim2") {
+		Physics(kRulesLater), _renderer(nullptr), _airPressure(0), _gravity(0), _goalSteps(0),
+		_goalHold(0), _random("tim2") {
 	for (uint i = 0; i < kKindCount; i++)
 		_idle[i] = i == 0x2a ? 0x8c : 0x78;
 }
 
-LaterSimulation::~LaterSimulation() {
-	clear();
-}
-
 void LaterSimulation::clear() {
-	for (uint i = 0; i < _bodies.size(); i++)
-		delete _bodies[i];
-
-	for (uint i = 0; i < _ropes.size(); i++)
-		delete _ropes[i];
-
-	_bodies.clear();
-	_ropes.clear();
-	_tipping.clear();
+	Physics::clear();
 	_goals.clear();
-	_pendingSounds.clear();
-	_fixed = _loose = nullptr;
-	_steps = _goalSteps = 0;
-	_won = false;
-}
-
-void LaterSimulation::requestSound(uint16 id) {
-	for (uint i = 0; i < _pendingSounds.size(); i++) {
-		if (_pendingSounds[i] == id)
-			return;
-	}
-
-	_pendingSounds.push_back(id);
+	_goalSteps = 0;
 }
 
 static bool isRope(const Body *body) {
@@ -300,14 +246,6 @@ void LaterSimulation::place(Body *body) const {
 	}
 }
 
-void LaterSimulation::setPlace(Body *body, int x, int y) const {
-	body->x = x;
-	body->y = y;
-	body->fineX = x * kFraction;
-	body->fineY = y * kFraction;
-	place(body);
-}
-
 void LaterSimulation::setOutline(Body *body, uint shape) const {
 	const Kind &kind = (*_kinds)[body->type];
 
@@ -319,32 +257,6 @@ void LaterSimulation::setOutline(Body *body, uint shape) const {
 
 	body->outline = &kind.shapes[shape].corners[0];
 	body->corners = kind.shapes[shape].corners.size();
-}
-
-Body *LaterSimulation::first(int which) const {
-	if ((which & kFixedOnes) && _fixed)
-		return _fixed;
-
-	return (which & kLooseOnes) ? _loose : nullptr;
-}
-
-Body *LaterSimulation::after(const Body *body, int which) const {
-	if (body->next || !(body->state & kBodyFixed))
-		return body->next;
-
-	return (which & kLooseOnes) ? _loose : nullptr;
-}
-
-bool LaterSimulation::rides(const Body *bucket, const Body *body) {
-	if (!bucket->isBucket())
-		return false;
-
-	for (const Body *rider = bucket->near; rider; rider = rider->near) {
-		if (rider == body)
-			return true;
-	}
-
-	return false;
 }
 
 bool LaterSimulation::rollsAfterwards(const Body *body) const {
@@ -472,11 +384,6 @@ void LaterSimulation::joinParts(const Common::Array<Body *> &bodies) {
 			if (plugs[k] >= 0 && plugs[k] < count)
 				body->plug[k] = bodies[plugs[k]];
 		}
-
-		if (part.isPulley()) {
-			body->rope[0] = new Rope();
-			_ropes.push_back(body->rope[0]);
-		}
 	}
 
 	for (int i = 0; i < count; i++) {
@@ -551,9 +458,6 @@ void LaterSimulation::reset() {
 	for (uint i = 0; i < _ropes.size(); i++) {
 		Rope *const rope = _ropes[i];
 
-		if (!rope->owner)
-			continue;
-
 		for (int end = 0; end < 2; end++) {
 			rope->end[end] = rope->startEnd[end];
 			rope->slot[end] = rope->startSlot[end];
@@ -577,132 +481,192 @@ void LaterSimulation::reset() {
 	keepHistory();
 }
 
-void LaterSimulation::keepHistory() {
-	for (Body *body = first(kAllOnes); body; body = after(body, kAllOnes)) {
-		body->x2 = body->x1;
-		body->y2 = body->y1;
-		body->x1 = body->x;
-		body->y1 = body->y;
-
-		// The third game draws to one page instead of two in turn, and has no
-		// need of where anything was two steps ago.
-		if (_kinds->wide()) {
-			body->x2 = body->x1;
-			body->y2 = body->y1;
-		}
-
-		body->picture2 = body->picture1;
-		body->picture1 = body->picture;
-		body->count2 = body->count1;
-		body->count1 = body->count;
-		body->extra2 = body->extra1;
-		body->extra1 = body->extra;
-	}
-
-	for (uint i = 0; i < _ropes.size(); i++) {
-		Rope *const rope = _ropes[i];
-
-		for (int ago = 2; ago > 0; ago--) {
-			rope->slack[ago] = rope->slack[ago - 1];
-
-			for (int end = 0; end < 2; end++) {
-				rope->x[ago][end] = rope->x[ago - 1][end];
-				rope->y[ago][end] = rope->y[ago - 1][end];
-			}
-		}
-	}
-}
-
 void LaterSimulation::work(Body *body) {
 	(this->*routinesOf(body->type).work)(body);
 }
 
-void LaterSimulation::step() {
-	for (Body *body = _fixed; body; body = body->next)
-		body->looks &= ~(kBodyWorked | kBodyHeld | kBodyFreed);
-
-	// The see-saws that something fell on go first, the hardest hit before.
-	for (uint i = 0; i < _tipping.size(); i++) {
-		if (!_tipping[i].body->is(kBodyWorked))
-			work(_tipping[i].body);
-	}
-
-	_tipping.clear();
-
-	for (Body *body = _fixed; body; body = body->next) {
-		if (body->is(kBodyDrives) && !body->is(kBodyGone | kBodyWorked))
-			work(body);
-	}
-
-	for (Body *body = _fixed; body; body = body->next) {
-		if (body->isGear() && !body->is(kBodyGone | kBodyWorked))
-			work(body);
-	}
-
-	for (Body *body = _fixed; body; body = body->next) {
-		if (!body->is(kBodyGone | kBodyWorked | kBodyDrives))
-			work(body);
-	}
-
-	for (Body *body = _loose; body; body = body->next) {
-		if (body->type == kFan)
-			work(body);
-	}
-
-	for (Body *body = _loose; body; body = body->next) {
-		if (!body->absent())
-			fall(body);
-
-		body->state &= ~(kBodyDone | kBodyMoved);
-		body->more &= ~kBodyRiding;
-	}
-
-	for (Body *body = _loose; body; body = body->next) {
-		if (!body->isBucket() && !body->absent())
-			move(body);
-	}
-
-	for (Body *body = _loose; body; body = body->next) {
-		if (body->isBucket() && !body->absent()) {
-			body->mass = (*_kinds)[body->type].mass;
-			findRiders(body);
-			loadBucket(body);
-		}
-	}
-
-	for (Body *body = _loose; body; body = body->next) {
-		if (body->isBucket() && !body->absent()) {
-			findRiders(body);
-			move(body);
-		}
-	}
-
-	for (Body *body = _loose; body; body = body->next) {
-		if (body->isBucket() && !body->absent()) {
-			findRiders(body);
-			carryRiders(body);
-		}
-	}
-
-	for (Body *body = _loose; body; body = body->next) {
-		if (!(body->state & kBodyDone))
-			react(body);
-	}
-
+void LaterSimulation::endStep() {
 	for (Body *body = _fixed; body; body = body->next) {
 		if (body->type >= 0x5b && body->type <= 0x5f && body->type != 0x5e)
 			shine(body);
 	}
 
-	for (uint i = 0; i < _ropes.size(); i++) {
-		if (_ropes[i]->owner)
-			noteEnds(_ropes[i]);
-	}
+	for (uint i = 0; i < _ropes.size(); i++)
+		noteEnds(_ropes[i]);
 
 	keepHistory();
 	_steps++;
 	checkGoals();
 	syncParts();
+}
+
+/** How far things may stray. */
+static const int kFarBefore = -1000;
+static const int kFarBeyond = 2000;
+
+void LaterSimulation::stray(Body *body) const {
+	if (body->x < kFarBefore || body->x > kFarBeyond || body->y < kFarBefore || body->y > kFarBeyond)
+		body->looks |= kBodyGone;
+}
+
+bool LaterSimulation::passesThrough(uint16 type, uint16 other) const {
+	const uint16 low = MIN(type, other);
+	const uint16 high = MAX(type, other);
+
+	return (low == 0xc && (high == 0x2a || high == 0x34))
+		|| (low == 0x2a && (high == 0x34 || high == 0x2a))
+		|| (low == 0x36 && (high == 0x36 || high == 0x3a));
+}
+
+void LaterSimulation::standsAt(const Body *body, int &middle, int &foot) const {
+	if (body->type == kPartRocket) {
+		middle = 0x2a;
+		foot = 0x3d;
+	} else if (body->type == 0x46) {
+		middle = 0x2f;
+		foot = 0x4a;
+	} else {
+		Physics::standsAt(body, middle, foot);
+	}
+}
+
+bool LaterSimulation::pulled(Body *from, Body *body, int slot, int effect, int mass, int32 force) {
+	return (this->*routinesOf(body->type).pulled)(from, body, slot, effect, mass, force);
+}
+
+/** How much two things that knock into each other get back, in 256ths. */
+static const int kKnockBack = 0xc0;
+
+/** Where the middle of something is taken to be when it is knocked. */
+static int middleDown(const Body *body) {
+	if (body->type == 0x4f)
+		return body->y + 0x13;
+
+	if (body->type == kPartBirdcage)
+		return body->y + 0x10;
+
+	return body->y + (body->solidHeight >> 1);
+}
+
+int LaterSimulation::angleBetween(const Body *a, const Body *b) {
+	return angleOf(a->x + (a->solidWidth >> 1) - (b->x + (b->solidWidth >> 1)), middleDown(b) - middleDown(a));
+}
+
+static const uint16 kSoundClick = 0xbf7;
+
+void LaterSimulation::knock(Body *body) {
+	Body *const other = body->hit;
+	Body *holder = nullptr;
+	Body *held = nullptr;
+
+	if (body->type == kPartEightBall && other->type == kPartEightBall)
+		requestSound(kSoundClick);
+
+	if (body->isBucket() || body->type == kPartBirdcage) {
+		holder = body;
+		held = other;
+	} else if (other->isBucket() || other->type == kPartBirdcage) {
+		holder = other;
+		held = body;
+	}
+
+	// Whatever is above a bucket or a cage slides off it to one side.
+	bool above = false;
+
+	if (holder && holder->type == kPartBirdcage)
+		above = held->y + held->solidHeight < holder->y + 0x1e;
+	else if (holder)
+		above = holder->y + holder->solidHeight - 14 < held->y;
+
+	const int angle = wrap(angleBetween(body, other) - 0x4000);
+	int ax = body->vx, ay = body->vy;
+	int bx = other->vx, by = other->vy;
+
+	turn(ax, ay, angle);
+	turn(bx, by, angle);
+
+	const bool away = ax <= 0;
+
+	if (away)
+		ax = -ax;
+
+	const int64 massA = body->mass;
+	const int64 massB = other->mass;
+	const int64 backA = (massA * kKnockBack) >> 8;
+	const int64 backB = (massB * kKnockBack) >> 8;
+	const int64 both = massA + massB;
+	const int newA = wrap((int)((massA * ax + massB * bx + backB * bx - backB * ax) / both));
+	const int newB = wrap((int)((massA * ax + backA * ax + massB * bx - backA * bx) / both));
+
+	ax = newA;
+	bx = newB;
+	turn(ax, ay, -angle);
+	turn(bx, by, -angle);
+
+	if (!away || holder) {
+		body->vx = (int16)ax;
+		body->vy = (int16)ay;
+	}
+
+	other->vx = (int16)bx;
+	other->vy = (int16)by;
+
+	if (holder) {
+		const int left = holder->x + 5;
+		const int right = holder->x + holder->solidWidth - 6;
+		const int middle = holder->x + (holder->solidWidth >> 1);
+		const int at = held->x + (held->solidWidth >> 1);
+		const int speed = ABS<int>(held->vx);
+
+		if (above) {
+			held->vx = (int16)(at < middle ? -speed : speed);
+		} else if (at <= left || (at >= middle && at < right)) {
+			held->vx = (int16)-speed;
+			holder->vx = (int16)(at > left ? 0 : ABS<int>(holder->vx));
+		} else {
+			held->vx = (int16)speed;
+			holder->vx = (int16)(at >= right ? -ABS<int>(holder->vx) : 0);
+		}
+	}
+
+	limitSpeed(body);
+	limitSpeed(other);
+	settle(body);
+	settle(other);
+}
+
+void LaterSimulation::react(Body *body) {
+	body->state |= kBodyDone;
+
+	if ((body->state & kBodyMetLoose) && !(body->hit->state & kBodyDone))
+		react(body->hit);
+
+	if (body->more & kBodyFrozen) {
+		if (!--body->extra)
+			body->more &= ~kBodyFrozen;
+
+		return;
+	}
+
+	if (!body->gone()) {
+		const uint16 type = body->type;
+
+		if ((body->state & kBodyMet) && (type == 0x36 || type == 0x6d || type == kPartSuperBall || type == 0x21))
+			(this->*routinesOf(type).hit)(body);
+
+		if ((body->state & kBodyMetFixed) && (this->*routinesOf(body->hit->type).hit)(body)) {
+			if (body->state & kBodyResting)
+				rest(body);
+			else
+				bounce(body);
+		} else if (!(body->state & kBodyMetFixed) && (body->state & kBodyMetLoose)
+				   && (this->*routinesOf(body->hit->type).hit)(body)) {
+			knock(body);
+		}
+	}
+
+	if (!(body->more & kBodyFrozen) && rollsAfterwards(body))
+		work(body);
 }
 
 int LaterSimulation::goalOf(const Body *body) const {

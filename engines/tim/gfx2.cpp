@@ -27,7 +27,7 @@
 #include "tim/gfx.h"
 #include "tim/image.h"
 #include "tim/level.h"
-#include "tim/sim.h"
+#include "tim/sim2.h"
 #include "tim/resource.h"
 
 /**

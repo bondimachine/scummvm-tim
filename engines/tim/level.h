@@ -120,9 +120,11 @@ enum PartType {
 	kPartSteelCable = 76,
 	kPartSnips = 77,
 	kPartFlint = 78,
+	kPartSmallGear = 86,
 	kPartProgrammableBall = 87,
 	kPartMirror = 94,
 	kPartLaserOutlet = 96,
+	kPartScale = 108,     ///< a bucket that says what is in it
 	kPartPoolCue = 117,
 	kPartElectricPlug = 120,
 	kPartLaterTeeter = 139,

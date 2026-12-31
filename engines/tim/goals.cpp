@@ -214,17 +214,17 @@ static const Clause kClauses[] = {
 	{159, kEvery, kPartRocket, 0, ACROSS, UP_TO(-48), ANY_PICTURE}
 };
 
-static bool fits(const Clause &clause, const Piece &piece) {
-	if (((clause.flags & kGone) && !piece.gone) || ((clause.flags & kRiding) && !piece.riding))
+static bool fits(const Clause &clause, const Body &body) {
+	if (((clause.flags & kGone) && !body.gone()) || ((clause.flags & kRiding) && !(body.more & kBodyRiding)))
 		return false;
 
-	if (((clause.flags & kHome) && !piece.home) || ((clause.flags & kEaten) && !piece.eaten)
-		|| ((clause.flags & kSucked) && !piece.sucked) || ((clause.flags & kPunched) && !piece.punched))
+	if (((clause.flags & kHome) && !body.home) || ((clause.flags & kEaten) && !body.eaten)
+		|| ((clause.flags & kSucked) && !body.sucked) || ((clause.flags & kPunched) && !body.punched))
 		return false;
 
-	return piece.x >= clause.left && piece.x <= clause.right && piece.y >= clause.top
-		&& piece.y <= clause.bottom && piece.picture >= clause.firstPicture
-		&& piece.picture <= clause.lastPicture;
+	return body.x >= clause.left && body.x <= clause.right && body.y >= clause.top
+		&& body.y <= clause.bottom && body.picture >= clause.firstPicture
+		&& body.picture <= clause.lastPicture;
 }
 
 /** Whether a machine that has to be left running a while has been. */
@@ -248,8 +248,8 @@ bool Simulation::lasts(bool holds, int steps) {
 }
 
 bool Simulation::allInside(uint16 type, const Common::Rect &room) const {
-	for (const Piece *piece = _loose; piece; piece = piece->next) {
-		if (piece->type == type && !room.contains(piece->x, piece->y))
+	for (const Body *body = _loose; body; body = body->next) {
+		if (body->type == type && !room.contains(body->x, body->y))
 			return false;
 	}
 
@@ -261,14 +261,14 @@ int Simulation::wallLeft(int &whole) const {
 
 	whole = 0;
 
-	for (const Piece *piece = _fixed; piece; piece = piece->next) {
-		if (piece->type != kPartBrickWall)
+	for (const Body *body = _fixed; body; body = body->next) {
+		if (body->type != kPartBrickWall)
 			continue;
 
-		whole += MAX(piece->fullWidth, piece->fullHeight);
+		whole += MAX(body->turnWidth, body->turnHeight);
 
-		if (!piece->gone && piece->width && piece->height)
-			left += MAX(piece->width, piece->height);
+		if (!body->gone() && body->width && body->height)
+			left += MAX(body->width, body->height);
 	}
 
 	return left;
@@ -287,12 +287,12 @@ bool Simulation::solved() {
 
 		listed = true;
 
-		for (const Piece *piece = first(kWhichBoth); piece; piece = after(piece, kWhichBoth)) {
-			if (piece->type != clause.type || ((clause.flags & kOwn) && !piece->own))
+		for (const Body *body = first(kAllOnes); body; body = after(body, kAllOnes)) {
+			if (body->type != clause.type || ((clause.flags & kOwn) && !body->own))
 				continue;
 
 			count++;
-			fitting += fits(clause, *piece) ? 1 : 0;
+			fitting += fits(clause, *body) ? 1 : 0;
 		}
 
 		switch (clause.want) {
@@ -323,17 +323,17 @@ bool Simulation::solvedSpecially(bool holds, bool listed) {
 
 	switch (_puzzle) {
 	case 2:
-		for (const Piece *piece = _loose; piece; piece = piece->next) {
+		for (const Body *body = _loose; body; body = body->next) {
 			// Reaching the floor of a basket is enough, even in passing.
-			if (piece->type == kPartBowlingBall && piece->y != 264)
+			if (body->type == kPartBowlingBall && body->y != 264)
 				return false;
 		}
 		return true;
 
 	case 6:
 	case 58:
-		for (const Piece *piece = _fixed; piece; piece = piece->next) {
-			if (piece->type == kPartMouseCage && !piece->run) {
+		for (const Body *body = _fixed; body; body = body->next) {
+			if (body->type == kPartMouseCage && !body->run) {
 				_goalCount = 0;
 				return false;
 			}
@@ -343,15 +343,15 @@ bool Simulation::solvedSpecially(bool holds, bool listed) {
 	case 10:
 	case 32:
 	case 36:
-		for (const Piece *piece = first(kWhichBoth); piece; piece = after(piece, kWhichBoth)) {
-			if (_puzzle == 36 && piece->type == kPartCat && piece->picture)
+		for (const Body *body = first(kAllOnes); body; body = after(body, kAllOnes)) {
+			if (_puzzle == 36 && body->type == kPartCat && body->picture)
 				_goalCount = 1; // it was not to be bothered
 
-			if (piece->type == kPartPistol && piece->picture < 6)
+			if (body->type == kPartPistol && body->picture < 6)
 				holds = false;
 
-			if (_puzzle == 36 && ((piece->type == kPartFishbowl && piece->picture >= 11)
-								  || (piece->type == kPartBullet && !piece->gone)))
+			if (_puzzle == 36 && ((body->type == kPartFishbowl && body->picture >= 11)
+								  || (body->type == kPartBullet && !body->gone())))
 				holds = false;
 		}
 
@@ -359,28 +359,28 @@ bool Simulation::solvedSpecially(bool holds, bool listed) {
 		return holds && !_goalCount && (_puzzle == 36 || !_leftOver);
 
 	case 11:
-		for (const Piece *piece = _fixed; piece; piece = piece->next) {
-			if (piece->type != kPartFan)
+		for (const Body *body = _fixed; body; body = body->next) {
+			if (body->type != kPartFan)
 				continue;
 
 			count++;
 
-			if (!piece->run)
+			if (!body->run)
 				return false;
 		}
 		return count == 3;
 
 	case 13:
-		for (const Piece *piece = _fixed; piece; piece = piece->next) {
-			if (piece->type == kPartGear && piece->picture == piece->earlierPicture)
+		for (const Body *body = _fixed; body; body = body->next) {
+			if (body->type == kPartGear && body->picture == body->picture2)
 				return false;
 		}
 		return ++_goalCount > kKeepsGoing;
 
 	case 19:
 	case 48:
-		for (const Piece *piece = _fixed; piece; piece = piece->next) {
-			if (piece->type == kPartMonkey && (piece->picture < 1 || piece->picture > 4))
+		for (const Body *body = _fixed; body; body = body->next) {
+			if (body->type == kPartMonkey && (body->picture < 1 || body->picture > 4))
 				return _goalCount != 0;
 		}
 		return ++_goalCount > kKeepsGoing;
@@ -389,50 +389,50 @@ bool Simulation::solvedSpecially(bool holds, bool listed) {
 		return _loose && _loose->x > 480 && _loose->y == 200;
 
 	case 21:
-		for (const Piece *piece = _loose; piece; piece = piece->next) {
-			if (piece->type == kPartCat)
-				return piece->y > 300;
+		for (const Body *body = _loose; body; body = body->next) {
+			if (body->type == kPartCat)
+				return body->y > 300;
 		}
 		return false;
 
 	case 24:
-		for (const Piece *piece = _loose; piece; piece = piece->next) {
-			if (piece->type == kPartBalloon && (piece->picture || piece->x != piece->earlierX
-												|| piece->y != piece->earlierY))
+		for (const Body *body = _loose; body; body = body->next) {
+			if (body->type == kPartBalloon && (body->picture || body->x != body->x2
+												|| body->y != body->y2))
 				return false;
 		}
 		return _steps >= kSettledDown;
 
 	case 25:
-		for (const Piece *piece = _loose; piece; piece = piece->next) {
-			if (piece->type == kPartBalloon && piece->own && piece->startX > 300 && !piece->gone)
+		for (const Body *body = _loose; body; body = body->next) {
+			if (body->type == kPartBalloon && body->own && body->startX > 300 && !body->gone())
 				return false;
 		}
 		return true;
 
 	case 26:
-		for (const Piece *piece = _loose; piece; piece = piece->next) {
-			if (piece->type == kPartBowlingBall && piece->startY > 100 && piece->y - piece->startY == 64)
+		for (const Body *body = _loose; body; body = body->next) {
+			if (body->type == kPartBowlingBall && body->startY > 100 && body->y - body->startY == 64)
 				return true;
 		}
 		return false;
 
 	case 66:
-		for (const Piece *piece = _loose; piece; piece = piece->next) {
-			if (piece->type == kPartBaseball && piece->startX == 537 && piece->y >= 64)
+		for (const Body *body = _loose; body; body = body->next) {
+			if (body->type == kPartBaseball && body->startX == 537 && body->y >= 64)
 				return true;
 		}
 		return false;
 
 	case 68:
-		for (const Piece *cage = _loose; cage; cage = cage->next) {
+		for (const Body *cage = _loose; cage; cage = cage->next) {
 			if (cage->type != kPartBirdcage)
 				continue;
 
 			if (cage->y != 264)
 				return false;
 
-			for (const Piece *mouse = _loose; mouse; mouse = mouse->next) {
+			for (const Body *mouse = _loose; mouse; mouse = mouse->next) {
 				if (mouse->type == kPartMouse && (mouse->x <= cage->x || mouse->x >= cage->x + 50))
 					return false;
 			}
@@ -447,40 +447,40 @@ bool Simulation::solvedSpecially(bool holds, bool listed) {
 
 	case 78:
 		// Each of the mice has to have had its run at some time.
-		for (const Piece *piece = first(kWhichBoth); piece; piece = after(piece, kWhichBoth)) {
-			if (piece->type == kPartMouseCage && piece->own) {
+		for (const Body *body = first(kAllOnes); body; body = after(body, kAllOnes)) {
+			if (body->type == kPartMouseCage && body->own) {
 				if (count >= _hasRun.size())
 					_hasRun.push_back(false);
 
-				if (piece->run)
+				if (body->run)
 					_hasRun[count] = true;
 
 				if (!_hasRun[count])
 					holds = false;
 
 				count++;
-			} else if (piece->type == kPartCat && piece->x <= piece->startX) {
+			} else if (body->type == kPartCat && body->x <= body->startX) {
 				holds = false;
-			} else if (piece->type == kPartBirdcage && piece->y + 8 >= piece->startY) {
+			} else if (body->type == kPartBirdcage && body->y + 8 >= body->startY) {
 				holds = false;
 			}
 		}
 		return holds;
 
 	case 81:
-		for (const Piece *ball = _loose; ball; ball = ball->next) {
+		for (const Body *ball = _loose; ball; ball = ball->next) {
 			if (ball->type != kPartCannonball)
 				continue;
 
 			count++;
 
-			if (ball->riding)
+			if ((ball->more & kBodyRiding))
 				continue;
 
 			// Being at the bottom of the bucket will do as well.
 			bool inside = false;
 
-			for (const Piece *bucket = _loose; bucket; bucket = bucket->next) {
+			for (const Body *bucket = _loose; bucket; bucket = bucket->next) {
 				const int middle = ball->middleX() - bucket->x;
 				const int bottom = ball->y + ball->height - bucket->y;
 
@@ -495,14 +495,14 @@ bool Simulation::solvedSpecially(bool holds, bool listed) {
 		return count > 0;
 
 	case 84:
-		for (const Piece *piece = _loose; piece; piece = piece->next)
-			count += (piece->type == kPartCannonball) ? 1 : 0;
+		for (const Body *body = _loose; body; body = body->next)
+			count += (body->type == kPartCannonball) ? 1 : 0;
 		return count == 2;
 
 	case 88:
 		// One of them getting home will do.
-		for (const Piece *piece = _loose; piece; piece = piece->next)
-			count += (piece->type == kPartMel && piece->home) ? 1 : 0;
+		for (const Body *body = _loose; body; body = body->next)
+			count += (body->type == kPartMel && body->home) ? 1 : 0;
 		return lasts(count > 0, kMelIsHome);
 
 	case 95:
@@ -513,14 +513,14 @@ bool Simulation::solvedSpecially(bool holds, bool listed) {
 	case 149:
 	case 154:
 	case 160:
-		for (const Piece *piece = _loose; piece; piece = piece->next)
-			count += (piece->type == kPartMel && !piece->home) ? 1 : 0;
+		for (const Body *body = _loose; body; body = body->next)
+			count += (body->type == kPartMel && !body->home) ? 1 : 0;
 		return lasts(!count, kMelIsHome);
 
 	case 97:
-		for (const Piece *piece = _loose; piece; piece = piece->next) {
-			if (piece->type == kPartMouse && (piece->x == piece->earlierX || piece->y == piece->earlierY
-											  || piece->y > 358))
+		for (const Body *body = _loose; body; body = body->next) {
+			if (body->type == kPartMouse && (body->x == body->x2 || body->y == body->y2
+											  || body->y > 358))
 				return false;
 		}
 		return _steps >= kMiceRunAbout;
@@ -533,31 +533,31 @@ bool Simulation::solvedSpecially(bool holds, bool listed) {
 	}
 
 	case 103:
-		for (const Piece *piece = _loose; piece; piece = piece->next) {
-			if (piece->type == kPartMouse && piece->x >= 30 && piece->x <= 102 && piece->y >= 216
-				&& piece->y <= 290)
+		for (const Body *body = _loose; body; body = body->next) {
+			if (body->type == kPartMouse && body->x >= 30 && body->x <= 102 && body->y >= 216
+				&& body->y <= 290)
 				count++;
 		}
 		return count >= 6;
 
 	case 105:
-		for (const Piece *piece = _fixed; piece; piece = piece->next) {
-			if ((piece->type == kPartMouseCage && !piece->run)
-				|| (piece->type == kPartFishbowl && piece->picture >= 11))
+		for (const Body *body = _fixed; body; body = body->next) {
+			if ((body->type == kPartMouseCage && !body->run)
+				|| (body->type == kPartFishbowl && body->picture >= 11))
 				count++;
 		}
 		return lasts(!count, kMiceKeepGoing);
 
 	case 106:
-		for (const Piece *piece = _loose; piece; piece = piece->next) {
-			if (piece->type == kPartBucket && piece->y - 32 > piece->startY)
+		for (const Body *body = _loose; body; body = body->next) {
+			if (body->type == kPartBucket && body->y - 32 > body->startY)
 				return true;
 		}
 		return false;
 
 	case 107:
-		for (const Piece *piece = _loose; piece; piece = piece->next) {
-			if (piece->type == kPartBirdcage && piece->y + 16 >= piece->startY)
+		for (const Body *body = _loose; body; body = body->next) {
+			if (body->type == kPartBirdcage && body->y + 16 >= body->startY)
 				return false;
 		}
 		return true;
@@ -566,25 +566,25 @@ bool Simulation::solvedSpecially(bool holds, bool listed) {
 		return lasts(allInside(kPartEightBall, Common::Rect(6, 20, 83, 69)), kStaysInside);
 
 	case 113:
-		for (const Piece *piece = first(kWhichBoth); piece; piece = after(piece, kWhichBoth)) {
-			if (piece->type == kPartBowlingBall && piece->metFixed && piece->hit && piece->hit->type == kPartMonkey)
+		for (const Body *body = first(kAllOnes); body; body = after(body, kAllOnes)) {
+			if (body->type == kPartBowlingBall && (body->state & kBodyMetFixed) && body->hit && body->hit->type == kPartMonkey)
 				_goalCount = 1; // one of them has been set off by a ball
-			else if (piece->type == kPartMonkey && piece->picture < 5)
+			else if (body->type == kPartMonkey && body->picture < 5)
 				holds = false;
 		}
 		return holds && _goalCount;
 
 	case 115:
-		for (const Piece *piece = _loose; piece; piece = piece->next) {
-			if (piece->type == kPartBaseball && (piece->x < -8 || piece->x > 560 || piece->y >= 358))
+		for (const Body *body = _loose; body; body = body->next) {
+			if (body->type == kPartBaseball && (body->x < -8 || body->x > 560 || body->y >= 358))
 				return true;
 		}
 		return false;
 
 	case 117:
-		for (const Piece *piece = _fixed; piece; piece = piece->next) {
-			if ((piece->type == kPartGear && piece->picture == piece->earlierPicture)
-				|| (piece->type == kPartFlashlight && !piece->picture))
+		for (const Body *body = _fixed; body; body = body->next) {
+			if ((body->type == kPartGear && body->picture == body->picture2)
+				|| (body->type == kPartFlashlight && !body->picture))
 				count++;
 		}
 
@@ -592,15 +592,15 @@ bool Simulation::solvedSpecially(bool holds, bool listed) {
 		return _goalCount > kKeepsGoing;
 
 	case 119:
-		for (const Piece *piece = _loose; piece; piece = piece->next) {
-			if (piece->type == kPartBalloon && !piece->gone && piece->y > 176)
+		for (const Body *body = _loose; body; body = body->next) {
+			if (body->type == kPartBalloon && !body->gone() && body->y > 176)
 				return false;
 		}
 		return true;
 
 	case 123:
-		for (const Piece *piece = _fixed; piece; piece = piece->next) {
-			if (piece->type == kPartMonkey && (piece->picture < 1 || piece->picture > 4))
+		for (const Body *body = _fixed; body; body = body->next) {
+			if (body->type == kPartMonkey && (body->picture < 1 || body->picture > 4))
 				return _goalCount != 0;
 		}
 		return ++_goalCount > kKeepsGoing;
@@ -615,7 +615,7 @@ bool Simulation::solvedSpecially(bool holds, bool listed) {
 		return lasts(allInside(kPartSuperBall, Common::Rect(6, 50, 193, 167)), kStaysInside);
 
 	case 138: {
-		const Piece *bumper = _fixed;
+		const Body *bumper = _fixed;
 
 		while (bumper && bumper->type != kPartBumper)
 			bumper = bumper->next;
@@ -625,9 +625,9 @@ bool Simulation::solvedSpecially(bool holds, bool listed) {
 		if (!_steps)
 			_hasRun[0] = _hasRun[1] = false;
 
-		for (const Piece *piece = _loose; piece; piece = piece->next) {
-			if (piece->type == kPartCannonball && piece->metFixed && piece->hit && piece->hit->type == kPartBumper)
-				_hasRun[piece->hit == bumper ? 0 : 1] = true;
+		for (const Body *body = _loose; body; body = body->next) {
+			if (body->type == kPartCannonball && (body->state & kBodyMetFixed) && body->hit && body->hit->type == kPartBumper)
+				_hasRun[body->hit == bumper ? 0 : 1] = true;
 		}
 		return lasts(_hasRun[0] && _hasRun[1], kBouncesOff);
 	}
@@ -637,44 +637,44 @@ bool Simulation::solvedSpecially(bool holds, bool listed) {
 		static const int floors[] = {24, 120, 200, 232, 312};
 		uint found = 0;
 
-		for (const Piece *piece = _loose; piece; piece = piece->next) {
-			if (!isBallType(piece->type) || piece->type == kPartSuperBall || piece->type == kPartEightBall)
+		for (const Body *body = _loose; body; body = body->next) {
+			if (!isBallType(body->type) || body->type == kPartSuperBall || body->type == kPartEightBall)
 				continue;
 
 			for (uint i = 0; i < ARRAYSIZE(floors); i++)
-				found |= (piece->y + piece->height == floors[i]) ? 1 << i : 0;
+				found |= (body->y + body->height == floors[i]) ? 1 << i : 0;
 		}
 		return found == 31;
 	}
 
 	case 142:
-		for (const Piece *piece = _loose; piece; piece = piece->next) {
-			const bool moved = piece->x != piece->earlierX || piece->y != piece->earlierY;
+		for (const Body *body = _loose; body; body = body->next) {
+			const bool moved = body->x != body->x2 || body->y != body->y2;
 
-			if (piece->type == kPartBalloon && (piece->picture || (moved && piece->y > -24 && piece->y < 358)))
+			if (body->type == kPartBalloon && (body->picture || (moved && body->y > -24 && body->y < 358)))
 				return false;
 		}
 		return true;
 
 	case 145:
-		for (const Piece *piece = _loose; piece; piece = piece->next) {
-			if (piece->type == kPartBalloon && !piece->picture
-				&& ((piece->x > 0 && piece->x < 560) || piece->y > -44))
+		for (const Body *body = _loose; body; body = body->next) {
+			if (body->type == kPartBalloon && !body->picture
+				&& ((body->x > 0 && body->x < 560) || body->y > -44))
 				return false;
 		}
 		return true;
 
 	case 147:
-		for (const Piece *piece = _fixed; piece; piece = piece->next) {
-			if (piece->type == kPartWoodWall && piece->x >= 456 && !piece->gone && piece->width && piece->height)
+		for (const Body *body = _fixed; body; body = body->next) {
+			if (body->type == kPartWoodWall && body->x >= 456 && !body->gone() && body->width && body->height)
 				return false;
 		}
 		return true;
 
 	case 153:
-		for (const Piece *piece = _loose; piece; piece = piece->next) {
-			if (piece->type == kPartBasketball && (piece->x < -32 || piece->x > 558 || piece->y < -32
-												   || piece->y > 358))
+		for (const Body *body = _loose; body; body = body->next) {
+			if (body->type == kPartBasketball && (body->x < -32 || body->x > 558 || body->y < -32
+												   || body->y > 358))
 				return true;
 		}
 		return false;

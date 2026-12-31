@@ -25,42 +25,33 @@
 #include "common/array.h"
 #include "common/random.h"
 
-#include "tim/body.h"
-#include "tim/level.h"
-#include "tim/maths.h"
-#include "tim/sim.h"
+#include "tim/physics.h"
 
 namespace Tim {
 
 class Animation;
 class Renderer;
 
+/** Where the light of a laser goes, from one mirror to the next. */
+struct LightRun {
+	uint part;
+	byte color;
+	Common::Array<Common::Point> points;
+};
+
 /**
  * A running machine of The Incredible Machine 2.
  *
- * It goes by the same rules as those before it, but every part has a say in
- * more of what happens to it, and what they look like and how they move comes
- * from the game's own files.
+ * Every part has a say in more of what happens to it than in those before it,
+ * and what they look like and how they move comes from the game's own files.
  */
-class LaterSimulation {
+class LaterSimulation : public Physics {
 public:
 	LaterSimulation();
-	~LaterSimulation();
 
 	void build(Renderer &renderer, Kinds &kinds, const Level &level, const Common::Array<Part> &parts);
 
-	/** Go on by one step. */
-	void step();
-
-	const Common::Array<Part> &parts() const { return _parts; }
-	void ropeRuns(Common::Array<RopeRun> &runs) const;
 	void lightRuns(Common::Array<LightRun> &runs) const;
-
-	/** Whether everything that was asked for has been so for long enough. */
-	bool won() const { return _won; }
-
-	const Common::Array<uint16> &pendingSounds() const { return _pendingSounds; }
-	void clearPendingSounds() { _pendingSounds.clear(); }
 
 	/** Whether a part of the board is in the way of another, or the other way about. */
 	bool isBlocked(uint part) const;
@@ -83,22 +74,6 @@ private:
 		bool (LaterSimulation::*pulled)(Body *from, Body *body, int slot, int effect, int mass, int32 force);
 	};
 
-	enum Which {
-		kFixedOnes = 1,
-		kLooseOnes = 2,
-		kAllOnes = 3
-	};
-
-	/** What a pull on a rope does to the other end of it. */
-	enum RopeEffect {
-		kSlack = 1,
-		kUp = 2,
-		kDown = 4,
-		kSidewaysLeft = 8,
-		kSidewaysRight = 0x10,
-		kTrying = 0x8000
-	};
-
 	/** Something that has to be so for the machine to be done. */
 	struct Goal {
 		const Body *body;
@@ -106,13 +81,6 @@ private:
 		int count;      ///< how many like it have to be there, or 0 for just itself
 		int x, y, width, height;
 	};
-
-	struct Tipping {
-		Body *body;
-		int32 force;
-	};
-
-	struct Meeting;
 
 	void clear();
 	Body *newBody(uint16 type);
@@ -125,9 +93,7 @@ private:
 	void checkGoals();
 	bool goalsHold(const Body *first, bool loose) const;
 	int goalOf(const Body *body) const;
-	void keepHistory();
 	const Routines &routinesOf(uint16 type) const;
-	void requestSound(uint16 id);
 
 	/** Find the ropes and belts there are among the parts of the board. */
 	void joinParts(const Common::Array<Body *> &bodies);
@@ -321,11 +287,7 @@ private:
 	void setUpTorch(Body *body);
 	void setUpDetector(Body *body);
 
-	bool pulledTeeter(Body *from, Body *body, int slot, int effect, int mass, int32 force);
-	bool heldByWeight(Body *from, Body *body, int slot, int effect, int mass, int32 force);
-	bool pulledCage(Body *from, Body *body, int slot, int effect, int mass, int32 force);
 	bool pulledDetonator(Body *from, Body *body, int slot, int effect, int mass, int32 force);
-	bool pulledPistol(Body *from, Body *body, int slot, int effect, int mass, int32 force);
 	bool pulledBulb(Body *from, Body *body, int slot, int effect, int mass, int32 force);
 	bool pulledMonkey(Body *from, Body *body, int slot, int effect, int mass, int32 force);
 	bool pulledAirship(Body *from, Body *body, int slot, int effect, int mass, int32 force);
@@ -345,19 +307,13 @@ private:
 	void remove(Body *body) const { body->looks |= kBodyGone; }
 	Body *create(uint16 type, int x, int y, bool loose);
 	void explosionAt(int x, int y) { create(0x29, x, y, false); }
-	bool isWhereItShows(const Body *body) const;
-	void findNear(Body *body, int which, int left, int right, int up, int down) const;
-	void findIn(Body *body, int which, int left, int right, int top, int bottom) const;
 	void burnIn(Body *body, int left, int right, int top, int bottom);
 	void tripIn(Body *body, bool rising, int left, int right, int top, int bottom);
 	void trip(Body *body, bool rising, const Common::Rect &box);
 	bool blocked(const Body *body) const;
 	static bool outlinesCross(const Body *a, const Body *b);
 	static bool holds(const Body *a, const Body *b);
-	static bool heavier(const Body *from, const Body *body, int32 force);
-	static bool easesOff(Body *body, int effect);
 	static int pushOn(const Body *body, int most, int least);
-	static void launch(Body *body, int angle, int speed);
 	void stun(Body *body) const;
 	static void blowOut(Body *body);
 	void passPower(Body *body) const;
@@ -378,7 +334,6 @@ private:
 	uint nailFacing(const Body *nail) const;
 	uint group(const Body *body, int second, int third) const;
 	bool givesLight(const Body *body) const;
-	bool pulledThrough(const Body *from, Body *body, bool trying, int mass, int32 force);
 	void tugRope(Body *body, bool down, int32 force);
 	void swat(Body *body, int push);
 	void throwOff(Body *thrower, Body *body);
@@ -397,67 +352,26 @@ private:
 	bool lightUp(Body *laser, Body *target, int side);
 	static bool beamMeets(const Body *body, const Common::Point &from, Common::Point &to, int &side);
 
-	/** Work out the size of a body and where it shows. */
-	void place(Body *body) const;
-	void setPlace(Body *body, int x, int y) const;
 	void setOutline(Body *body, uint shape) const;
-
-	Body *first(int which) const;
-	Body *after(const Body *body, int which) const;
-
-	/** Whether something rides in a bucket. */
-	static bool rides(const Body *bucket, const Body *body);
-	static bool passesThrough(uint16 type, uint16 other);
-
-	int pullOn(const Body *body) const;
-	int bounceOf(const Body *body) const;
-	int frictionOf(const Body *body) const;
-	void limitSpeed(Body *body) const;
-	void fall(Body *body) const;
-	void advance(Body *body) const;
-	void move(Body *body);
-	void work(Body *body);
-
-	/** Whether a part works out what it does after it has moved, as what rolls does. */
-	bool rollsAfterwards(const Body *body) const;
-	bool findContact(Body *body);
-	bool meetSides(Meeting &meeting);
-	bool meetCorners(Meeting &meeting);
-	int contactSlope(const Body *body) const;
-	void react(Body *body);
-	void rest(Body *body) const;
-	void bounce(Body *body) const;
 	void knock(Body *body);
 	static int angleBetween(const Body *a, const Body *b);
 
-	void findRiders(Body *bucket) const;
-	void loadBucket(Body *bucket) const;
-	void carryRiders(Body *bucket) const;
-
-	/** How long the end of a rope is, as it was some steps ago. */
-	int notedRun(const Rope *rope, int end, int ago = 0) const;
-	int ropeRun(const Rope *rope, int end, int &dx, int &dy) const;
-	void noteEnds(Rope *rope) const;
-	void tieLengths(Rope *rope) const;
-	int ropeEffect(const Rope *rope, int end, bool down) const;
-	bool pullRope(Body *body);
-	void slipOffPulley(Rope *rope, int end, int &missing) const;
-	bool queueTipping(Body *teeter, Body *by);
+	void place(Body *body) const override;
+	void work(Body *body) override;
+	void react(Body *body) override;
+	bool pulled(Body *from, Body *body, int slot, int effect, int mass, int32 force) override;
+	bool passesThrough(uint16 type, uint16 other) const override;
+	void endStep() override;
+	bool rollsAfterwards(const Body *body) const override;
+	bool isElastic(const Body *body) const override { return !frictionOf(body); }
+	void stray(Body *body) const override;
+	void standsAt(const Body *body, int &middle, int &foot) const override;
+	bool isWhereItShows(const Body *body) const override;
 
 	Renderer *_renderer;
-	const Kinds *_kinds;
-	Common::Array<Part> _parts;
-	Common::Array<Body *> _bodies;
-	Common::Array<Rope *> _ropes;
-	Common::Array<Tipping> _tipping;
-	Common::Array<uint16> _pendingSounds;
-	Body *_fixed;
-	Body *_loose;
 	int _airPressure;
 	int _gravity;
-	uint _steps;
 	uint _goalSteps;
-	bool _won;
 	Common::Array<Goal> _goals;
 	uint _goalHold;
 	Common::RandomSource _random;

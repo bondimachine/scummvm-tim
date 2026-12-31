@@ -27,25 +27,36 @@
 #include "common/scummsys.h"
 
 #include "tim/kinds.h"
+#include "tim/level.h"
+#include "tim/shapes.h"
 
 namespace Tim {
 
 struct Body;
 
-/** A rope of The Incredible Machine 2, or where one passes over a pulley. */
+/** A rope tying two parts together, which can pull but never push. */
 struct Rope {
-	Body *owner;       ///< the part that the rope itself is
+	Body *owner;       ///< the part that the rope itself is, in the later games
 	Body *end[2];
 	int slot[2];
 	Body *startEnd[2]; ///< as they were before the machine was started
 	int startSlot[2];
 
+	/**
+	 * How much rope there is between either end and what it goes to first.
+	 * What one end takes the other gives up, the rest never changing.
+	 */
+	int allowed[2];
+
 	/** How much hangs loose, and where its ends are, now and in the two steps before. */
 	int slack[3];
 	int x[3][2];
 	int y[3][2];
+	bool noted;        ///< whether that has been brought up to date this step
 
 	Rope();
+	void keepHistory();
+	void forgetHistory();
 };
 
 /** What a part is up to, in Body::state. */
@@ -68,10 +79,10 @@ enum BodyLooks {
 	kBodyTiesRope = 4,
 	kBodyTurned = 0x10,
 	kBodyUpsideDown = 0x20,
-	kBodyWorked = 0x40,
-	kBodyHeld = 0x200,
-	kBodyFreed = 0x400,
-	kBodyDrives = 0x800,
+	kBodyWorked = 0x40,  ///< has already had its go this step
+	kBodyHeld = 0x200,   ///< they will not let it tip
+	kBodyFreed = 0x400,  ///< and these are already known to
+	kBodyDrives = 0x800, ///< turns on its own, whatever its belt does
 	kBodyByCorners = 0x1000, ///< one of its sides met the corner of something
 	kBodyGone = 0x2000,
 	kBodyFirm = 0x8000
@@ -86,7 +97,7 @@ enum BodyMore {
 	kBodyFrozen = 0x4000 ///< on its way through a pipe
 };
 
-/** A part of The Incredible Machine 2 in a running machine. */
+/** A part in a running machine. */
 struct Body {
 	uint16 type;
 	uint16 state;
@@ -121,6 +132,7 @@ struct Body {
 	Body *startLink[2];
 	Body *plug[2];
 	Rope *rope[2];
+	bool asked;      ///< whether the ropes of this see-saw are being tried right now
 	int tieX[2], tieY[2];
 	int fuseX, fuseY;
 
@@ -131,8 +143,8 @@ struct Body {
 	const Corner *outline;
 	uint corners;
 
-	/** For one that comes in more than one size. */
-	Corner ownOutline[8];
+	/** For one that does not have it from its kind. */
+	Corner ownOutline[kMaxCorners];
 
 	/** What it is up against, and by which side, and whether either end is held up. */
 	Body *hit;
@@ -140,9 +152,17 @@ struct Body {
 	int hitSide;
 	bool heldLeft, heldRight;
 
-	/** These mean something else for each kind. For a rope, how long each end is. */
+	/** These mean something else for each kind. */
 	int count, count1, count2;
 	int extra, extra1, extra2;
+
+	/** Only in the first games. */
+	bool own;        ///< came with the puzzle rather than out of the parts bin
+	bool home;       ///< Mel is, or something had what it was after
+	bool eaten;
+	bool sucked;     ///< into a vacuum cleaner
+	bool punched;    ///< by a boxing glove
+	Body *target;    ///< what a glass is heating
 
 	/** Which a programmable ball has of its own. */
 	int16 ownDensity, ownBounce, ownFriction, ownPull;
@@ -159,6 +179,11 @@ struct Body {
 	bool gone() const { return is(kBodyGone); }
 	bool absent() const { return gone() || (more & kBodyFrozen); }
 
+	void set(uint16 looksFlag, bool on) { looks = on ? looks | looksFlag : looks & ~looksFlag; }
+	bool isLoose() const { return (state & kBodyLoose) != 0; }
+	bool isTurned() const { return is(kBodyTurned); }
+	bool isUpsideDown() const { return is(kBodyUpsideDown); }
+
 	/** Where the side that starts at a corner ends. An outline can be a single side. */
 	const Corner &cornerAfter(uint corner) const {
 		return outline[corner && corner + 1 == corners ? 0 : corner + 1];
@@ -166,8 +191,9 @@ struct Body {
 
 	int middleX() const { return x + (width >> 1); }
 	int middleY() const { return y + (height >> 1); }
-	bool isBucket() const { return type == 0x11 || type == 0x6c; }
-	bool isGear() const { return type == 0xe || type == 0x56; }
+	bool isBucket() const { return type == kPartBucket || type == kPartScale; }
+	bool isTeeter() const { return type == kPartTeeter || type == kPartLaterTeeter; }
+	bool isGear() const { return type == kPartGear || type == kPartSmallGear; }
 };
 
 } // End of namespace Tim

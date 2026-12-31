@@ -286,57 +286,6 @@ bool LaterSimulation::isWhereItShows(const Body *body) const {
 	}
 }
 
-void LaterSimulation::findNear(Body *body, int which, int left, int right, int up, int down) const {
-	const bool here = isWhereItShows(body);
-	const int x1 = here ? body->x : body->drawX;
-	const int x2 = x1 + (here ? body->solidWidth : body->width);
-	const int y1 = here ? body->y : body->drawY;
-	const int y2 = y1 + (here ? body->solidHeight : body->height);
-
-	body->near = nullptr;
-
-	for (Body *other = first(which); other; other = after(other, which)) {
-		if (other == body || other->absent())
-			continue;
-
-		const bool shown = isWhereItShows(other);
-		const int ox = shown ? other->x : other->drawX;
-		const int oy = shown ? other->y : other->drawY;
-		const int farX = ox + (shown ? other->solidWidth : other->width) - x1;
-		const int farY = oy + (shown ? other->solidHeight : other->height) - y1;
-		const int nearX = ox - x2;
-		const int nearY = oy - y2;
-
-		if (farX < left || nearX > right || farY < up || nearY > down)
-			continue;
-
-		const int toLeft = farX < 0 ? farX : -1, toRight = nearX > 0 ? nearX : 1;
-		const int above = farY < 0 ? farY : -1, below = nearY > 0 ? nearY : 1;
-
-		other->near = body->near;
-		body->near = other;
-		other->nearX = ABS(nearX) >= ABS(farX) ? toLeft : toRight;
-		other->nearY = ABS(nearY) >= ABS(farY) ? above : below;
-	}
-}
-
-void LaterSimulation::findIn(Body *body, int which, int left, int right, int top, int bottom) const {
-	left += body->x;
-	right += body->x;
-	top += body->y;
-	bottom += body->y;
-	body->near = nullptr;
-
-	for (Body *other = first(which); other; other = after(other, which)) {
-		if (other == body || other->absent() || other->x >= right || other->x + other->solidWidth <= left
-				|| other->y >= bottom || other->y + other->solidHeight <= top)
-			continue;
-
-		other->near = body->near;
-		body->near = other;
-	}
-}
-
 /** Set alight what there is in front of a flame. */
 void LaterSimulation::burnIn(Body *body, int left, int right, int top, int bottom) {
 	for (Body *other = first(kAllOnes); other; other = after(other, kAllOnes)) {
@@ -557,28 +506,6 @@ bool LaterSimulation::blocked(const Body *body) const {
 	return false;
 }
 
-/** Whether something holds against a pull, which goes twice as far from anything but a see-saw. */
-bool LaterSimulation::heavier(const Body *from, const Body *body, int32 force) {
-	const bool teeter = from && (from->type == 0x03 || from->type == 0x8b);
-
-	return (teeter ? (int64)body->force : (int64)body->force * 2) > force;
-}
-
-/** A rope that is let go of hangs loose, and does nothing else. */
-bool LaterSimulation::easesOff(Body *body, int effect) {
-	if (effect != kSlack)
-		return false;
-
-	if (body->rope[0])
-		body->rope[0]->slack[0]++;
-
-	return true;
-}
-
-bool LaterSimulation::heldByWeight(Body *from, Body *body, int slot, int effect, int mass, int32 force) {
-	return !easesOff(body, effect) && heavier(from, body, force);
-}
-
 /** How fast something is sent off: the heavier it is, the less. */
 int LaterSimulation::pushOn(const Body *body, int most, int least) {
 	static const int kWeights[] = {2, 6, 0xa, 0x15, 0x79, 0x97, 0xc9, 0x709};
@@ -588,11 +515,6 @@ int LaterSimulation::pushOn(const Body *body, int most, int least) {
 		push -= 0x200;
 
 	return MAX(push, least);
-}
-
-void LaterSimulation::launch(Body *body, int angle, int speed) {
-	body->vx = (int16)((sine(angle) * speed) >> 14);
-	body->vy = (int16)((cosine(angle) * speed) >> 14);
 }
 
 /** Mel loses his footing when he is thrown about. */
@@ -778,84 +700,12 @@ bool LaterSimulation::hitTeeter(Body *other) {
 		break;
 	}
 
-	if (rests || !queueTipping(teeter, other))
+	if (rests || !queueTipping(teeter, other->force))
 		return true;
 
 	teeter->run = run;
 	teeter->force = other->force;
 	other->hit = nullptr;
-	return false;
-}
-
-/** Whether what a see-saw is tied to keeps it from tipping. */
-bool LaterSimulation::pulledThrough(const Body *from, Body *body, bool trying, int mass, int32 force) {
-	if (body->is(kBodyHeld))
-		return true;
-
-	for (int i = 0; i < 2; i++) {
-		const Rope *const rope = body->rope[i];
-
-		if (!rope)
-			continue;
-
-		const int end = rope->end[0] == body ? 0 : 1;
-		Body *const other = rope->end[1 - end];
-
-		if (other == from)
-			continue;
-
-		const bool down = body->run > 0 ? rope->slot[end] != 0 : rope->slot[end] == 0;
-		const int effect = ropeEffect(rope, end, down) | (trying ? kTrying : 0);
-
-		if ((this->*routinesOf(other->type).pulled)(body, other, rope->slot[1 - end], effect, mass, force))
-			return true;
-	}
-
-	return false;
-}
-
-bool LaterSimulation::pulledTeeter(Body *from, Body *body, int slot, int effect, int mass, int32 force) {
-	Rope *const rope = body->rope[slot];
-	const bool trying = (effect & kTrying) != 0;
-	const int way = effect & (kSlack | kUp | kDown);
-	const int before = body->run;
-	int run = before;
-	bool held = false;
-
-	// Whatever hangs loose of the rope goes first.
-	if (way != kSlack && rope && rope->slack[0]) {
-		if (!trying)
-			rope->slack[0]--;
-
-		return false;
-	}
-
-	if (way == kDown || way == kUp) {
-		const bool leftDown = (way == kDown) == (slot == 0);
-
-		held = body->picture == (leftDown ? 0 : 2);
-		run = held ? run : (leftDown ? -1 : 1);
-	}
-
-	if (!held && way != kSlack) {
-		body->run = run;
-		held = pulledThrough(from, body, trying, mass, force);
-
-		if (trying)
-			body->run = before;
-		else if (!held)
-			body->looks |= kBodyFreed;
-	}
-
-	if (held)
-		body->looks |= kBodyHeld;
-
-	if (body->is(kBodyHeld))
-		return true;
-
-	if (way == kSlack && !trying && rope)
-		rope->slack[0]++;
-
 	return false;
 }
 
@@ -1127,22 +977,6 @@ void LaterSimulation::setUpCage(Body *body) {
 	body->tieX[0] = 0x1f;
 	body->tieY[0] = 2;
 	setOutline(body, 0);
-}
-
-bool LaterSimulation::pulledCage(Body *from, Body *body, int slot, int effect, int mass, int32 force) {
-	if (easesOff(body, effect))
-		return false;
-
-	if (heavier(from, body, force))
-		return true;
-
-	if (effect == kUp) {
-		body->y -= 0x14;
-		body->run++;
-		place(body);
-	}
-
-	return false;
 }
 
 void LaterSimulation::setUpBucket(Body *body) {
@@ -2093,28 +1927,6 @@ void LaterSimulation::workPistol(Body *body) {
 	bullet->vx = turned ? -0x3000 : 0x3000;
 	limitSpeed(bullet);
 	place(bullet);
-}
-
-bool LaterSimulation::pulledPistol(Body *from, Body *body, int slot, int effect, int mass, int32 force) {
-	if (easesOff(body, effect))
-		return false;
-
-	const int way = effect & (kSidewaysLeft | kSidewaysRight);
-	const int trigger = body->is(kBodyTurned) ? kSidewaysRight : kSidewaysLeft;
-	const int wrong = body->is(kBodyTurned) ? kSidewaysLeft : kSidewaysRight;
-
-	// A match is pulled at from its other side.
-	const bool match = body->type == kTypeMatch;
-	const int pulls = match ? (body->is(kBodyTurned) ? kSidewaysLeft : kSidewaysRight) : trigger;
-	const int holds = match ? (body->is(kBodyTurned) ? kSidewaysRight : kSidewaysLeft) : wrong;
-
-	if (way == holds || (way == pulls && body->run))
-		return true;
-
-	if (way == pulls && !(effect & kTrying))
-		body->run = 1;
-
-	return false;
 }
 
 // The monkey on a bicycle.
