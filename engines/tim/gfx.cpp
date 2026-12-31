@@ -124,7 +124,7 @@ const Bitmap *Renderer::bitmapForPart(uint16 type) {
 	} else {
 		bitmap = new Bitmap();
 
-		if (!bitmap->load(*stream, _transparentColor)) {
+		if (!bitmap->load(*stream, _transparentColor, _palette)) {
 			warning("Renderer: could not decode %s", name.c_str());
 			delete bitmap;
 			bitmap = nullptr;

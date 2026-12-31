@@ -45,6 +45,9 @@ static const int kTitleTop = 12;
 static const int kSceneHeight = 400;
 static const int kSceneTop = (kScreenHeight - kSceneHeight) / 2;
 
+/** But for Windows, where they take all of it. */
+static const int kCornerHeight = 27;
+
 /** The demo has a sign that slides in instead, this much at every step, and then a picture. */
 static const int kSignSpeed = 2;
 static const int kSignWidth = 73;
@@ -85,6 +88,10 @@ static const int kPoseY = 415;
 static const int kShadowY = 47;
 static const uint kShadowFrame = 7;
 
+/** The window of the one for Windows is smaller, and all is this much further in. */
+static const int kWindowLeft = 36;
+static const int kWindowUp = 16;
+
 /** What the later release has behind them, in the palette of its picture. */
 static const byte kMakerBlue = 6;
 
@@ -120,8 +127,9 @@ void TimEngine::startIntro() {
 	_scene = kSceneMaker;
 	_sceneStep = 0;
 
-	Common::SeekableReadStream *const picture = _archive->createReadStreamForMember(_evenMore ? "DYNAMIX.SCR" : "SIERRA.SCR");
-	Common::SeekableReadStream *const palette = _archive->createReadStreamForMember(_evenMore ? "DYNAMIX.PAL" : "SIERRA.PAL");
+	// That of Windows has the name on its own.
+	Common::SeekableReadStream *const picture = _archive->createReadStreamForMember(_windows ? "DYNAMIX.BMP" : _evenMore ? "DYNAMIX.SCR" : "SIERRA.SCR");
+	Common::SeekableReadStream *const palette = _archive->createReadStreamForMember(_windows ? "TIM.PAL" : _evenMore ? "DYNAMIX.PAL" : "SIERRA.PAL");
 	Common::SeekableReadStream *const art = _archive->createReadStreamForMember(_evenMore ? "JTP.BMP" : "SIERRA.BMP");
 	Common::SeekableReadStream *const corners = _archive->createReadStreamForMember("CORNERS.BMP");
 	int transparentColor;
@@ -129,13 +137,13 @@ void TimEngine::startIntro() {
 
 	if (picture && palette && art) {
 		_makerArt = new Bitmap();
-		ok = loadScreen(*picture, _makerPicture) && loadPalette(*palette, _makerPalette, transparentColor)
-			&& _makerArt->load(*art, _transparentColor);
+		ok = (_windows ? loadMakerName(*picture) : loadScreen(*picture, _makerPicture)) && loadPalette(*palette, _makerPalette, transparentColor)
+			&& _makerArt->load(*art, _transparentColor, &_palette);
 	}
 
 	if (corners) {
 		_corners = new Bitmap();
-		_corners->load(*corners, _transparentColor);
+		_corners->load(*corners, _transparentColor, &_palette);
 	}
 
 	delete picture;
@@ -148,6 +156,21 @@ void TimEngine::startIntro() {
 		setBrightness(0);
 	else
 		nextIntro();
+}
+
+bool TimEngine::loadMakerName(Common::SeekableReadStream &stream) {
+	static const int kNameX = 171, kNameY = 150;
+
+	Bitmap name;
+
+	if (!name.load(stream, _transparentColor, &_palette) || !name.frame(0))
+		return false;
+
+	_makerPicture.create(kScreenWidth, 480, Graphics::PixelFormat::createFormatCLUT8());
+	_makerPicture.fillRect(Common::Rect(_makerPicture.w, _makerPicture.h), kColorBlack);
+	_renderer->blit(_makerPicture, *name.frame(0), kNameX, kMakerTop + kNameY);
+
+	return true;
 }
 
 bool TimEngine::showTitlePicture() {
@@ -306,26 +329,28 @@ void TimEngine::drawIntro() {
 			return;
 
 		const Pose &pose = kPoses[MIN<uint>((_sceneStep - kMakerWait) / kPoseSteps, ARRAYSIZE(kPoses) - 1)];
-		const int top = kPoseY - over;
+		const int left = _windows ? MIN<int>((_sceneStep - kMakerWait) * 2, kWindowLeft) : 0;
+		const int top = kPoseY - over - (_windows ? kWindowUp : 0);
 
-		_screen.fillRect(Common::Rect(kPoseX, top, kScreenWidth, kScreenHeight), _evenMore ? kMakerBlue : kColorBlack);
+		_screen.fillRect(Common::Rect(kPoseX - left, top, kScreenWidth, kScreenHeight), _evenMore && !_windows ? kMakerBlue : kColorBlack);
 
 		if (const Graphics::Surface *art = _makerArt->frame(pose.frame))
-			_renderer->blit(_screen, *art, pose.x, top + pose.y);
+			_renderer->blit(_screen, *art, pose.x - left, top + pose.y);
 
 		if (const Graphics::Surface *art = _makerArt->frame(kShadowFrame))
-			_renderer->blit(_screen, *art, pose.shadowX, top + kShadowY);
+			_renderer->blit(_screen, *art, pose.shadowX - left, top + kShadowY);
 
 		return;
 	}
 
-	Graphics::Surface area = _screen.getSubArea(Common::Rect(0, kSceneTop, kScreenWidth, kSceneTop + kSceneHeight));
+	const int above = _windows ? 0 : kSceneTop;
+	Graphics::Surface area = _screen.getSubArea(Common::Rect(0, above, kScreenWidth, kScreenHeight - above));
 
 	area.fillRect(Common::Rect(area.w, area.h), kColorBoard);
 	drawBoard(area, _simulation.parts(), false);
 
 	static const int cornerX[] = {0, 610, 0, 610};
-	static const int cornerY[] = {0, 0, 373, 373};
+	const int cornerY[] = {0, 0, area.h - kCornerHeight, area.h - kCornerHeight};
 
 	for (uint i = 0; _corners && i < ARRAYSIZE(cornerX); i++) {
 		if (const Graphics::Surface *art = _corners->frame(i))

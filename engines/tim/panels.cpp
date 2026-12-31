@@ -35,8 +35,9 @@ static const int kEdgeStep = 8;
 static const uint kMostLines = 7;
 
 Panels::Panels(Graphics::Surface &screen, const Renderer &renderer, const Bitmap &border,
-			   const Bitmap &controls, const GameFont &font) :
-		_screen(screen), _renderer(renderer), _border(border), _controls(controls), _font(font) {
+			   const Bitmap &controls, const Graphics::Font &font) :
+		_screen(screen), _renderer(renderer), _border(border), _controls(controls), _font(font),
+		_ink(kColorInk), _edge(kColorWhite), _rise(0) {
 }
 
 void Panels::put(const Bitmap &art, uint frame, int x, int y) {
@@ -159,6 +160,12 @@ void Panels::window(int x1, int y1, int x2, int y2, bool shadow) {
 	border(15, x2 - 17, y2 - 17);
 }
 
+void Panels::setInk(byte ink, byte edge, int rise) {
+	_ink = ink;
+	_edge = edge;
+	_rise = rise;
+}
+
 void Panels::text(const Common::String &text, int x, int y, byte color) {
 	_font.drawString(&_screen, text, x, y, _screen.w - x, color);
 }
@@ -173,8 +180,8 @@ void Panels::plate(const Common::String &caption, int x, int y, int width) {
 
 	const int left = x + (width - _font.getStringWidth(caption)) / 2;
 
-	text(caption, left - 1, y + 6, kColorWhite);
-	text(caption, left, y + 5, kColorInk);
+	text(caption, left - 1, y + 6 - _rise, _edge);
+	text(caption, left, y + 5 - _rise, _ink);
 }
 
 Common::Rect Panels::buttonRect(const Common::String &caption, int x, int y) const {
@@ -192,7 +199,7 @@ void Panels::button(const Common::String &caption, int x, int y, bool pressed) {
 		control(46 + down, across, y);
 
 	control(48 + down, x + width + 8, y);
-	text(caption, x + 8 + (width - textWidth) / 2 - down, y + 4 + 2 * down, kColorInk);
+	text(caption, x + 8 + (width - textWidth) / 2 - down, y + 4 + 2 * down - _rise, _ink);
 }
 
 void Panels::paper(int x, int y, int width, int height) {
@@ -266,7 +273,7 @@ void Panels::boxEdge(int x, int y, int width, int height) {
 	border(23, x + width - 8, y + height - 8);
 }
 
-void Panels::textBlock(const Common::String &words, int x, int y, int width, int height) {
+void Panels::textBlock(const Common::String &words, int x, int y, int width, int height, bool edge) {
 	Common::Array<Common::String> lines;
 	const int widest = _font.wordWrapText(words, width, lines);
 	const uint count = MIN<uint>(lines.size(), kMostLines);
@@ -274,8 +281,10 @@ void Panels::textBlock(const Common::String &words, int x, int y, int width, int
 	int top = y + (height - (int)count * _font.getFontHeight() - 1) / 2 + 1;
 
 	for (uint i = 0; i < count; i++) {
-		text(lines[i], left - 1, top + 1, kColorWhite);
-		text(lines[i], left, top, kColorInk);
+		if (edge)
+			text(lines[i], left - 1, top + 1, _edge);
+
+		text(lines[i], left, top, _ink);
 		top += _font.getFontHeight();
 	}
 }

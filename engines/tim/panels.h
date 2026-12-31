@@ -26,10 +26,13 @@
 #include "common/str.h"
 #include "graphics/surface.h"
 
+namespace Graphics {
+class Font;
+}
+
 namespace Tim {
 
 class Bitmap;
-class GameFont;
 class Renderer;
 
 /** Colours of the game's, by their place in its palette. */
@@ -49,7 +52,10 @@ enum Color {
 class Panels {
 public:
 	Panels(Graphics::Surface &screen, const Renderer &renderer, const Bitmap &border,
-		   const Bitmap &controls, const GameFont &font);
+		   const Bitmap &controls, const Graphics::Font &font);
+
+	/** What to write with instead of black with a white edge, and how much higher. */
+	void setInk(byte ink, byte edge, int rise);
 
 	/** The frame round the board, and the column down its side. */
 	void boardFrame();
@@ -81,9 +87,10 @@ public:
 	void boxEdge(int x, int y, int width, int height);
 
 	void text(const Common::String &text, int x, int y, byte color);
+	byte ink() const { return _ink; }
 
 	/** Text in the middle of a space, in as many lines as it takes. */
-	void textBlock(const Common::String &text, int x, int y, int width, int height);
+	void textBlock(const Common::String &text, int x, int y, int width, int height, bool edge = true);
 
 	/** One of the pictures of the control panel. */
 	void control(uint frame, int x, int y);
@@ -99,7 +106,10 @@ private:
 	const Renderer &_renderer;
 	const Bitmap &_border;
 	const Bitmap &_controls;
-	const GameFont &_font;
+	const Graphics::Font &_font;
+	byte _ink;
+	byte _edge;
+	int _rise;
 };
 
 } // End of namespace Tim

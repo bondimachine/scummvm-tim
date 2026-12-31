@@ -70,6 +70,25 @@ private:
 	Common::Array<byte> _shades;
 };
 
+/** The font of ScummVM, each letter as wide as it is, since there is so little room. */
+class NarrowFont : public Graphics::Font {
+public:
+	NarrowFont();
+
+	int getFontHeight() const override;
+	int getFontAscent() const override;
+	int getMaxCharWidth() const override;
+	int getCharWidth(uint32 chr) const override;
+	void drawChar(Graphics::Surface *dst, uint32 chr, int x, int y, uint32 color) const override;
+
+private:
+	static const int kChars = 256;
+
+	const Graphics::Font *_font;
+	byte _left[kChars];
+	byte _width[kChars];
+};
+
 } // End of namespace Tim
 
 #endif

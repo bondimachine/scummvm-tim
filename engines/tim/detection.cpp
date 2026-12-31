@@ -111,6 +111,20 @@ static const TimGameDescription gameDescriptions[] = {
 
 	{
 		{
+			"tim",
+			"The Even More Incredible Machine",
+			AD_ENTRY2s("TIMWIN.PRS", "74529e95945d611b521dbc6d2b5e81d9", 651598,
+					   "TEMIM.EXE", "245710d2a27ade22ecd6fc3486455dc4", 306688),
+			Common::EN_ANY,
+			Common::kPlatformWindows,
+			ADGF_UNSTABLE,
+			GUIO0()
+		},
+		GID_TIM
+	},
+
+	{
+		{
 			"tim2",
 			nullptr,
 			AD_ENTRY2s("RESOURCE.MAP", "aeacfb0467dac724d01769c94474fd99", 11757,

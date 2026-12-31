@@ -22,10 +22,13 @@
 #include "common/debug.h"
 #include "common/endian.h"
 #include "common/memstream.h"
+#include "common/formats/winexe.h"
+#include "common/ptr.h"
 #include "common/stream.h"
 #include "common/substream.h"
 #include "common/textconsole.h"
 #include "graphics/palette.h"
+#include "graphics/wincursor.h"
 #include "image/pal.h"
 
 #include "tim/decompress.h"
@@ -582,7 +585,180 @@ bool Bitmap::loadBlocks(Common::SeekableReadStream &stream) {
 	return true;
 }
 
-bool Bitmap::load(Common::SeekableReadStream &stream, byte transparentColor) {
+/** What bitmaps of Windows start with, up to their palette. */
+static const uint kDibHeaderSize = 54;
+
+/** The colour of theirs that is not to be seen. */
+static const uint kSheetTransparent = 5;
+
+/** The colours that Windows keeps to itself come before those of the game. */
+static const uint kSystemColors = 10;
+
+static bool readDibPalette(Common::SeekableReadStream &stream, byte *colors) {
+	static const uint kColors = 256;
+
+	for (uint i = 0; i < kColors; i++) {
+		colors[i * 3 + 2] = stream.readByte();
+		colors[i * 3 + 1] = stream.readByte();
+		colors[i * 3] = stream.readByte();
+		stream.readByte();
+	}
+
+	return !stream.err() && !stream.eos();
+}
+
+/** The nearest there is to a colour, other than the one that is not to be seen. */
+static byte visibleColor(const Graphics::Palette &palette, byte transparentColor, byte r, byte g, byte b) {
+	int best = -1;
+	uint32 bestDistance = 0;
+
+	for (uint i = 0; i < palette.size(); i++) {
+		byte r2, g2, b2;
+
+		if (i == transparentColor)
+			continue;
+
+		palette.get(i, r2, g2, b2);
+
+		const uint32 distance = (r - r2) * (r - r2) + (g - g2) * (g - g2) + (b - b2) * (b - b2);
+
+		if (best < 0 || distance < bestDistance) {
+			best = i;
+			bestDistance = distance;
+		}
+	}
+
+	return MAX(best, 0);
+}
+
+bool Bitmap::loadSheet(Common::SeekableReadStream &stream, byte transparentColor, const Graphics::Palette &palette) {
+	byte colors[256 * 3], here[256];
+
+	stream.seek(18);
+
+	const uint32 width = stream.readUint32LE();
+	const uint32 height = stream.readUint32LE();
+
+	stream.readUint16LE(); // planes
+
+	const uint bits = stream.readUint16LE();
+
+	stream.seek(kDibHeaderSize);
+
+	if (bits != 8 || width > 4096 || height > 4096 || !readDibPalette(stream, colors)) {
+		warning("Bitmap::load: the sheet is not supported");
+		return false;
+	}
+
+	for (uint i = 0; i < ARRAYSIZE(here); i++)
+		here[i] = i == kSheetTransparent ? transparentColor : visibleColor(palette, transparentColor, colors[i * 3], colors[i * 3 + 1], colors[i * 3 + 2]);
+
+	const uint pitch = (width + 3) & ~3;
+	Common::Array<byte> pixels;
+
+	pixels.resize(pitch * height);
+	stream.read(pixels.data(), pixels.size());
+
+	Common::Array<Common::Rect> places;
+
+	stream.readUint16LE();
+	places.resize(stream.readUint16LE());
+	stream.readUint16LE();
+
+	for (Common::Rect &place : places) {
+		stream.readUint32LE();
+
+		const uint across = stream.readUint16BE();
+		const uint down = stream.readUint16BE();
+		const uint x = stream.readUint16LE();
+		const uint y = stream.readUint16LE();
+
+		stream.readUint32LE();
+
+		if (stream.err() || stream.eos() || across > 4096 || down > 4096 || x > 4096 || y > 4096) {
+			warning("Bitmap::load: the table of a sheet ends early");
+			return false;
+		}
+
+		place = Common::Rect(x, y, x + across, y + down);
+	}
+
+	for (const Common::Rect &place : places) {
+		Graphics::Surface *const surface = new Graphics::Surface();
+
+		_frames.push_back(surface);
+
+		if (place.isEmpty())
+			continue;
+
+		surface->create(place.width(), place.height(), Graphics::PixelFormat::createFormatCLUT8());
+		surface->fillRect(Common::Rect(surface->w, surface->h), transparentColor);
+
+		// The last row comes first. A few pictures go past the end of theirs.
+		for (int y = place.top; y < MIN<int>(place.bottom, height); y++) {
+			for (int x = place.left; x < MIN<int>(place.right, width); x++)
+				surface->setPixel(x - place.left, y - place.top, here[pixels[(height - 1 - y) * pitch + x]]);
+		}
+	}
+
+	return true;
+}
+
+bool Bitmap::addPointers(const Common::Path &program, byte transparentColor, const Graphics::Palette &palette) {
+	static const uint kFirstTool = 28;
+	static const uint kLastTool = 34;
+	static const uint kPlainPointer = 100; // which goes before the rest
+	static const uint kMostPointers = 41;
+
+	Common::ScopedPtr<Common::WinResources> exe(Common::WinResources::createFromEXE(program));
+
+	if (!exe)
+		return false;
+
+	Common::Array<Graphics::Surface *> tools = _frames;
+
+	_frames.clear();
+	_frames.resize(kMostPointers);
+
+	for (uint i = 0; i < _frames.size(); i++) {
+		if (i >= kFirstTool && i <= kLastTool && i - kFirstTool < tools.size()) {
+			SWAP(_frames[i], tools[i - kFirstTool]);
+			continue;
+		}
+
+		_frames[i] = new Graphics::Surface();
+
+		Common::ScopedPtr<Graphics::WinCursorGroup> group(Graphics::WinCursorGroup::createCursorGroup(exe.get(), Common::WinResourceID(i ? i : kPlainPointer)));
+
+		if (!group || group->cursors.empty())
+			continue;
+
+		const Graphics::Cursor &cursor = *group->cursors[0].cursor;
+		const byte *from = cursor.getSurface();
+		const byte *const colors = cursor.getPalette();
+
+		_frames[i]->create(cursor.getWidth(), cursor.getHeight(), Graphics::PixelFormat::createFormatCLUT8());
+
+		for (int y = 0; y < _frames[i]->h; y++) {
+			for (int x = 0; x < _frames[i]->w; x++, from++) {
+				const byte *const color = colors + (*from - cursor.getPaletteStartIndex()) * 3;
+
+				_frames[i]->setPixel(x, y, *from == cursor.getKeyColor() ? transparentColor : visibleColor(palette, transparentColor, color[0], color[1], color[2]));
+			}
+		}
+	}
+
+	for (Graphics::Surface *left : tools) {
+		if (left)
+			left->free();
+
+		delete left;
+	}
+
+	return _frames[0]->getPixels() != nullptr;
+}
+
+bool Bitmap::load(Common::SeekableReadStream &stream, byte transparentColor, const Graphics::Palette *palette) {
 	// What pictures of 256 colours have in place of their first chunk.
 	static const uint16 kPlain = 1000;
 
@@ -594,6 +770,9 @@ bool Bitmap::load(Common::SeekableReadStream &stream, byte transparentColor) {
 		stream.readUint32LE();
 		return tag == kStretchesTag ? loadStretches(stream) : loadBlocks(stream);
 	}
+
+	if (palette && tag >> 16 == MKTAG16('B', 'M') && tag != MKTAG('B', 'M', 'P', ':'))
+		return loadSheet(stream, transparentColor, *palette);
 
 	stream.seek(-4, SEEK_CUR);
 
@@ -763,6 +942,34 @@ static bool loadVgaPalette(Common::SeekableReadStream &stream, Graphics::Palette
 	return !stream.err();
 }
 
+static bool loadDibPalette(Common::SeekableReadStream &stream, Graphics::Palette &palette, int &transparentColor) {
+	static const uint kColors = 256;
+	static const byte kBlack = 5, kWhite = 15;
+
+	byte colors[kColors * 3];
+
+	stream.seek(kDibHeaderSize);
+
+	if (!readDibPalette(stream, colors))
+		return false;
+
+	palette.resize(kColors, false);
+
+	for (uint i = 0; i < kColors; i++) {
+		const byte *const color = colors + (i + kSystemColors) % kColors * 3;
+
+		palette.set(i, color[0], color[1], color[2]);
+	}
+
+	// Black and white are among those of Windows.
+	palette.set(0, 0, 0, 0);
+	palette.set(kBlack, 0, 0, 0);
+	palette.set(kWhite, 0xff, 0xff, 0xff);
+	transparentColor = 0;
+
+	return true;
+}
+
 bool loadPalette(Common::SeekableReadStream &stream, Graphics::Palette &palette, int &transparentColor) {
 	char magic[5];
 
@@ -775,6 +982,9 @@ bool loadPalette(Common::SeekableReadStream &stream, Graphics::Palette &palette,
 
 		return Image::loadRiffPalette(stream, palette);
 	}
+
+	if (magic[0] == 'B' && magic[1] == 'M')
+		return loadDibPalette(stream, palette, transparentColor);
 
 	if (!scumm_stricmp(magic, "PAL:"))
 		return loadVgaPalette(stream, palette, transparentColor);

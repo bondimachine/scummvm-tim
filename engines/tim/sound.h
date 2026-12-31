@@ -36,6 +36,7 @@ namespace Common {
 class SeekableReadStream;
 }
 
+class MidiDriver_BASE;
 class MidiDriver_Multisource;
 class MidiParser;
 
@@ -125,7 +126,8 @@ bool getSampledSound(const byte *data, uint32 size, uint16 &rate,
 enum SongFormat {
 	kSongsInBank,
 	kSongsHmi,
-	kSongsMidi
+	kSongsMidi,
+	kSongsForWindows ///< likewise, but with each tune in there twice
 };
 
 /**
@@ -174,6 +176,7 @@ private:
 	void start(MidiParser *parser, byte *&slot, const byte *data, uint32 size, bool loop);
 
 	MidiDriver_Multisource *_driver;
+	MidiDriver_BASE *_chooser; ///< goes between the music and that
 	MidiParser *_musicParser;
 	MidiParser *_effectParser;
 

@@ -42,11 +42,14 @@
 #include "tim/touch.h"
 #include "tim/workbench1.h"
 
+namespace Graphics {
+class Font;
+}
+
 namespace Tim {
 
 class Bitmap;
 class Console;
-class GameFont;
 class Panels;
 class Renderer;
 class TimArchive;
@@ -211,6 +214,7 @@ private:
 public:
 	/** Play one sound from the bank, whether it is notes or a recording. */
 	void playSound(uint16 id);
+	void playRecording(byte *samples, uint32 length, uint16 rate);
 
 private:
 
@@ -272,6 +276,7 @@ private:
 
 	// The title and the credits
 	void startIntro();
+	bool loadMakerName(Common::SeekableReadStream &stream);
 	bool showTitlePicture();
 	void endIntro();
 	void nextIntro();
@@ -348,6 +353,7 @@ private:
 
 	TimArchive *_archive;
 	bool _evenMore;                 ///< whether it is The Even More Incredible Machine
+	bool _windows;                  ///< or that one for Windows
 	bool _demo;                     ///< or the demo of either
 	Renderer *_renderer;
 	Level *_level;
@@ -370,7 +376,7 @@ private:
 	Bitmap *_pointerArt;
 	Bitmap *_boardArt;
 	Bitmap *_menuArt;
-	GameFont *_font;
+	Graphics::Font *_font;
 	Panels *_panels;
 	Graphics::Palette _palette;
 	byte _transparentColor;

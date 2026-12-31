@@ -12,8 +12,8 @@ diff --git a/engines/tim/tim.cpp b/engines/tim/tim.cpp
 +#include "image/png.h"
  #include "common/debug.h"
  #include "common/events.h"
- #include "common/stream.h"
-@@ -2128,6 +2131,52 @@
+ #include "common/file.h"
+@@ -1296,6 +1299,52 @@
  	CursorMan.showMouse(true);
  	_pointer = kFramePointer;
  

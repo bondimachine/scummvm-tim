@@ -29,31 +29,12 @@
 #include "common/ptr.h"
 #include "common/str-array.h"
 
-#include "graphics/font.h"
 #include "graphics/surface.h"
 
+#include "tim/font.h"
 #include "tim/touch.h"
 
 namespace Tim {
-
-/** The font of ScummVM, each letter as wide as it is, since there is so little room. */
-class PalmFont : public Graphics::Font {
-public:
-	PalmFont();
-
-	int getFontHeight() const override;
-	int getFontAscent() const override;
-	int getMaxCharWidth() const override;
-	int getCharWidth(uint32 chr) const override;
-	void drawChar(Graphics::Surface *dst, uint32 chr, int x, int y, uint32 color) const override;
-
-private:
-	static const int kChars = 256;
-
-	const Graphics::Font *_font;
-	byte _left[kChars];
-	byte _width[kChars];
-};
 
 /** What a form is made of, numbered as its files do. */
 enum PalmItemType {
@@ -135,7 +116,7 @@ public:
 	bool tap(const Common::Rect &box);
 
 	Graphics::Surface &screen() { return _screen; }
-	const PalmFont &font() const { return _font; }
+	const NarrowFont &font() const { return _font; }
 
 	/** Draw a picture of the program, without what is transparent of it. */
 	void drawPicture(uint16 id, int x, int y);
@@ -212,7 +193,7 @@ private:
 	Common::Array<uint> wrapField(const PalmItem &item) const;
 
 	const Common::PalmDatabase &_program;
-	PalmFont _font;
+	NarrowFont _font;
 	Touch _touch;
 	Graphics::Surface _screen;
 	Common::HashMap<uint, Picture> _pictures;

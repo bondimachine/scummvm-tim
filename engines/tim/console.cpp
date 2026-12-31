@@ -216,7 +216,7 @@ bool Console::cmdBitmap(int argc, const char **argv) {
 	}
 
 	Bitmap bitmap;
-	const bool ok = bitmap.load(*stream, 0);
+	const bool ok = bitmap.load(*stream, 0, &_engine->palette());
 
 	delete stream;
 

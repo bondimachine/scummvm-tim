@@ -26,7 +26,6 @@
 #include "engines/engine.h"
 
 #include "graphics/cursorman.h"
-#include "graphics/fontman.h"
 #include "graphics/paletteman.h"
 
 #include "image/palmbitmap.h"
@@ -41,7 +40,6 @@ static const uint kFrameDelay = 10;
 static const int kTitleHeight = 13;
 static const int kButtonHeight = 12;
 static const int kMenuHeight = 13;
-static const int kSpaceWidth = 3;
 
 /** The tab with the title of a whole screen. */
 static const int kTabHeight = 13;
@@ -54,57 +52,6 @@ static const uint32 kAlertType = MKTAG('T', 'a', 'l', 't');
 static const uint32 kMenuType = MKTAG('M', 'B', 'A', 'R');
 static const uint32 kTextType = MKTAG('t', 'S', 'T', 'R');
 static const uint32 kPictureType = MKTAG('T', 'b', 'm', 'p');
-
-// The font
-
-PalmFont::PalmFont() : _font(FontMan.getFontByUsage(Graphics::FontManager::kGUIFont)) {
-	const int w = _font->getMaxCharWidth(), h = _font->getFontHeight();
-	Graphics::Surface glyph;
-
-	glyph.create(w, h, Graphics::PixelFormat::createFormatCLUT8());
-
-	for (int i = 0; i < kChars; i++) {
-		int left = w, right = -1;
-
-		glyph.fillRect(Common::Rect(w, h), 0);
-		_font->drawChar(&glyph, i, 0, 0, 1);
-
-		for (int y = 0; y < h; y++) {
-			for (int x = 0; x < w; x++) {
-				if (*(const byte *)glyph.getBasePtr(x, y)) {
-					left = MIN(left, x);
-					right = MAX(right, x);
-				}
-			}
-		}
-
-		_left[i] = right < 0 ? 0 : left;
-		_width[i] = right < 0 ? kSpaceWidth : right - left + 2;
-	}
-
-	glyph.free();
-}
-
-int PalmFont::getFontHeight() const {
-	return _font->getFontHeight();
-}
-
-int PalmFont::getFontAscent() const {
-	return _font->getFontAscent();
-}
-
-int PalmFont::getMaxCharWidth() const {
-	return _font->getMaxCharWidth() + 1;
-}
-
-int PalmFont::getCharWidth(uint32 chr) const {
-	return chr < (uint32)kChars ? _width[chr] : 0;
-}
-
-void PalmFont::drawChar(Graphics::Surface *dst, uint32 chr, int x, int y, uint32 color) const {
-	if (chr < (uint32)kChars)
-		_font->drawChar(dst, chr, x - _left[chr], y, color);
-}
 
 // The forms
 

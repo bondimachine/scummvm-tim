@@ -67,6 +67,17 @@ namespace Tim {
  *     uint32 name hash
  *     uint32 offset of the entry header
  * The entries are the same but for the name, which is 24 long.
+ *
+ * The first game for Windows has a few files with one record after another:
+ *   char[48] what it is
+ *   for each record:
+ *     char[4]  type, NUL padded
+ *     uint16   number
+ *     char[18] name, NUL padded
+ *     uint32   size, with all of this
+ * These get the names that the other releases have for the same things. Its
+ * pictures are in sheets, with a record apart that says where in the sheet each
+ * one is, and that comes here after the sheet as if they were a single file.
  */
 class TimArchive : public Common::Archive {
 public:
@@ -81,6 +92,9 @@ public:
 	 * One that is slow to read, such as from an installer, is better kept in memory.
 	 */
 	bool addVolume(const Common::Path &volumeName, bool inMemory = false);
+
+	/** Add all that is in a file of records. */
+	bool addRecords(const Common::Path &fileName);
 
 	// Common::Archive
 	bool hasFile(const Common::Path &path) const override;
@@ -106,8 +120,10 @@ private:
 		uint dataFile;
 		uint32 offset;
 		uint32 size;
+		uint32 tableOffset; ///< what goes after it, if anything
+		uint32 tableSize;
 
-		Entry() : dataFile(0), offset(0), size(0) {}
+		Entry() : dataFile(0), offset(0), size(0), tableOffset(0), tableSize(0) {}
 	};
 
 	typedef Common::HashMap<Common::String, Entry, Common::IgnoreCase_Hash, Common::IgnoreCase_EqualTo> EntryMap;

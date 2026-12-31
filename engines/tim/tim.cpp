@@ -23,6 +23,8 @@
 #include "common/config-manager.h"
 #include "common/debug.h"
 #include "common/events.h"
+#include "common/file.h"
+#include "common/ptr.h"
 #include "common/stream.h"
 #include "common/system.h"
 #include "common/textconsole.h"
@@ -31,6 +33,7 @@
 #include "engines/util.h"
 
 #include "graphics/cursorman.h"
+#include "graphics/fonts/ttf.h"
 #include "graphics/paletteman.h"
 
 #include "audio/audiostream.h"
@@ -79,6 +82,7 @@ static const uint kFrameGoal = 36;
 static const uint kFrameAdjust = 37;
 static const uint kFrameMore = 38;
 static const uint kFrameClear = 39;
+static const uint kFrameRunning = 40;    ///< only the release for Windows has this one
 
 /** The later release has one more frame ahead of this one, and more after the last. */
 static const uint kFirstMovedFrame = 8;
@@ -88,7 +92,7 @@ static const uint kFirstNewFrame = 33;
 static const uint kFrameKnot = 36;
 
 TimEngine::TimEngine(OSystem *syst, const TimGameDescription *gameDesc) :
-		Engine(syst), _gameDescription(gameDesc), _archive(nullptr), _evenMore(false), _demo(false), _renderer(nullptr),
+		Engine(syst), _gameDescription(gameDesc), _archive(nullptr), _evenMore(false), _windows(false), _demo(false), _renderer(nullptr),
 		_level(nullptr), _playingMusic(0), _icons(nullptr), _scorePanels(nullptr), _scoreDigits(nullptr),
 		_controlPanel(nullptr), _pointerArt(nullptr), _boardArt(nullptr), _menuArt(nullptr),
 		_font(nullptr), _panels(nullptr), _transparentColor(0), _backgroundColor(0),
@@ -133,7 +137,10 @@ TimEngine::~TimEngine() {
 bool TimEngine::loadArchive() {
 	_archive = new TimArchive();
 
-	if (!_archive->open(Common::Path("RESOURCE.MAP"))) {
+	// The one for Windows has all in files of another kind.
+	_windows = !SearchMan.hasFile("RESOURCE.MAP") && SearchMan.hasFile("TIMWIN.PRS");
+
+	if (_windows ? !_archive->addRecords("TIMWIN.PRS") || !_archive->addRecords("TIM256.PRS") : !_archive->open("RESOURCE.MAP")) {
 		delete _archive;
 		_archive = nullptr;
 		return false;
@@ -204,7 +211,7 @@ bool TimEngine::loadInterfaceArt() {
 		}
 
 		Bitmap *bitmap = new Bitmap();
-		const bool ok = bitmap->load(*stream, _transparentColor);
+		const bool ok = bitmap->load(*stream, _transparentColor, &_palette);
 
 		delete stream;
 
@@ -217,18 +224,35 @@ bool TimEngine::loadInterfaceArt() {
 		*targets[i] = bitmap;
 	}
 
-	return true;
+	return !_windows || _pointerArt->addPointers("TEMIM.EXE", _transparentColor, _palette);
 }
 
 bool TimEngine::loadFont() {
+#ifdef USE_FREETYPE2
+	static const int kWindowsLetters = 12;
+#endif
+
+	if (_windows) {
+		// It writes with what Windows has.
+#ifdef USE_FREETYPE2
+		_font = Graphics::loadTTFFontFromArchive("LiberationSans-Regular.ttf", kWindowsLetters, Graphics::kTTFSizeModeCell, 0, 0, Graphics::kTTFRenderModeMonochrome);
+#endif
+
+		if (!_font)
+			_font = new NarrowFont();
+
+		return true;
+	}
+
 	Common::SeekableReadStream *const stream = _archive->createReadStreamForMember("MEMOFNT8.FNT");
 
 	if (!stream)
 		return false;
 
-	_font = new GameFont();
+	GameFont *const font = new GameFont();
+	const bool ok = font->load(*stream);
 
-	const bool ok = _font->load(*stream);
+	_font = font;
 
 	delete stream;
 
@@ -308,7 +332,36 @@ void TimEngine::loadPasswords() {
 	delete stream;
 }
 
+void TimEngine::playRecording(byte *samples, uint32 length, uint16 rate) {
+	Audio::SeekableAudioStream *const stream = Audio::makeRawStream(samples, length, rate, Audio::FLAG_UNSIGNED);
+
+	_mixer->stopHandle(_sampleHandle);
+	_mixer->playStream(Audio::Mixer::kSFXSoundType, &_sampleHandle, stream);
+}
+
 void TimEngine::playSound(uint16 id) {
+	if (_windows) {
+		static const int64 kHeaderSize = 6;
+
+		Common::ScopedPtr<Common::SeekableReadStream> file(_archive->createReadStreamForMember(Common::Path(Common::String::format("SND_%u", id))));
+
+		if (!file || file->size() < kHeaderSize) {
+			warning("TimEngine: there is no sound %d", id);
+			return;
+		}
+
+		file->readUint16LE();
+		file->readUint16LE(); // the length, which does not fit here for the longest
+
+		const uint16 rate = file->readUint16LE();
+		const uint32 length = file->size() - file->pos();
+		byte *const samples = (byte *)malloc(length);
+
+		file->read(samples, length);
+		playRecording(samples, length, rate);
+		return;
+	}
+
 	uint32 size = 0;
 	byte *data = _sounds.loadSound(id, size);
 
@@ -328,12 +381,7 @@ void TimEngine::playSound(uint16 id) {
 
 		if (copy) {
 			memcpy(copy, samples, length);
-
-			Audio::SeekableAudioStream *stream =
-				Audio::makeRawStream(copy, length, rate, Audio::FLAG_UNSIGNED);
-
-			_mixer->stopHandle(_sampleHandle);
-			_mixer->playStream(Audio::Mixer::kSFXSoundType, &_sampleHandle, stream);
+			playRecording(copy, length, rate);
 		}
 	} else if (SoundBank::isMusic(id)) {
 		_sound.playMusic(data, size);
@@ -344,12 +392,35 @@ void TimEngine::playSound(uint16 id) {
 	free(data);
 }
 
+/** Each tune has a file to itself in the one for Windows. */
+static byte *loadTune(uint16 track, uint32 &size) {
+	static const uint16 kFirstTune = 1001;
+	static const char *const kTunes[] = {
+		"TIM", "TIM_EURO", "TIM_FUNK", "TIM_REGG", "TIM_ZYDI", "TIM_ROCK", "TIM_WEST", "TIM_BLUZ", "TIM_CLAS", "TIM_SLSA", "TIM_PLKA",
+		"TIM_CRUZ", "TIM_ROK2", "TIM_RMNT", "TIM_FUSN", "TIM_METL", "TIM_CRBN", "TIM_SPLN", "TIM_MILR", "TIM_JNGL", "TIM_EAST"
+	};
+
+	Common::File file;
+
+	if (track < kFirstTune || track - kFirstTune >= ARRAYSIZE(kTunes)
+		|| !file.open(Common::Path(Common::String(kTunes[track - kFirstTune]) + ".MID")))
+		return nullptr;
+
+	size = file.size();
+
+	byte *const data = (byte *)malloc(size);
+
+	file.read(data, size);
+
+	return data;
+}
+
 void TimEngine::startMusic(uint16 track) {
 	if (!track || track == _playingMusic)
 		return;
 
 	uint32 size = 0;
-	byte *data = _sounds.loadSound(track, size);
+	byte *data = _windows ? loadTune(track, size) : _sounds.loadSound(track, size);
 
 	if (!data) {
 		warning("TimEngine: the bank holds no track %d", track);
@@ -664,6 +735,9 @@ uint TimEngine::pointerFrame() const {
 	// Over a control, the pointer says what it is for.
 	if (_dialog.kind == kDialogNone && _mode == kModePaused)
 		return kFramePaused;
+
+	if (_windows && _dialog.kind == kDialogNone && _view == kViewBoard && _mode == kModeRun)
+		return kFrameRunning;
 
 	if (_dialog.kind == kDialogNone && (_view == kViewPanel || _view == kViewBoard || _view == kViewAdjust)) {
 		switch (buttonAt(_mouse.x, _mouse.y)) {
@@ -1173,7 +1247,7 @@ Common::Error TimEngine::run() {
 	setDebugger(new Console(this));
 
 	if (!loadArchive())
-		return Common::Error(Common::kReadingFailed, "Could not read RESOURCE.MAP");
+		return Common::Error(Common::kReadingFailed, "Could not read the files of the game");
 
 	if (!loadGamePalette())
 		return Common::Error(Common::kReadingFailed, "Could not read the game palette");
@@ -1182,8 +1256,10 @@ Common::Error TimEngine::run() {
 
 	// Neither the sound bank nor a MIDI device is needed to play, so
 	// missing either one is not fatal.
-	_sounds.open(*_archive, "TIM.SX");
-	_sound.open();
+	if (!_windows)
+		_sounds.open(*_archive, "TIM.SX");
+
+	_sound.open(_windows ? kSongsForWindows : kSongsInBank);
 	syncSoundSettings();
 
 	findLevels();
@@ -1201,6 +1277,7 @@ Common::Error TimEngine::run() {
 	_screen.create(kScreenWidth, kScreenHeight, Graphics::PixelFormat::createFormatCLUT8());
 	_playfield.create(kBoardWidth, kBoardHeight, Graphics::PixelFormat::createFormatCLUT8());
 	_renderer = new Renderer(*_archive, _transparentColor);
+	_renderer->setPalette(&_palette);
 	_bench = new FirstWorkbench(*_renderer, _evenMore);
 	_hands = new Hands(*_bench, _touch);
 
@@ -1208,6 +1285,9 @@ Common::Error TimEngine::run() {
 		return Common::Error(Common::kReadingFailed, "Could not read the interface artwork");
 
 	_panels = new Panels(_screen, *_renderer, *_boardArt, *_controlPanel, *_font);
+
+	if (_windows)
+		_panels->setInk(_palette.findBestColor(0, 0, 0xff), _palette.findBestColor(0xff, 0, 0xff), 2);
 
 	// The game keeps its pointer with the rest of its artwork.
 	if (const Graphics::Surface *pointer = _pointerArt->frame(kFramePointer))

@@ -895,6 +895,12 @@ void TimEngine::drawPartsBin() {
 		}
 
 		y = MIN(y, kLowestCount);
+
+		if (_windows) {
+			_panels->text(count, x, y - 1, _panels->ink());
+			continue;
+		}
+
 		_panels->text(count, x - 2, y + 1, kColorBlack);
 		_panels->text(count, x - 1, y, kColorYellow);
 	}
@@ -1097,7 +1103,7 @@ void TimEngine::drawPanel() {
 	else if (_freeform && goal.empty())
 		goal = "(Click here to enter description)";
 
-	_panels->textBlock(goal, 276, 260, 248, 68);
+	_panels->textBlock(goal, 276, 260, 248, 68, !_windows);
 
 	_panels->paper(44, 66, 208, 265);
 	button(kControlPlay, kButtonPlay, 58, 91);

@@ -38,6 +38,11 @@ static const uint kLongNameFieldSize = 24;
 static const char kVolumeMagic[] = "TBVolume";
 static const uint kVolumeUnusedSize = 28;
 
+static const char kRecordsMagic[] = "PRS Format Resource File";
+static const uint kRecordsStart = 48;
+static const uint kRecordNameSize = 18;
+static const uint kRecordHeaderSize = 28;
+
 /**
  * Read a NUL padded, fixed width name field and return it without the padding.
  */
@@ -172,6 +177,76 @@ bool TimArchive::addVolume(const Common::Path &volumeName, bool inMemory) {
 	return true;
 }
 
+/** What the other releases call a sheet of pictures. */
+static Common::String sheetName(uint number) {
+	static const uint kFirstSheet = 1000;
+	static const struct {
+		uint number;
+		const char *name;
+	} kSheets[] = {
+		{65, "SCORE1.BMP"}, {66, "SCORE2.BMP"}, {69, "NEWCP.BMP"}, {70, "CORNERS.BMP"}, {71, "NEWMOUSE.BMP"},
+		{72, "ICONS.BMP"}, {73, "NEWGPBOR.BMP"}, {74, "GP_GO.BMP"}, {75, "JTP.BMP"}, {76, "DYNAMIX.BMP"}
+	};
+
+	number -= kFirstSheet;
+
+	for (uint i = 0; i < ARRAYSIZE(kSheets); i++) {
+		if (kSheets[i].number == number)
+			return kSheets[i].name;
+	}
+
+	// The rest are of the parts, a couple of which do not have any.
+	return Common::String::format("PART%u.BMP", number + (number >= 8) + (number >= 48));
+}
+
+bool TimArchive::addRecords(const Common::Path &fileName) {
+	Common::File data;
+	char magic[sizeof(kRecordsMagic) - 1];
+
+	if (!data.open(fileName) || data.read(magic, sizeof(magic)) != sizeof(magic)
+		|| memcmp(magic, kRecordsMagic, sizeof(magic))) {
+		warning("TimArchive::addRecords: no use in %s", fileName.toString().c_str());
+		return false;
+	}
+
+	_dataFiles.push_back(DataFile(fileName));
+
+	const uint32 end = data.size();
+
+	for (uint32 at = kRecordsStart; at + kRecordHeaderSize <= end;) {
+		data.seek(at);
+
+		const Common::String type = readNameField(data, 4);
+		const uint number = data.readUint16LE();
+		Common::String name = readNameField(data, kRecordNameSize);
+		const uint32 size = data.readUint32LE();
+
+		if (data.err() || size < kRecordHeaderSize || size > end - at) {
+			warning("TimArchive::addRecords: %s of %s runs past its end", name.c_str(), fileName.toString().c_str());
+			return false;
+		}
+
+		const bool table = type == "Pak";
+
+		if (table || type == "BMP")
+			name = sheetName(number);
+		else if (type == "SND")
+			name = Common::String::format("SND_%u", number);
+		else if (name == "256Palette")
+			name = "TIM.PAL";
+
+		Entry &entry = _entries[name];
+
+		entry.name = name;
+		entry.dataFile = _dataFiles.size() - 1;
+		(table ? entry.tableOffset : entry.offset) = at + kRecordHeaderSize;
+		(table ? entry.tableSize : entry.size) = size - kRecordHeaderSize;
+		at += size;
+	}
+
+	return true;
+}
+
 const TimArchive::Entry *TimArchive::findEntry(const Common::Path &path) const {
 	// Entries are stored flat under their bare name, so a caller asking for
 	// "PART50.BMP" and one asking for "tim/PART50.BMP" both resolve.
@@ -220,6 +295,18 @@ Common::SeekableReadStream *TimArchive::createReadStreamForMember(const Common::
 	if (!data->open(file.name)) {
 		delete data;
 		return nullptr;
+	}
+
+	if (entry->tableSize) {
+		byte *const both = (byte *)malloc(entry->size + entry->tableSize);
+
+		data->seek(entry->offset);
+		data->read(both, entry->size);
+		data->seek(entry->tableOffset);
+		data->read(both + entry->size, entry->tableSize);
+		delete data;
+
+		return new Common::MemoryReadStream(both, entry->size + entry->tableSize, DisposeAfterUse::YES);
 	}
 
 	return new Common::SeekableSubReadStream(data, entry->offset, entry->offset + entry->size,

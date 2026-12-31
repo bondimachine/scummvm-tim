@@ -476,8 +476,41 @@ bool getSampledSound(const byte *data, uint32 size, uint16 &rate,
 
 // --- playing it -----------------------------------------------------------
 
+/**
+ * Files made for Windows 3 have every tune twice: all of it in the first ten
+ * channels, and in the last four a simpler one for cards that cannot do as
+ * much, with its drums in the last. This lets only one of them through.
+ */
+class TuneChooser : public MidiDriver_BASE {
+public:
+	TuneChooser(MidiDriver_BASE &driver, bool simple) : _driver(driver), _simple(simple) {}
+
+	void send(uint32 b) override { send(-1, b); }
+
+	void send(int8 source, uint32 b) override {
+		static const uint kFirstSimple = 12, kSimpleDrums = 15, kDrums = 9;
+
+		const uint channel = b & 0x0f;
+
+		if ((b & 0xf0) != 0xf0 && (channel >= kFirstSimple) != _simple)
+			return;
+
+		_driver.send(source, _simple && channel == kSimpleDrums ? (b & ~0x0f) | kDrums : b);
+	}
+
+	void sysEx(const byte *msg, uint16 length) override { _driver.sysEx(msg, length); }
+	uint16 sysExNoDelay(const byte *msg, uint16 length) override { return _driver.sysExNoDelay(msg, length); }
+	void metaEvent(int8 source, byte type, const byte *data, uint16 length) override { _driver.metaEvent(source, type, data, length); }
+	void stopAllNotes(bool stopSustainedNotes) override { _driver.stopAllNotes(stopSustainedNotes); }
+	bool isReady(int8 source) override { return _driver.isReady(source); }
+
+private:
+	MidiDriver_BASE &_driver;
+	bool _simple;
+};
+
 SoundPlayer::SoundPlayer() :
-		_driver(nullptr), _musicParser(nullptr), _effectParser(nullptr),
+		_driver(nullptr), _chooser(nullptr), _musicParser(nullptr), _effectParser(nullptr),
 		_musicSmf(nullptr), _effectSmf(nullptr), _songs(kSongsInBank) {
 }
 
@@ -502,6 +535,7 @@ SoundPlayer::~SoundPlayer() {
 		delete _driver;
 	}
 
+	delete _chooser;
 	free(_musicSmf);
 	free(_effectSmf);
 }
@@ -539,7 +573,11 @@ bool SoundPlayer::open(SongFormat songs) {
 
 	_songs = songs;
 	_musicParser = songs == kSongsHmi ? MidiParser::createParser_HMI(kSourceMusic) : MidiParser::createParser_SMF(kSourceMusic);
-	_musicParser->setMidiDriver(_driver);
+
+	if (songs == kSongsForWindows)
+		_chooser = new TuneChooser(*_driver, MidiDriver::getMusicType(device) == MT_ADLIB);
+
+	_musicParser->setMidiDriver(_chooser ? _chooser : _driver);
 	_musicParser->setTimerRate(_driver->getBaseTempo());
 
 	_effectParser = MidiParser::createParser_SMF(kSourceEffect);

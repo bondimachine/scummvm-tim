@@ -21,12 +21,16 @@
 
 #include "common/stream.h"
 #include "common/textconsole.h"
+#include "graphics/fontman.h"
 #include "graphics/surface.h"
 
 #include "tim/decompress.h"
 #include "tim/font.h"
 
 namespace Tim {
+
+/** How wide a space is, when letters are as wide as they are. */
+static const int kSpaceWidth = 3;
 
 GameFont::GameFont() : _maxWidth(0), _height(0), _first(0) {
 }
@@ -197,6 +201,55 @@ void GameFont::drawChar(Graphics::Surface *dst, uint32 chr, int x, int y, uint32
 				line[x + i] = (byte)color;
 		}
 	}
+}
+
+NarrowFont::NarrowFont() : _font(FontMan.getFontByUsage(Graphics::FontManager::kGUIFont)) {
+	const int w = _font->getMaxCharWidth(), h = _font->getFontHeight();
+	Graphics::Surface glyph;
+
+	glyph.create(w, h, Graphics::PixelFormat::createFormatCLUT8());
+
+	for (int i = 0; i < kChars; i++) {
+		int left = w, right = -1;
+
+		glyph.fillRect(Common::Rect(w, h), 0);
+		_font->drawChar(&glyph, i, 0, 0, 1);
+
+		for (int y = 0; y < h; y++) {
+			for (int x = 0; x < w; x++) {
+				if (*(const byte *)glyph.getBasePtr(x, y)) {
+					left = MIN(left, x);
+					right = MAX(right, x);
+				}
+			}
+		}
+
+		_left[i] = right < 0 ? 0 : left;
+		_width[i] = right < 0 ? kSpaceWidth : right - left + 2;
+	}
+
+	glyph.free();
+}
+
+int NarrowFont::getFontHeight() const {
+	return _font->getFontHeight();
+}
+
+int NarrowFont::getFontAscent() const {
+	return _font->getFontAscent();
+}
+
+int NarrowFont::getMaxCharWidth() const {
+	return _font->getMaxCharWidth() + 1;
+}
+
+int NarrowFont::getCharWidth(uint32 chr) const {
+	return chr < (uint32)kChars ? _width[chr] : 0;
+}
+
+void NarrowFont::drawChar(Graphics::Surface *dst, uint32 chr, int x, int y, uint32 color) const {
+	if (chr < (uint32)kChars)
+		_font->drawChar(dst, chr, x - _left[chr], y, color);
 }
 
 } // End of namespace Tim
