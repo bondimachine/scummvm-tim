@@ -364,8 +364,15 @@ void BoardScreen::layOutTall(bool running) {
 
 	_engine.setCarrying(!running && (!_hands.isEmpty() || _heldHint >= 0));
 
-	if (!_engine.tall().isTall())
+	if (!_engine.tall().isTall()) {
+		// All of it is there, but the board may be looked at from nearer.
+		if (_together)
+			_engine.tall().showBoard(_area);
+		else
+			_engine.tall().showBoard(Common::Rect(kBinLeft, LaterEngine::kGoalTop), _panelOpen && !running ? kPanelRight : 0);
+
 		return;
+	}
 
 	if (_together) {
 		layOutLatestTall(running);

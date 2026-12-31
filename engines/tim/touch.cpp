@@ -37,12 +37,12 @@ static const char *const kTouchSettings[][2] = {
 	{"keyboard_fn_bar", "false"}
 };
 
-Touch::Touch() : _on(g_system->hasFeature(OSystem::kFeatureTouchscreen)), _keyboard(false) {
+Touch::Touch() : _on(g_system->hasFeature(OSystem::kFeatureTouchscreen)), _keyboard(false), _across(0) {
 }
 
 bool Touch::hasMoved(const Common::Point &from, const Common::Point &to, int mouse) const {
 	if (_on)
-		return from.sqrDist(to) > kTapReach * kTapReach;
+		return from.sqrDist(to) > slack(kTapReach) * slack(kTapReach);
 
 	return ABS(from.x - to.x) + ABS(from.y - to.y) > mouse;
 }
@@ -51,7 +51,7 @@ int Touch::slack(int finger) const {
 	// With more on the screen, all of it is smaller.
 	static const int kUsual = 440;
 
-	return _on ? finger * MAX<int>(MIN(g_system->getWidth(), g_system->getHeight()), kUsual) / kUsual : 0;
+	return _on ? finger * MAX(_across, kUsual) / kUsual : 0;
 }
 
 void Touch::showKeyboard(bool show) {
@@ -62,7 +62,10 @@ void Touch::showKeyboard(bool show) {
 	_keyboard = show;
 }
 
-TouchDefaults::TouchDefaults() {
+TouchDefaults::TouchDefaults() : _pinch(g_system->hasFeature(OSystem::kFeaturePinchGesture)) {
+	if (_pinch)
+		g_system->setFeatureState(OSystem::kFeaturePinchGesture, true);
+
 	for (int i = 0; i < kSettings; i++) {
 		_changed[i] = false;
 
@@ -79,6 +82,9 @@ TouchDefaults::TouchDefaults() {
 }
 
 TouchDefaults::~TouchDefaults() {
+	if (_pinch)
+		g_system->setFeatureState(OSystem::kFeaturePinchGesture, false);
+
 	for (int i = 0; i < kSettings; i++) {
 		if (_changed[i])
 			ConfMan.registerDefault(kTouchSettings[i][0], _previous[i]);

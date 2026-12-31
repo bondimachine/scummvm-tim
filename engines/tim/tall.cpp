@@ -47,8 +47,13 @@ static const int kMargin = 6;
 /** The bottom of the screen is where some devices have a bar of their own. */
 static const int kRoomBelow = 12;
 
-TallScreen::TallScreen(const Touch &touch, int width, int height, const Graphics::PixelFormat &format) : _touch(touch), _fullWidth(width), _fullHeight(height), _format(format),
-	_width(width), _height(height), _nextFixed(0), _nextWidth(kWidth), _below(0), _scroll(0), _lastTime(0), _down(false), _sliding(false) {
+/** How near the board may be looked at. As it was drawn it looks best, so that is easy to come by. */
+static const float kNearest = 2.5f;
+static const float kAsItWas = 0.07f;
+
+TallScreen::TallScreen(Touch &touch, int width, int height, const Graphics::PixelFormat &format) : _touch(touch), _fullWidth(width), _fullHeight(height), _format(format),
+	_width(width), _height(height), _density(1), _nextFixed(0), _nextWidth(kWidth), _below(0), _zoom(1), _left(0), _top(0), _wasTall(false), _pinchTime(0),
+	_lastTime(0), _down(false), _sliding(false) {
 }
 
 TallScreen::~TallScreen() {
@@ -134,26 +139,65 @@ void TallScreen::addRow(const Common::Array<Common::Rect> &pieces, const Common:
 	}
 }
 
-void TallScreen::resize(int width, int height) {
-	if (width == _width && height == _height)
+void TallScreen::resize(int width, int height, int density) {
+	if (width == _width && height == _height && density == _density)
 		return;
 
 	if (_format.bytesPerPixel == 1) {
 		byte palette[256 * 3];
 
 		g_system->getPaletteManager()->grabPalette(palette, 0, 256);
-		initGraphics(width, height);
+		initGraphics(width * density, height * density);
 		g_system->getPaletteManager()->setPalette(palette, 0, 256);
 	} else {
-		initGraphics(width, height, &_format);
+		initGraphics(width * density, height * density, &_format);
 	}
 
 	_width = width;
 	_height = height;
+	_density = density;
 }
 
-void TallScreen::scrollTo(int x) {
-	_scroll = CLIP<int>(x, 0, MAX(0, _board.width() - _view.width()));
+float TallScreen::zoom() const {
+	return _zoom > 1 - kAsItWas && _zoom < 1 + kAsItWas ? 1 : _zoom;
+}
+
+void TallScreen::scrollTo(float x, float y) {
+	const float scale = zoom();
+	const int width = CLIP<int>((int)(_view.width() / scale + 0.5f), 1, _board.width());
+	const int height = CLIP<int>((int)(_view.height() / scale + 0.5f), 1, _board.height());
+
+	_left = CLIP<float>(x, 0, _board.width() - width);
+	_top = CLIP<float>(y, 0, _board.height() - height);
+	_from = Common::Rect(width, height);
+	_from.translate(_board.left + (int)_left, _board.top + (int)_top);
+
+	// Where it is smaller than what there is for it, it goes in the middle.
+	_to = Common::Rect(MIN<int>(_view.width(), (int)(width * scale + 0.5f)), MIN<int>(_view.height(), (int)(height * scale + 0.5f)));
+	_to.translate(_view.left + (_view.width() - _to.width()) / 2, _view.top + (_view.height() - _to.height()) / 2);
+}
+
+void TallScreen::pinch(const Common::Point &at, float by) {
+	const uint32 now = g_system->getMillis();
+	const Common::Point last = now - _pinchTime < kSameFinger ? _pinchedAt : at;
+	const float was = zoom();
+	const float farthest = MIN(1.0f, MIN((float)_view.width() / _board.width(), (float)_view.height() / _board.height()));
+
+	// What is between the fingers stays there.
+	const float x = _left + (last.x - _to.left) / was;
+	const float y = _top + (last.y - _to.top) / was;
+
+	_zoom = CLIP(_zoom * by, farthest, kNearest);
+	scrollTo(_left, _top);
+	scrollTo(x - (at.x - _to.left) / zoom(), y - (at.y - _to.top) / zoom());
+
+	_pinchedAt = _last = at;
+	_pinchTime = _lastTime = now;
+}
+
+Common::Point TallScreen::onBoard(const Common::Point &at) const {
+	return Common::Point(_from.left + (CLIP<int>(at.x, _to.left, _to.right - 1) - _to.left) * _from.width() / _to.width(),
+						 _from.top + (CLIP<int>(at.y, _to.top, _to.bottom - 1) - _to.top) * _from.height() / _to.height());
 }
 
 Common::Rect TallScreen::bar() const {
@@ -161,13 +205,81 @@ Common::Rect TallScreen::bar() const {
 						_view.bottom + (kBarRoom + kBarHeight) / 2);
 }
 
-void TallScreen::show(const Graphics::Surface &screen, uint32 dark, uint32 light) {
-	_pieces.clear();
-	_board = _view = Common::Rect();
+void TallScreen::draw(const Graphics::Surface &source, const Common::Rect &from, const Common::Rect &to) {
+	const Graphics::Surface area = source.getSubArea(from);
+	const Common::Rect all(to.left * _density, to.top * _density, to.right * _density, to.bottom * _density);
+	Common::Rect seen = all;
 
-	if (!isTall()) {
-		resize(_fullWidth, _fullHeight);
-		g_system->copyRectToScreen(screen.getPixels(), screen.pitch, 0, 0, _fullWidth, _fullHeight);
+	seen.clip(Common::Rect(_picture.w, _picture.h));
+
+	if (seen.isEmpty())
+		return;
+
+	Common::Rect part = seen;
+
+	part.translate(-all.left, -all.top);
+
+	if (area.w == all.width() && area.h == all.height()) {
+		_picture.copyRectToSurface(area, seen.left, seen.top, part);
+	} else {
+		// When each pixel only becomes a few of them there is nothing to smooth.
+		const bool even = !(all.width() % area.w) && !(all.height() % area.h);
+		Graphics::Surface *const other = area.scale(all.width(), all.height(), _format.bytesPerPixel > 1 && !even);
+
+		_picture.copyRectToSurface(*other, seen.left, seen.top, part);
+		other->free();
+		delete other;
+	}
+}
+
+void TallScreen::show(const Graphics::Surface &screen, uint32 dark, uint32 light) {
+	const bool tall = isTall();
+	const auto clear = [&]() {
+		if (_picture.w != _width * _density || _picture.h != _height * _density) {
+			_picture.free();
+			_picture.create(_width * _density, _height * _density, screen.format);
+		}
+
+		_picture.fillRect(Common::Rect(_picture.w, _picture.h), _format.bytesPerPixel == 1 ? 0 : _format.RGBToColor(0, 0, 0));
+	};
+
+	_pieces.clear();
+	_board = _view = _from = _to = Common::Rect();
+
+	// How much of it there is to see is not the same any more.
+	if (tall != _wasTall) {
+		_wasTall = tall;
+		_zoom = 1;
+		_left = _top = 0;
+	}
+
+	// Of what is not as large as it was drawn there has to be enough left.
+	// In true colour the wide screen is large already, and is smoothed.
+	const int density = _touch && (tall || _format.bytesPerPixel == 1) ? 2 : 1;
+
+	if (!tall) {
+		resize(_fullWidth, _fullHeight, density);
+
+		if (_touch && !_nextBoard.isEmpty()) {
+			_board = _nextBoard;
+			_board.left += _nextFixed;
+			_view = _board;
+			scrollTo(_left, _top);
+		}
+
+		if (density == 1 && !isPart()) {
+			g_system->copyRectToScreen(screen.getPixels(), screen.pitch, 0, 0, _fullWidth, _fullHeight);
+		} else {
+			const Common::Rect all(_fullWidth, _fullHeight);
+
+			clear();
+			draw(screen, all, all);
+
+			if (isPart())
+				draw(screen, _from, _to);
+
+			g_system->copyRectToScreen(_picture.getPixels(), _picture.pitch, 0, 0, _picture.w, _picture.h);
+		}
 	} else {
 		const Common::Rect safe = g_system->getSafeOverlayArea();
 		const int across = MAX<int>(safe.width(), 1);
@@ -176,7 +288,7 @@ void TallScreen::show(const Graphics::Surface &screen, uint32 dark, uint32 light
 			// As large as it goes, with all of that on it.
 			const int needed = MAX(MAX(width, (int)kWidth), (height * across + down - 1) / down);
 
-			resize(needed, needed * down / across);
+			resize(needed, needed * down / across, density);
 		};
 
 		if (!_nextBoard.isEmpty() || !_next.empty()) {
@@ -196,11 +308,7 @@ void TallScreen::show(const Graphics::Surface &screen, uint32 dark, uint32 light
 				}
 
 				_view = Common::Rect(_nextFixed, top, MIN(_width, _nextFixed + _board.width()), top + _board.height());
-				scrollTo(_scroll);
-
-				const Common::Rect from(_board.left + _scroll, _board.top, _board.left + _scroll + _view.width(), _board.bottom);
-
-				_pieces.push_back(Piece(from, _view, from));
+				scrollTo(_left, _top);
 			}
 
 			for (uint i = 0; i < _next.size(); i++) {
@@ -228,55 +336,45 @@ void TallScreen::show(const Graphics::Surface &screen, uint32 dark, uint32 light
 			_pieces.push_back(Piece(from, Common::Rect(left, top, left + wide, top + high), from));
 		}
 
-		if (_picture.w != _width || _picture.h != _height) {
-			_picture.free();
-			_picture.create(_width, _height, screen.format);
-		}
+		clear();
 
-		_picture.fillRect(Common::Rect(_width, _height), _format.bytesPerPixel == 1 ? 0 : _format.RGBToColor(0, 0, 0));
+		if (!_board.isEmpty())
+			draw(screen, _from, _to);
 
-		for (uint i = 0; i < _pieces.size(); i++) {
-			const Piece &piece = _pieces[i];
-			const Graphics::Surface area = (piece.picture ? *piece.picture : screen).getSubArea(piece.from);
-			Common::Rect to = piece.to;
+		for (uint i = 0; i < _pieces.size(); i++)
+			draw(_pieces[i].picture ? *_pieces[i].picture : screen, _pieces[i].from, _pieces[i].to);
 
-			to.clip(Common::Rect(_width, _height));
-
-			if (to.isEmpty())
-				continue;
-
-			Common::Rect from = to;
-
-			from.translate(-piece.to.left, -piece.to.top);
-
-			if (area.w == piece.to.width() && area.h == piece.to.height()) {
-				_picture.copyRectToSurface(area, to.left, to.top, from);
-			} else {
-				Graphics::Surface *const other = area.scale(piece.to.width(), piece.to.height(), _format.bytesPerPixel > 1);
-
-				_picture.copyRectToSurface(*other, to.left, to.top, from);
-				other->free();
-				delete other;
-			}
-		}
-
-		if (!_board.isEmpty() && _board.width() > _view.width()) {
+		if (!_board.isEmpty() && _from.width() < _board.width()) {
 			const Common::Rect all = bar();
-			const int left = all.left + _scroll * all.width() / _board.width();
+			const int left = all.left + (_from.left - _board.left) * all.width() / _board.width();
+			const Common::Rect part(left, all.top, left + _from.width() * all.width() / _board.width(), all.bottom);
 
-			_picture.fillRect(all, dark);
-			_picture.fillRect(Common::Rect(left, all.top, left + _view.width() * all.width() / _board.width(), all.bottom), light);
+			_picture.fillRect(Common::Rect(all.left * _density, all.top * _density, all.right * _density, all.bottom * _density), dark);
+			_picture.fillRect(Common::Rect(part.left * _density, part.top * _density, part.right * _density, part.bottom * _density), light);
 		}
 
-		g_system->copyRectToScreen(_picture.getPixels(), _picture.pitch, 0, 0, _width, _height);
+		g_system->copyRectToScreen(_picture.getPixels(), _picture.pitch, 0, 0, _picture.w, _picture.h);
 	}
+
+	_touch.setAcross((int)(MIN(_width, _height) / (_board.isEmpty() ? 1 : zoom())));
 
 	_next.clear();
 	_nextArea = _nextBoard = Common::Rect();
 }
 
 bool TallScreen::find(const Common::Point &at, bool nearest, Common::Point &found) const {
+	if (!_wasTall) {
+		// All but the board is where it always is.
+		found = isPart() && _view.contains(at) ? onBoard(at) : at;
+		return true;
+	}
+
 	int best = -1;
+
+	if (!_board.isEmpty()) {
+		best = Common::Point(CLIP<int>(at.x, _to.left, _to.right - 1), CLIP<int>(at.y, _to.top, _to.bottom - 1)).sqrDist(at);
+		found = onBoard(at);
+	}
 
 	for (uint i = 0; i < _pieces.size(); i++) {
 		const Common::Rect &box = _pieces[i].to;
@@ -298,11 +396,20 @@ bool TallScreen::translate(Common::Event &event, bool carrying) {
 	const bool isDown = event.type == Common::EVENT_LBUTTONDOWN;
 	const bool isUp = event.type == Common::EVENT_LBUTTONUP;
 	const bool isMove = event.type == Common::EVENT_MOUSEMOVE;
+	const bool isPinch = event.type == Common::EVENT_PINCH;
 
-	if ((!isDown && !isUp && !isMove && event.type != Common::EVENT_RBUTTONDOWN && event.type != Common::EVENT_RBUTTONUP) || _pieces.empty())
+	if (!isDown && !isUp && !isMove && !isPinch && event.type != Common::EVENT_RBUTTONDOWN && event.type != Common::EVENT_RBUTTONUP)
 		return true;
 
-	const Common::Point at = event.mouse;
+	const Common::Point at(event.mouse.x / _density, event.mouse.y / _density);
+
+	if (isPinch) {
+		if (!_board.isEmpty() && !carrying)
+			pinch(at, event.pinch / 1000.0f);
+
+		return false;
+	}
+
 	const Common::Point last = _last;
 	const uint32 now = g_system->getMillis();
 	const bool same = now - _lastTime < kSameFinger && at.sqrDist(last) < kOneFinger * kOneFinger;
@@ -310,9 +417,9 @@ bool TallScreen::translate(Common::Event &event, bool carrying) {
 	_last = at;
 	_lastTime = now;
 
-	if (!_board.isEmpty()) {
+	if (!_board.isEmpty() && (_wasTall || isPart())) {
 		const Common::Rect all = bar();
-		const bool onBar = _board.width() > _view.width() && at.y >= _view.bottom && at.y < _view.bottom + kBarRoom;
+		const bool onBar = _wasTall && _from.width() < _board.width() && at.y >= _view.bottom && at.y < _view.bottom + kBarRoom;
 
 		if (isUp && _sliding) {
 			_sliding = false;
@@ -323,22 +430,22 @@ bool TallScreen::translate(Common::Event &event, bool carrying) {
 			_sliding = onBar;
 
 		if (_sliding || (isMove && !_down && onBar)) {
-			scrollTo((at.x - all.left) * _board.width() / all.width() - _view.width() / 2);
+			scrollTo((at.x - all.left) * _board.width() / all.width() - _from.width() / 2, _top);
 			return false;
 		}
 
 		// Nothing goes along with the finger, so the board does.
 		if (isMove && !_down && !carrying && _view.contains(at)) {
 			if (same && _view.contains(last))
-				scrollTo(_scroll - (at.x - last.x));
+				scrollTo(_left - (at.x - last.x) / zoom(), _top - (at.y - last.y) / zoom());
 
 			return false;
 		}
 	}
 
 	// What was let go of has to be known wherever that is.
-	Common::Point found;
-	const bool there = find(at, !isDown || _board.isEmpty() || carrying, found);
+	Common::Point found = at;
+	const bool there = (_board.isEmpty() && _pieces.empty()) || find(at, !isDown || _board.isEmpty() || carrying, found);
 
 	if (isDown)
 		_down = there;
@@ -354,37 +461,58 @@ bool TallScreen::carry(Common::Point &mouse) {
 	if (_board.isEmpty() || !_view.contains(_last) || (!_down && g_system->getMillis() - _lastTime > kSameFinger))
 		return false;
 
-	const int was = _scroll;
+	const Common::Rect was = _from;
+	const float step = kEdgeStep / zoom();
+	float x = _left;
+	float y = _top;
 
 	if (_last.x < _view.left + kEdge)
-		scrollTo(_scroll - kEdgeStep);
+		x -= step;
 	else if (_last.x >= _view.right - kEdge)
-		scrollTo(_scroll + kEdgeStep);
+		x += step;
 
-	if (_scroll == was)
+	if (_last.y < _view.top + kEdge)
+		y -= step;
+	else if (_last.y >= _view.bottom - kEdge)
+		y += step;
+
+	scrollTo(x, y);
+
+	if (_from == was)
 		return false;
 
-	mouse = Common::Point(_board.left + _scroll + _last.x - _view.left, _board.top + _last.y - _view.top);
+	mouse = onBoard(_last);
 	return true;
 }
 
 Common::Point TallScreen::follow(const Common::Point &point) {
+	Common::Point found = point;
+
 	if (_board.contains(point)) {
-		if (point.x < _board.left + _scroll + kEdge || point.x >= _board.left + _scroll + _view.width() - kEdge)
-			scrollTo(point.x - _board.left - _view.width() / 2);
+		const int edge = (int)(kEdge / zoom());
 
-		return Common::Point(_view.left + point.x - _board.left - _scroll, _view.top + point.y - _board.top);
+		if (isPart()) {
+			const bool across = point.x < _from.left + edge || point.x >= _from.right - edge;
+			const bool down = point.y < _from.top + edge || point.y >= _from.bottom - edge;
+
+			scrollTo(across ? point.x - _board.left - _from.width() / 2 : _left, down ? point.y - _board.top - _from.height() / 2 : _top);
+		}
+
+		found = Common::Point(_to.left + (point.x - _from.left) * _to.width() / _from.width(),
+							  _to.top + (point.y - _from.top) * _to.height() / _from.height());
+	} else {
+		for (uint i = 0; i < _pieces.size(); i++) {
+			const Piece &piece = _pieces[i];
+
+			if (piece.target.contains(point)) {
+				found = Common::Point(piece.to.left + (point.x - piece.target.left) * piece.to.width() / piece.target.width(),
+									  piece.to.top + (point.y - piece.target.top) * piece.to.height() / piece.target.height());
+				break;
+			}
+		}
 	}
 
-	for (uint i = 0; i < _pieces.size(); i++) {
-		const Piece &piece = _pieces[i];
-
-		if (piece.target.contains(point))
-			return Common::Point(piece.to.left + (point.x - piece.target.left) * piece.to.width() / piece.target.width(),
-								 piece.to.top + (point.y - piece.target.top) * piece.to.height() / piece.target.height());
-	}
-
-	return point;
+	return Common::Point(found.x * _density, found.y * _density);
 }
 
 } // End of namespace Tim

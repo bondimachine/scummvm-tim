@@ -50,12 +50,16 @@ public:
 	/** Whether the pointer went somewhere, rather than just shake, given how far a mouse may. */
 	bool hasMoved(const Common::Point &from, const Common::Point &to, int mouse) const;
 
+	/** Say how many pixels of the game there are across the screen. */
+	void setAcross(int across) { _across = across; }
+
 	/** Ask for the keyboard on the screen, or put it away. */
 	void showKeyboard(bool show);
 
 private:
 	bool _on;
 	bool _keyboard;
+	int _across;
 };
 
 /**
@@ -72,6 +76,7 @@ public:
 private:
 	static const int kSettings = 4;
 
+	bool _pinch;
 	bool _changed[kSettings];
 	Common::String _previous[kSettings];
 };

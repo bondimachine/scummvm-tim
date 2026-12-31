@@ -896,6 +896,14 @@ void TimEngine::drawScores() {
 }
 
 void TimEngine::layOutTall() {
+	if (!_tall.isTall()) {
+		// All of it is there, but the board may be looked at from nearer.
+		if (_view == kViewBoard && _dialog.kind == kDialogNone)
+			_tall.showBoard(Common::Rect(kColumnX, kScoreTop));
+
+		return;
+	}
+
 	if (_dialog.kind != kDialogNone) {
 		_tall.showArea(Common::Rect(160, 104, 408, 260));
 	} else if (_view == kViewPanel) {

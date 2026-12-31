@@ -925,8 +925,7 @@ void TimEngine::redraw() {
 		drawDialog();
 	}
 
-	if (_tall.isTall())
-		layOutTall();
+	layOutTall();
 
 	_tall.show(_screen, kColorBoard, kColorYellow);
 }

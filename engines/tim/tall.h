@@ -36,6 +36,9 @@ class Touch;
  * they always do, and pieces of it are put one below the other here. The board
  * is larger than that has room for, so it moves from side to side. Where there
  * is a mouse, or the screen is wide, everything is shown as it is.
+ *
+ * With two fingers the board, and only that, is made larger or smaller, also
+ * on a wide screen.
  */
 class TallScreen {
 public:
@@ -45,7 +48,7 @@ public:
 	/** What is left free next to the last row, where the backend has a button. */
 	static const int kCorner = 64;
 
-	TallScreen(const Touch &touch, int width, int height, const Graphics::PixelFormat &format = Graphics::PixelFormat::createFormatCLUT8());
+	TallScreen(Touch &touch, int width, int height, const Graphics::PixelFormat &format = Graphics::PixelFormat::createFormatCLUT8());
 	~TallScreen();
 
 	/** Whether the screen is upright, and so whether there is any need to say what goes where. */
@@ -105,17 +108,23 @@ private:
 		Piece(const Common::Rect &f, const Common::Rect &t, const Common::Rect &g) : from(f), to(t), target(g), picture(nullptr) {}
 	};
 
-	void resize(int width, int height);
+	void resize(int width, int height, int density);
+	void draw(const Graphics::Surface &source, const Common::Rect &from, const Common::Rect &to);
 	bool find(const Common::Point &at, bool nearest, Common::Point &found) const;
 	Common::Rect bar() const;
-	void scrollTo(int x);
+	bool isPart() const { return _from.width() < _board.width() || _from.height() < _board.height(); }
+	float zoom() const;
+	void scrollTo(float x, float y);
+	void pinch(const Common::Point &at, float by);
+	Common::Point onBoard(const Common::Point &at) const;
 
-	const Touch &_touch;
+	Touch &_touch;
 	const int _fullWidth;
 	const int _fullHeight;
 	const Graphics::PixelFormat _format;
 	int _width;
 	int _height;
+	int _density; ///< how many pixels there are on the screen for each of those
 	Graphics::Surface _picture;
 
 	/** What was asked for the next picture. */
@@ -130,7 +139,15 @@ private:
 	Common::Array<Piece> _pieces;
 	Common::Rect _board; ///< of the wide screen, or empty
 	Common::Rect _view;  ///< where the part of it that moves is
-	int _scroll;
+	Common::Rect _from;  ///< the part of the board that is seen
+	Common::Rect _to;    ///< and where it is
+	float _zoom;         ///< as the fingers have it
+	float _left;         ///< of the board, what is not seen
+	float _top;
+	bool _wasTall;
+
+	Common::Point _pinchedAt;
+	uint32 _pinchTime;
 
 	Common::Point _last;
 	uint32 _lastTime;
