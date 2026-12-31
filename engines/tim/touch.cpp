@@ -33,7 +33,6 @@ static const int kTapReach = 8;
 static const char *const kTouchSettings[][2] = {
 	{"touch_mode_2d_games", "direct"},
 	{"onscreen_only_menu", "true"},
-	{"orientation_games", "landscape"},
 	{"keyboard_auto_show", "false"},
 	{"keyboard_fn_bar", "false"}
 };

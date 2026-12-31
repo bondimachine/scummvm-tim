@@ -24,6 +24,7 @@
 
 #include "tim/anm.h"
 #include "tim/board.h"
+#include "tim/font.h"
 #include "tim/gfx.h"
 
 /*
@@ -154,6 +155,8 @@ BoardScreen::BoardScreen(LaterEngine &engine, BoardMode mode) : _engine(engine),
 BoardScreen::~BoardScreen() {
 	_engine.setPlainPointer(kPointerPlain);
 	_engine.setMachine(nullptr);
+	_engine.setCarrying(false);
+	_tallGoal.free();
 }
 
 void showBoard(LaterEngine &engine, BoardMode mode, uint tour) {
@@ -287,6 +290,113 @@ void BoardScreen::draw() {
 	// What is taken over there goes over everything.
 	if (!_hands.isEmpty() && _hands.isOutside())
 		drawIcon(_bench.parts()[_hands.held()].type, _engine.input().mouse.x, _engine.input().mouse.y);
+
+	layOutTall();
+}
+
+void BoardScreen::layOutTall(bool running) {
+	static const int kGap = 6;
+	static const int kPartRows = 2;
+	static const int kPartHeight = 48;
+	static const int kCellPitch = 64;
+	static const int kMargin = 3;
+	static const uint16 kButtons[] = {kBinPlay, kBinPanel, kBinPuzzle, kBinWorkshop, kBinTwoPlayers, kBinEndTurn, kBinTour,
+									  kBinBuilder, kBinShowScenery, kBinHideScenery};
+	static const int kButtonsHeight = 39;
+
+	_engine.setCarrying(!running && (!_hands.isEmpty() || _heldHint >= 0));
+
+	if (!_engine.tall().isTall())
+		return;
+
+	TallScreen &tall = _engine.tall();
+	const uint perRow = TallScreen::kWidth / kCellPitch;
+
+	tall.showBoard(Common::Rect(kBinLeft, LaterEngine::kGoalTop), _panelOpen && !running ? kPanelRight : 0);
+
+	// The parts, as many next to each other as there is room for.
+	const int parts = tall.below();
+	int y = parts;
+
+	for (uint i = 0; i < _cells.size(); i += perRow) {
+		int highest = 0;
+
+		for (uint k = i; k < MIN<uint>(i + perRow, _cells.size()); k++) {
+			const Common::Rect &box = _cells[k].box;
+
+			tall.add(box, (k - i) * kCellPitch + (kCellPitch - box.width()) / 2, y);
+			highest = MAX<int>(highest, box.height());
+		}
+
+		y += highest;
+	}
+
+	// What comes after them stays where it is when there are less of them.
+	y = MAX(y, parts + kPartRows * kPartHeight) + kGap;
+
+	if (_mode == kModeTwoPlayers) {
+		const Common::Rect scores(0, LaterEngine::kGoalTop, TallScreen::kWidth, LaterEngine::kScreenHeight);
+
+		tall.add(scores, 0, y);
+		y += scores.height() + kGap;
+	}
+
+	y = addTallGoal(goalText(), false, y) + kGap;
+
+	// And the buttons.
+	int x = TallScreen::kCorner;
+
+	for (uint i = 0; i < ARRAYSIZE(kButtons); i++) {
+		const InterfaceItem *const item = _binUi.item(kButtons[i]);
+
+		// While it runs there is a flag in place of the first of them.
+		if (!item || (item->hidden && !(running && kButtons[i] == kBinPlay)))
+			continue;
+
+		tall.add(item->box, x, y + (kButtonsHeight - item->box.height()) / 2);
+		x += item->box.width() + 2;
+	}
+
+	const InterfaceItem *const previous = _binUi.item(kBinPrevious);
+	const InterfaceItem *const next = _binUi.item(kBinNext);
+
+	if (previous && next) {
+		Common::Rect box = previous->box;
+
+		box.extend(next->box);
+		tall.add(box, TallScreen::kWidth - box.width() - kMargin, y + (kButtonsHeight - box.height()) / 2);
+	}
+}
+
+/** What the puzzle is about, in lines that are not as wide. Where the room below it starts. */
+int BoardScreen::addTallGoal(const Common::String &text, bool cursor, int y) {
+	static const int kMargin = 6;
+	static const int kLeast = 3;
+
+	// It stands for the one below the board.
+	static const int kLeft = 22;
+	static const int kTop = LaterEngine::kGoalTop + 7;
+
+	const int width = TallScreen::kWidth - 2 * kMargin;
+	TextStyle style;
+	Common::StringArray lines;
+
+	style.edges = 3;
+	style.writing = cursor;
+	_toolkit.breakText(Toolkit::plainText(text, style), width - 2 * kMargin, style.font, lines);
+
+	const int height = MAX<int>(lines.size(), kLeast) * _toolkit.font(style.font).getFontHeight() + 8;
+
+	if (_tallGoal.w != width || _tallGoal.h != height) {
+		_tallGoal.free();
+		_tallGoal.create(width, height, _engine.screen().format);
+	}
+
+	_tallGoal.fillRect(Common::Rect(width, height), 15);
+	_tallGoal.frameRect(Common::Rect(width, height), 6);
+	_toolkit.drawText(_tallGoal, text, Common::Rect(kMargin, 0, width - kMargin, height), style);
+	_engine.tall().add(_tallGoal, Common::Rect(kLeft, kTop, kLeft + width, kTop + height), kMargin, y);
+	return y + height;
 }
 
 void BoardScreen::drawGoal() {
@@ -1675,6 +1785,8 @@ void BoardScreen::guide() {
 }
 
 void BoardScreen::writeGoal() {
+	static const int kTallTop = 60;
+
 	Common::String text = _bench.level().goal();
 	const InterfaceItem *const box = _goalUi.item(kGoalBox);
 	bool writing = true;
@@ -1691,6 +1803,12 @@ void BoardScreen::writeGoal() {
 		screen.fillRect(box->box, 15);
 		_toolkit.drawText(screen, text, box->box, style);
 		_engine.setPointer(kPointerPlain);
+
+		if (_engine.tall().isTall()) {
+			// The keyboard leaves little room for anything else.
+			_engine.tall().showPieces();
+			addTallGoal(text, style.writing, kTallTop);
+		}
 
 		if (!_engine.frame())
 			break;
@@ -1740,6 +1858,7 @@ BoardScreen::Outcome BoardScreen::runMachine(bool untilPressed) {
 		drawBoard(_machine.parts(), &lights);
 		drawBin(true);
 		drawGoal();
+		layOutTall(true);
 
 		if (!_engine.frame(kStepTicks))
 			return kQuit;

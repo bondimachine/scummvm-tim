@@ -895,6 +895,80 @@ void TimEngine::drawScores() {
 	drawNumber(_bonus[1].points, _bonus[1].turn, 4, 568);
 }
 
+void TimEngine::layOutTall() {
+	if (_dialog.kind != kDialogNone) {
+		_tall.showArea(Common::Rect(160, 104, 408, 260));
+	} else if (_view == kViewPanel) {
+		// One half of it below the other, so that they are not that small.
+		static const int kGap = 8;
+		const Common::Rect right(263, 63, 537, 341);
+		const Common::Rect left(36, 60, 262, 341);
+		const int width = TallScreen::kWidth - 2 * kGap;
+		const Common::String title = _freeform ? Common::String(kFreeformTitle)
+			: Common::String::format("PUZZLE %u: %s", puzzle(), _level->title().c_str());
+		Common::Array<Common::String> lines;
+
+		_font->wordWrapText(title, width - 2 * kGap, lines);
+
+		const int height = lines.size() * _font->getFontHeight() + kGap;
+
+		if (_tallTitle.w != width || _tallTitle.h != height) {
+			_tallTitle.free();
+			_tallTitle.create(width, height, _screen.format);
+		}
+
+		_tallTitle.fillRect(Common::Rect(width, height), kColorYellow);
+
+		for (uint i = 0; i < lines.size(); i++)
+			_font->drawString(&_tallTitle, lines[i], 0, kGap / 2 + i * _font->getFontHeight(), width, kColorInk, Graphics::kTextAlignCenter);
+
+		_tall.showPieces();
+		_tall.add(_tallTitle, Common::Rect(60, 39, 60 + width, 39 + height), kGap, 0);
+		_tall.add(right, (TallScreen::kWidth - right.width()) / 2, _tall.below() + kGap);
+		_tall.add(left, (TallScreen::kWidth - left.width()) / 2, _tall.below() + kGap);
+	} else if (_view == kViewSelect) {
+		_tall.showArea(Common::Rect(20, 24, 552, 360));
+	} else if (_view == kViewAdjust) {
+		_tall.showArea(Common::Rect(26, 0, kScreenWidth, kScoreTop));
+	} else if (_view == kViewFiles) {
+		_tall.showArea(Common::Rect(33, 41, 280, 344));
+	} else if (_view == kViewBoard) {
+		// The bin goes below the board, on its side, and the points are not shown.
+		static const int kPitch = 64;
+		static const int kGap = 8;
+
+		_tall.showBoard(Common::Rect(kColumnX, kScoreTop));
+
+		int y = _tall.below();
+
+		for (uint row = 0; row < kBinRows; row++) {
+			const int top = kBinTop + row * kBinRowHeight;
+
+			_tall.add(Common::Rect(kBinX, top, kBinX + kBinWidth, top + kBinRowHeight), row * kPitch + (kPitch - kBinWidth) / 2, y);
+		}
+
+		y += kBinRowHeight + kGap;
+		_tall.add(Common::Rect(kColumnX, 59, kScreenWidth, 97), TallScreen::kCorner + 8, y + 14);
+
+		// The other button of the mouse is not easy to come by with a finger,
+		// so there is something to press for the panel. It stands for a place
+		// that is not on the wide screen.
+		static const int kPanelButton = 40;
+
+		if (!_tallPanel.getPixels())
+			_tallPanel.create(kPanelButton, kPanelButton, _screen.format);
+
+		_tallPanel.fillRect(Common::Rect(kPanelButton, kPanelButton), kColorYellow);
+		_tallPanel.frameRect(Common::Rect(kPanelButton, kPanelButton), kColorBrown);
+
+		if (const Graphics::Surface *picture = _controlPanel->frame(kControlFreeform))
+			_renderer->blit(_tallPanel, *picture, (kPanelButton - picture->w) / 2, (kPanelButton - picture->h) / 2);
+
+		_tall.add(_tallPanel, Common::Rect(kScreenWidth, 0, kScreenWidth + kPanelButton, kPanelButton), TallScreen::kWidth - 134, y + 13);
+		_tall.add(Common::Rect(kColumnX, 0, kScreenWidth, 66), TallScreen::kWidth - (kScreenWidth - kColumnX) - kGap, y);
+	}
+}
+
 // --- the screens ------------------------------------------------------------
 
 void TimEngine::drawPreview() {

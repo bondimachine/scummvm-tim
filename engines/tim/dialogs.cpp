@@ -73,6 +73,27 @@ void LaterDialog::centre() {
 	_ui.move((LaterEngine::kScreenWidth - box.width()) / 2 - box.left, ((_wholeScreen ? LaterEngine::kScreenHeight : LaterEngine::kGoalTop) - box.height()) / 2 - box.top);
 }
 
+Common::Rect LaterDialog::shownArea() const {
+	if (!_wholeScreen)
+		return _ui.bounds();
+
+	// There is no need for all of the paper.
+	Common::Rect area;
+
+	for (uint i = 0; i < _ui.items().size(); i++) {
+		const Common::Rect &box = _ui.items()[i].box;
+
+		if (box.width() < LaterEngine::kScreenWidth - 1 && !box.isEmpty()) {
+			if (area.isEmpty())
+				area = box;
+			else
+				area.extend(box);
+		}
+	}
+
+	return area;
+}
+
 void LaterDialog::edit(uint16 id, uint most) {
 	InterfaceItem *const item = _ui.item(id);
 
@@ -135,6 +156,9 @@ uint16 LaterDialog::run() {
 			field->writing = false;
 
 		draw(screen);
+
+		if (_engine.tall().isTall())
+			_engine.tall().showArea(shownArea());
 
 		if (!_engine.frame())
 			break;

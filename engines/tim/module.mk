@@ -34,6 +34,7 @@ MODULE_OBJS = \
 	sim.o \
 	sim2.o \
 	sound.o \
+	tall.o \
 	tim.o \
 	touch.o \
 	workbench.o \

@@ -202,8 +202,15 @@ Hands::Outcome Hands::press(const Common::Point &mouse) {
 }
 
 Hands::Outcome Hands::drop(const Common::Point &mouse) {
-	if (_holding == kPart && !_fits)
+	if (_holding == kPart && !_fits) {
+		// A finger takes it on from here, and lets go of it somewhere else.
+		if (_touch) {
+			_dragging = true;
+			_pressedAt = mouse;
+		}
+
 		return kBlocked;
+	}
 
 	const bool moved = _holding == kPart;
 	const Common::Point grab = _grab;

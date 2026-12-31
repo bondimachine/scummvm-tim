@@ -90,7 +90,7 @@ TimEngine::TimEngine(OSystem *syst, const TimGameDescription *gameDesc) :
 		_controlPanel(nullptr), _pointerArt(nullptr), _boardArt(nullptr), _menuArt(nullptr),
 		_font(nullptr), _panels(nullptr), _transparentColor(0), _backgroundColor(0),
 		_levelIndex(0), _unlocked(0), _view(kViewBoard), _freeform(false), _typingGoal(false),
-		_adjustTop(0), _replaying(false),
+		_tall(_touch, kScreenWidth, kScreenHeight), _adjustTop(0), _replaying(false),
 		_score(0), _heldSteps(0), _frame(0), _nextTick(0), _listTop(0), _listPick(0), _saving(false),
 		_scene(kSceneMaker), _sceneStep(0), _creditsMusic(0), _sceneLevel(nullptr), _makerArt(nullptr), _corners(nullptr),
 		_bench(nullptr), _hands(nullptr), _binTop(0),
@@ -101,6 +101,8 @@ TimEngine::~TimEngine() {
 	_screen.free();
 	_playfield.free();
 	_makerPicture.free();
+	_tallTitle.free();
+	_tallPanel.free();
 
 	delete _panels;
 	delete _font;
@@ -923,7 +925,10 @@ void TimEngine::redraw() {
 		drawDialog();
 	}
 
-	g_system->copyRectToScreen(_screen.getPixels(), _screen.pitch, 0, 0, kScreenWidth, kScreenHeight);
+	if (_tall.isTall())
+		layOutTall();
+
+	_tall.show(_screen, kColorBoard, kColorYellow);
 }
 
 void TimEngine::handleEvent(const Common::Event &event) {
@@ -943,6 +948,13 @@ void TimEngine::handleEvent(const Common::Event &event) {
 		break;
 
 	case Common::EVENT_LBUTTONDOWN: {
+		// There is one more button on a screen that is held upright.
+		if (event.mouse.x >= kScreenWidth && _view == kViewBoard && _dialog.kind == kDialogNone) {
+			_mouse = event.mouse;
+			openPanel();
+			break;
+		}
+
 		// A finger may be somewhere else at once, and what is in hand has to
 		// go there before it is let go of. Only a tap where it was leaves it.
 		const bool moved = !_touch || _touch.hasMoved(_mouse, event.mouse, 0);
@@ -1131,8 +1143,13 @@ Common::Error TimEngine::run() {
 	for (uint tick = 0; !shouldQuit() && !_quit; tick++) {
 		Common::Event event;
 
-		while (g_system->getEventManager()->pollEvent(event))
-			handleEvent(event);
+		while (g_system->getEventManager()->pollEvent(event)) {
+			if (_tall.translate(event, !_hands->isEmpty()))
+				handleEvent(event);
+		}
+
+		if (_view == kViewBoard && _dialog.kind == kDialogNone && !_hands->isEmpty() && _tall.carry(_mouse))
+			_hands->move(_mouse, isOverBin());
 
 		if (_view == kViewBoard && _mode == kModeRun) {
 			_simulation.tick();

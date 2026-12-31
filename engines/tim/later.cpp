@@ -60,6 +60,10 @@ static const uint32 kMachineMagic = MKTAG('T', 'I', 'M', 'W');
 static const byte kFilesVersion = 1;
 /** A button that is held for no longer than this is just clicked. */
 static const uint kClickFrames = 2;
+
+/** The colours of the bar that moves the board on a screen that is held upright. */
+static const byte kTallDark = 1;
+static const byte kTallLight = 14;
 static const uint kMostPlayers = 1000;
 static const uint kLargestMachine = 0x40000;
 
@@ -71,13 +75,14 @@ Player::Player() : preferences(kPrefersAmbient | kPrefersScenery | kPrefersBackg
 }
 
 LaterEngine::LaterEngine(OSystem *syst, const TimGameDescription *desc) : Engine(syst), _gameDescription(desc),
-	_archive(nullptr), _renderer(nullptr), _toolkit(nullptr), _transparentColor(0), _random("tim"), _nextFrame(0),
+	_archive(nullptr), _renderer(nullptr), _toolkit(nullptr), _tall(nullptr), _carrying(false), _transparentColor(0), _random("tim"), _nextFrame(0),
 	_pointer(-1), _plainPointer(kPointerPlain), _tipSince(0), _noiseRank(0), _music(0), _player(0), _machine(nullptr), _hasLoaded(false), _tour(nullptr), _tourOver(false), _tourFlags(0), _tourHeld(false), _framesDown(0) {
 }
 
 LaterEngine::~LaterEngine() {
 	_screen.free();
 	_shown.free();
+	delete _tall;
 	delete _toolkit;
 	delete _renderer;
 
@@ -137,6 +142,7 @@ bool LaterEngine::open() {
 	_renderer = new Renderer(*_archive, _transparentColor);
 	_renderer->setOrigin(0, 0);
 	_toolkit = new Toolkit(*_archive, *_renderer);
+	_tall = new TallScreen(_toolkit->touch(), kScreenWidth, kScreenHeight);
 
 	return _toolkit->load();
 }
@@ -193,7 +199,7 @@ bool LaterEngine::frame(uint ticks) {
 		shown = &_shown;
 	}
 
-	g_system->copyRectToScreen(shown->getPixels(), shown->pitch, 0, 0, kScreenWidth, kScreenHeight);
+	_tall->show(*shown, kTallDark, kTallLight);
 	_tip.clear();
 
 	const uint32 length = ticks * 1000 / 60;
@@ -212,6 +218,9 @@ bool LaterEngine::frame(uint ticks) {
 
 		// A click that is over within a frame takes two, so that it is seen.
 		while (!(_input.pressed || _input.released) && g_system->getEventManager()->pollEvent(event)) {
+			if (!_tall->translate(event, _carrying || _input.down))
+				continue;
+
 			switch (event.type) {
 			case Common::EVENT_MOUSEMOVE:
 				_input.mouse = event.mouse;
@@ -251,6 +260,9 @@ bool LaterEngine::frame(uint ticks) {
 		else
 			waiting = false;
 	}
+
+	if (_carrying)
+		_tall->carry(_input.mouse);
 
 	_framesDown = _input.down ? _framesDown + 1 : 0;
 	_input.held = _framesDown > kClickFrames;
@@ -357,7 +369,10 @@ void LaterEngine::readTour() {
 	_input.mouse = _input.pressed || _input.released ? _tourClick : _tourMouse;
 	_input.mouse.y += top;
 	_input.after = _input.pressed ? _input.mouse : Common::Point(_tourMouse.x, _tourMouse.y + top);
-	g_system->warpMouse(_tourMouse.x, _tourMouse.y + top);
+
+	const Common::Point shown = _tall->follow(Common::Point(_tourMouse.x, _tourMouse.y + top));
+
+	g_system->warpMouse(shown.x, shown.y);
 }
 
 void LaterEngine::playTour(uint tour) {

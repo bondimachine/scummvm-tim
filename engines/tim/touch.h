@@ -61,8 +61,8 @@ private:
 /**
  * What the backend does with a finger unless the player chose otherwise. It
  * has to go straight to what is pressed, and nothing may lie over the board
- * but the button for the menu. The board is wide, and so is the screen.
- * It is put back when the engine goes, as it is the same for all games.
+ * but the button for the menu. It is put back when the engine goes, as it is
+ * the same for all games.
  */
 class TouchDefaults {
 public:
@@ -70,7 +70,7 @@ public:
 	~TouchDefaults();
 
 private:
-	static const int kSettings = 5;
+	static const int kSettings = 4;
 
 	bool _changed[kSettings];
 	Common::String _previous[kSettings];

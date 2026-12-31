@@ -38,6 +38,7 @@
 #include "audio/mixer.h"
 
 #include "tim/sound.h"
+#include "tim/tall.h"
 #include "tim/touch.h"
 #include "tim/workbench1.h"
 
@@ -313,6 +314,7 @@ private:
 	void stopMachine();
 
 	void redraw();
+	void layOutTall();
 	void drawPlayfield();
 	void drawBoard(Graphics::Surface &dest, const Common::Array<Part> &parts, bool building);
 	void drawLight(Graphics::Surface &dest);
@@ -378,6 +380,9 @@ private:
 	bool _typingGoal;    ///< saying what it is to do
 	Touch _touch;        ///< with a finger, and not with a mouse
 	TouchDefaults _touchDefaults;
+	TallScreen _tall;    ///< for when it is held upright
+	Graphics::Surface _tallTitle; ///< what the puzzle is called, for that
+	Graphics::Surface _tallPanel; ///< and what to press for the panel
 	uint _adjustTop;     ///< the first of the parts to put in the bin that show
 	bool _replaying;     ///< the points for it have been given already
 

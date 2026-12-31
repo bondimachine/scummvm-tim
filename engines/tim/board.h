@@ -70,6 +70,10 @@ private:
 	void drawLinking();
 	void drawBin(bool running = false);
 	void drawGoal();
+
+	/** Put it all one below the other, for a screen that is held upright. */
+	void layOutTall(bool running = false);
+	int addTallGoal(const Common::String &text, bool cursor, int y);
 	void drawHints();
 	void drawIcon(uint16 type, int x, int y);
 
@@ -149,6 +153,7 @@ private:
 	Interface _binUi;
 	Interface _panelUi;
 	Interface _goalUi;
+	Graphics::Surface _tallGoal; ///< what the puzzle is about, in lines that are not as wide
 	bool _panelOpen;
 
 	/** What was opened, to begin again from. */

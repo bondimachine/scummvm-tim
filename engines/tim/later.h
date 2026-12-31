@@ -38,6 +38,7 @@
 #include "tim/kinds.h"
 #include "tim/level.h"
 #include "tim/sound.h"
+#include "tim/tall.h"
 #include "tim/touch.h"
 
 namespace Common {
@@ -184,6 +185,13 @@ public:
 	const Input &input() const { return _input; }
 	Graphics::Surface &screen() { return _screen; }
 	Toolkit &toolkit() { return *_toolkit; }
+
+	/** What the next picture is like, if it is shown on a screen that is held upright. */
+	TallScreen &tall() { return *_tall; }
+
+	/** Whether the player has something in hand, which goes along with the finger. */
+	void setCarrying(bool carrying) { _carrying = carrying; }
+
 	Renderer &renderer() { return *_renderer; }
 	Kinds &kinds() { return _kinds; }
 	Common::RandomSource &dice() { return _random; }
@@ -253,6 +261,8 @@ private:
 	TimArchive *_archive;
 	Renderer *_renderer;
 	Toolkit *_toolkit;
+	TallScreen *_tall;
+	bool _carrying;
 	Kinds _kinds;
 	Graphics::Palette _palette;
 	byte _transparentColor;
@@ -344,6 +354,9 @@ protected:
 
 private:
 	void type(const Common::KeyState &key);
+
+	/** Where all of it is, for when there is no room for the whole screen. */
+	Common::Rect shownArea() const;
 
 	Graphics::Surface _behind;
 	bool _wholeScreen;
