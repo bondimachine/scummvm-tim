@@ -80,6 +80,12 @@ static const int kAdjustWidth = 64;
 static const int kAdjustHeight = 50;
 static const int kAdjustPicture = 48;
 
+/**
+ * The other button of the mouse is not easy to come by with a finger, so there
+ * is something to press for the panel. This is how large it is.
+ */
+static const int kPanelButton = 40;
+
 /** The column down the side of the board. */
 static const int kColumnX = 568;
 static const int kBinX = 576;
@@ -966,19 +972,75 @@ void TimEngine::drawNumber(uint value, int turn, int digits, int x) {
 	}
 }
 
+void TimEngine::drawPanelButton(Graphics::Surface &dest) {
+	const Common::Rect box(kPanelButton, kPanelButton);
+
+	dest.fillRect(box, kColorBin);
+	dest.frameRect(box, kColorBrown);
+	dest.frameRect(Common::Rect(1, 1, kPanelButton - 1, kPanelButton - 1), kColorYellow);
+	dest.frameRect(Common::Rect(2, 2, kPanelButton - 2, kPanelButton - 2), kColorYellow);
+
+	if (const Graphics::Surface *picture = _controlPanel->frame(kControlFreeform))
+		_renderer->blit(dest, *picture, (kPanelButton - picture->w) / 2, (kPanelButton - picture->h) / 2);
+}
+
+Common::Rect TimEngine::panelButton() const {
+	if (_tall.isTall())
+		return Common::Rect(kScreenWidth, 0, kScreenWidth + kPanelButton, kPanelButton);
+
+	if (!_touch)
+		return Common::Rect();
+
+	return Common::Rect(kScreenWidth - kPanelButton, kScreenHeight - kPanelButton - 4, kScreenWidth, kScreenHeight - 4);
+}
+
 void TimEngine::drawScores() {
 	static const int panelX[] = {3, 263, 443};
+	static const int numberX[] = {208, 388, 568};
+
+	// With a finger they move over, to make room for the button of the panel.
+	static const int kMoved[] = {8, 14, 21};
+	const bool moved = _touch && !_tall.isTall();
+	int x[ARRAYSIZE(numberX)];
 
 	_screen.fillRect(Common::Rect(0, kScoreTop, kScreenWidth, kScreenHeight), kColorBlack);
 
 	for (uint i = 0; i < ARRAYSIZE(panelX); i++) {
 		if (const Graphics::Surface *art = _scorePanels->frame(i))
-			_renderer->blit(_screen, *art, panelX[i], kScoreTop);
+			_renderer->blit(_screen, *art, panelX[i] - (moved ? kMoved[i] : 0), kScoreTop);
+
+		x[i] = numberX[i] - (moved ? kMoved[i] : 0);
 	}
 
-	drawNumber(_score, 0, 6, 208);
-	drawNumber(_bonus[0].points, _bonus[0].turn, 4, 388);
-	drawNumber(_bonus[1].points, _bonus[1].turn, 4, 568);
+	if (moved) {
+		// What hangs from the corners of the frame stays below them.
+		static const int kKnobHeight = 24;
+		static const int kLeftKnob = 13;
+		static const int kRightKnob = 625;
+		static const int kRightEnd = 604;
+		const int last = ARRAYSIZE(panelX) - 1;
+		Graphics::Surface left = _screen.getSubArea(Common::Rect(0, kScoreTop, kLeftKnob, kScoreTop + kKnobHeight));
+		Graphics::Surface right = _screen.getSubArea(Common::Rect(kRightKnob, kScoreTop, kScreenWidth, kScoreTop + kKnobHeight));
+
+		_screen.fillRect(Common::Rect(0, kScoreTop, kLeftKnob, kScoreTop + kKnobHeight), kColorBlack);
+		_screen.fillRect(Common::Rect(kRightEnd, kScoreTop, kScreenWidth, kScoreTop + kKnobHeight), kColorBlack);
+
+		if (const Graphics::Surface *art = _scorePanels->frame(0))
+			_renderer->blit(left, *art, panelX[0], 0);
+
+		if (const Graphics::Surface *art = _scorePanels->frame(last))
+			_renderer->blit(right, *art, panelX[last] - kRightKnob, 0);
+	}
+
+	drawNumber(_score, 0, 6, x[0]);
+	drawNumber(_bonus[0].points, _bonus[0].turn, 4, x[1]);
+	drawNumber(_bonus[1].points, _bonus[1].turn, 4, x[2]);
+
+	if (moved) {
+		Graphics::Surface button = _screen.getSubArea(panelButton());
+
+		drawPanelButton(button);
+	}
 }
 
 void TimEngine::layOutTall() {
@@ -1049,23 +1111,14 @@ void TimEngine::layOutTall() {
 		y += kBinRowHeight + kGap;
 		_tall.add(Common::Rect(kColumnX, 59, kScreenWidth, 97), TallScreen::kCorner + 8, y + 14);
 
-		// The other button of the mouse is not easy to come by with a finger,
-		// so there is something to press for the panel. It stands for a place
-		// that is not on the wide screen.
-		static const int kPanelButton = 40;
-
+		// There is a button for the panel here too. It stands for a place that
+		// is not on the wide screen.
 		if (!_tallPanel.getPixels())
 			_tallPanel.create(kPanelButton, kPanelButton, _screen.format);
 
-		_tallPanel.fillRect(Common::Rect(kPanelButton, kPanelButton), kColorBin);
-		_tallPanel.frameRect(Common::Rect(kPanelButton, kPanelButton), kColorBrown);
-		_tallPanel.frameRect(Common::Rect(1, 1, kPanelButton - 1, kPanelButton - 1), kColorYellow);
-		_tallPanel.frameRect(Common::Rect(2, 2, kPanelButton - 2, kPanelButton - 2), kColorYellow);
+		drawPanelButton(_tallPanel);
 
-		if (const Graphics::Surface *picture = _controlPanel->frame(kControlFreeform))
-			_renderer->blit(_tallPanel, *picture, (kPanelButton - picture->w) / 2, (kPanelButton - picture->h) / 2);
-
-		_tall.add(_tallPanel, Common::Rect(kScreenWidth, 0, kScreenWidth + kPanelButton, kPanelButton), TallScreen::kWidth - 134, y + 13);
+		_tall.add(_tallPanel, panelButton(), TallScreen::kWidth - 134, y + 13);
 		_tall.add(Common::Rect(kColumnX, 0, kScreenWidth, 66), TallScreen::kWidth - (kScreenWidth - kColumnX) - kGap, y);
 	}
 }

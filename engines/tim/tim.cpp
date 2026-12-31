@@ -1089,10 +1089,18 @@ void TimEngine::handleEvent(const Common::Event &event) {
 		break;
 
 	case Common::EVENT_LBUTTONDOWN: {
-		// There is one more button on a screen that is held upright.
-		if (event.mouse.x >= kScreenWidth && _view == kViewBoard && _dialog.kind == kDialogNone) {
+		// There is one more button for a finger. On a wide screen it is still
+		// there with the panel, and then it closes it.
+		if (panelButton().contains(event.mouse) && (_view == kViewBoard || _view == kViewPanel) && _dialog.kind == kDialogNone) {
 			_mouse = event.mouse;
-			openPanel();
+			_heldButton = kButtonNone;
+			_pressedPart = -1;
+			_stopsOnUp = false;
+
+			if (_view == kViewBoard)
+				openPanel();
+			else
+				setView(kViewBoard);
 			break;
 		}
 

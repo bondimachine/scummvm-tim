@@ -330,6 +330,10 @@ private:
 	void drawPartsBin();
 	void drawRunPicture();
 	void drawScores();
+	void drawPanelButton(Graphics::Surface &dest);
+
+	/** Where on the wide screen to press for the panel, or empty if that takes the other button of the mouse. */
+	Common::Rect panelButton() const;
 	void drawNumber(uint value, int turn, int digits, int x);
 	void drawPanel();
 	void drawPreview();
