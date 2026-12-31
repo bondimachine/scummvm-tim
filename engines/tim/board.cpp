@@ -21,6 +21,7 @@
 
 #include "common/memstream.h"
 #include "common/system.h"
+#include "graphics/paletteman.h"
 
 #include "tim/anm.h"
 #include "tim/board.h"
@@ -362,7 +363,8 @@ void BoardScreen::layOutTall(bool running) {
 									  kBinBuilder, kBinShowScenery, kBinHideScenery};
 	static const int kButtonsHeight = 39;
 	static const byte kTrayColor = 11, kTrayLight = 14, kTrayDark = 0;
-	static const byte kBare[] = {6, 14, 15};
+	static const byte kPanelColor = 6;
+	static const int kBinEdge = 2;
 
 	_engine.setCarrying(!running && (!_hands.isEmpty() || _heldHint >= 0));
 
@@ -394,8 +396,10 @@ void BoardScreen::layOutTall(bool running) {
 		int highest = 0;
 
 		for (uint k = i; k < MIN<uint>(i + perRow, _cells.size()); k++) {
-			const Common::Rect &box = _cells[k].box;
+			Common::Rect box = _cells[k].box;
 
+			// Without the edge of the bin, which is at the right of each
+			box.right -= kBinEdge;
 			tall.add(box, (k - i) * kCellPitch + (kCellPitch - box.width()) / 2, y);
 			highest = MAX<int>(highest, box.height());
 		}
@@ -417,7 +421,21 @@ void BoardScreen::layOutTall(bool running) {
 
 	y = addTallGoal(goalText(), false, y) + kGap;
 
-	// And the buttons.
+	// And the buttons, without the panel that they are on: it goes from orange
+	// over yellow to white, in three colours or in many.
+	Common::Array<byte> bare;
+	byte palette[256 * 3];
+
+	g_system->getPaletteManager()->grabPalette(palette, 0, 256);
+	bare.push_back(kPanelColor);
+
+	for (int i = 0; i < 256; i++) {
+		const byte *const color = palette + i * 3;
+
+		if (i != kPanelColor && color[0] >= 225 && color[1] >= 160)
+			bare.push_back(i);
+	}
+
 	int x = TallScreen::kCorner;
 
 	for (uint i = 0; i < ARRAYSIZE(kButtons); i++) {
@@ -428,7 +446,7 @@ void BoardScreen::layOutTall(bool running) {
 			continue;
 
 		tall.add(item->box, x, y + (kButtonsHeight - item->box.height()) / 2);
-		tall.setBare(item->box, kBare, ARRAYSIZE(kBare));
+		tall.setBare(item->box, bare.begin(), bare.size());
 		x += item->box.width() + 2;
 	}
 
@@ -440,7 +458,7 @@ void BoardScreen::layOutTall(bool running) {
 
 		box.extend(next->box);
 		tall.add(box, TallScreen::kWidth - box.width() - kMargin, y + (kButtonsHeight - box.height()) / 2);
-		tall.setBare(box, kBare, ARRAYSIZE(kBare));
+		tall.setBare(box, bare.begin(), bare.size());
 	}
 }
 
