@@ -626,80 +626,82 @@
 
 
 @implementation SoftKeyboard {
-	BOOL _keyboardVisible;
-	CGFloat _inputAccessoryHeight;
+	// How much of the parent view the keyboard, or just its toolbar, covers
+	CGFloat _keyboardHeight;
+}
+
+- (BOOL)isHardwareKeyboardConnected {
+#ifdef __IPHONE_14_0
+	if (@available(iOS 14.0, tvOS 14.0, *)) {
+		return GCKeyboard.coalescedKeyboard != nil;
+	}
+#endif
+	return NO;
 }
 
 #if TARGET_OS_IOS
-- (void)resizeParentFrame:(NSNotification*)notification keyboardDidShow:(BOOL)didShow
-{
-	NSDictionary* userInfo = [notification userInfo];
-	CGRect keyboardFrame = [[userInfo objectForKey:UIKeyboardFrameEndUserInfoKey] CGRectValue];
-	keyboardFrame = [self.superview convertRect:keyboardFrame fromView:nil];
+- (void)setKeyboardHeight:(CGFloat)height duration:(NSTimeInterval)duration {
+	if (height == _keyboardHeight)
+		return;
 
 	// Base the new frame size on the current parent frame size
 	CGRect newFrame = self.superview.frame;
-#ifdef __IPHONE_14_0
-	if (@available(iOS 14.0, tvOS 14.0, *)) {
-		if (GCKeyboard.coalescedKeyboard != nil) {
-			if (didShow) {
-				// The inputAccessoryView is hidden by setting it to nil. Then when
-				// receiving the UIKeyboardDidHideNotification the height will be 0.
-				// Remember the height of the inputAccessoryView when it's presented
-				// so the main frame can be resized back to the proper size.
-				_inputAccessoryHeight = inputView.inputAccessoryView.frame.size.height;
-			}
-			newFrame.size.height += (_inputAccessoryHeight) * (didShow ? -1 : 1);
-		} else {
-			newFrame.size.height += (keyboardFrame.size.height) * (didShow ? -1 : 1);
-		}
-	} else {
-		newFrame.size.height += (keyboardFrame.size.height) * (didShow ? -1 : 1);
-	}
-#endif
+	newFrame.size.height += _keyboardHeight - height;
+	_keyboardHeight = height;
+
 	// Resize with a fancy animation
-	NSNumber *rate = notification.userInfo[UIKeyboardAnimationDurationUserInfoKey];
-	[UIView animateWithDuration:rate.floatValue animations:^{
+	[UIView animateWithDuration:duration animations:^{
 		self.superview.frame = newFrame;
 	}];
 }
 
 - (void)keyboardDidShow:(NSNotification*)notification
 {
-	// NotificationCenter might notify multiple times
-	// when keyboard did show because the accessoryView
-	// affect the keyboard height. However since we use
-	// UIKeyboardFrameEndUserInfoKey to get the keyboard
-	// it will always have the same value. Make sure to
-	// only handle one notification.
-	if (!_keyboardVisible) {
-		[self resizeParentFrame:notification keyboardDidShow:YES];
-		_keyboardVisible = YES;
-	}
+	// NotificationCenter might notify multiple times when keyboard did
+	// show because the accessoryView affect the keyboard height.
+	NSDictionary *userInfo = [notification userInfo];
+	CGRect keyboardFrame = [[userInfo objectForKey:UIKeyboardFrameEndUserInfoKey] CGRectValue];
+	keyboardFrame = [self.superview convertRect:keyboardFrame fromView:nil];
+
+	// With a hardware keyboard connected most of the keyboard, or all of it
+	// but the accessoryView, may be below the edge of the screen.
+	const CGFloat bottom = CGRectGetMaxY(self.superview.bounds) + _keyboardHeight;
+	const CGFloat height = MAX<CGFloat>(0, MIN<CGFloat>(keyboardFrame.size.height, bottom - CGRectGetMinY(keyboardFrame)));
+
+	[self setKeyboardHeight:height duration:[[userInfo objectForKey:UIKeyboardAnimationDurationUserInfoKey] doubleValue]];
 }
 
 - (void)keyboardDidHide:(NSNotification*)notification
 {
-	// NotificationCenter will only call this once
-	// when keyboard did hide.
-	[self resizeParentFrame:notification keyboardDidShow:NO];
-	_keyboardVisible = NO;
+	NSNumber *duration = [[notification userInfo] objectForKey:UIKeyboardAnimationDurationUserInfoKey];
+
+	[self setKeyboardHeight:0 duration:[duration doubleValue]];
+}
+
+// The text field has to be the first responder to get the keys of a hardware
+// keyboard. Give it an empty view so that the keyboard on the screen does not
+// come up, or stay there, because of that.
+- (void)listenToHardwareKeyboard {
+	if ([inputView isFirstResponder] && inputView.inputView)
+		return;
+
+	[inputView endEditing:YES];
+	inputView.inputView = [[[UIView alloc] initWithFrame:CGRectZero] autorelease];
+	[inputView becomeFirstResponder];
 }
 
 - (void)keyboardDidConnect:(NSNotification*)notification
 {
-	[inputView becomeFirstResponder];
+	if (![inputView isFirstResponder])
+		[self listenToHardwareKeyboard];
 }
 
 - (void)keyboardDidDisconnect:(NSNotification*)notification
 {
-#ifdef __IPHONE_14_0
-	if (@available(iOS 14.0, tvOS 14.0, *)) {
-		if (GCKeyboard.coalescedKeyboard == nil) {
-			[inputView endEditing:YES];
-		}
+	if (![self isHardwareKeyboardConnected]) {
+		[inputView endEditing:YES];
+		inputView.inputView = nil;
 	}
-#endif
 }
 #endif
 
@@ -737,18 +739,17 @@
 	inputView.clearsOnBeginEditing = YES;
 	inputView.keyboardType = UIKeyboardTypeDefault;
 	[inputView layoutIfNeeded];
-	_keyboardVisible = NO;
-	_inputAccessoryHeight = 0.0f;
+	_keyboardHeight = 0.0f;
 
-#ifdef __IPHONE_14_0
-	if (@available(iOS 14.0, tvOS 14.0, *)) {
-		// If already connected to a HW keyboard, start
-		// monitoring key presses
-		if (GCKeyboard.coalescedKeyboard != nil) {
-			[inputView becomeFirstResponder];
-		}
-	}
+	// If already connected to a HW keyboard, start
+	// monitoring key presses
+	if ([self isHardwareKeyboardConnected]) {
+#if TARGET_OS_IOS
+		[self listenToHardwareKeyboard];
+#else
+		[inputView becomeFirstResponder];
 #endif
+	}
 	return self;
 }
 
@@ -770,6 +771,11 @@
 }
 
 - (void)textFieldDidBeginEditing:(UITextField *)textField {
+#if TARGET_OS_IOS
+	// The toolbar goes with the keyboard on the screen
+	if (inputView.inputView)
+		return;
+#endif
 	if (ConfMan.getBool("keyboard_fn_bar"))
 		[inputView attachAccessoryView];
 }
@@ -794,36 +800,41 @@
 }
 
 - (void)showKeyboard {
-#ifdef __IPHONE_14_0
-	if (@available(iOS 14.0, tvOS 14.0, *)) {
-		if ([inputView isFirstResponder] &&
-			GCKeyboard.coalescedKeyboard != nil) {
-			if (ConfMan.getBool("keyboard_fn_bar")) {
-				[inputView attachAccessoryView];
-			}
-			return;
-		}
-	}
+#if TARGET_OS_IOS
+	inputView.inputView = nil;
 #endif
+	if ([inputView isFirstResponder] && [self isHardwareKeyboardConnected]) {
+		if (ConfMan.getBool("keyboard_fn_bar")) {
+			[inputView attachAccessoryView];
+		}
+		[inputView reloadInputViews];
+		return;
+	}
 	[inputView becomeFirstResponder];
 }
 
 - (void)hideKeyboard {
-#ifdef __IPHONE_14_0
-	if (@available(iOS 14.0, tvOS 14.0, *)) {
-		if ([inputView isFirstResponder] &&
-			GCKeyboard.coalescedKeyboard != nil) {
+	if ([self isHardwareKeyboardConnected]) {
+#if TARGET_OS_IOS
+		[self listenToHardwareKeyboard];
+		return;
+#else
+		if ([inputView isFirstResponder]) {
 			if (!ConfMan.getBool("keyboard_fn_bar")) {
 				[inputView detachAccessoryView];
 			}
 			return;
 		}
-	}
 #endif
+	}
 	[inputView endEditing:YES];
 }
 
 - (BOOL)isKeyboardShown {
+#if TARGET_OS_IOS
+	if (inputView.inputView)
+		return NO;
+#endif
 	return [inputView isFirstResponder];
 }
 @end
