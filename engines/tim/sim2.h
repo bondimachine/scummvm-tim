@@ -51,6 +51,9 @@ public:
 
 	void build(Renderer &renderer, Kinds &kinds, const Level &level, const Common::Array<Part> &parts);
 
+	/** Have the goals of a level go by the pictures there are now. */
+	static void renewGoals(Renderer &renderer, Level &level);
+
 	void lightRuns(Common::Array<LightRun> &runs) const;
 
 	/** Whether a part of the board is in the way of another, or the other way about. */

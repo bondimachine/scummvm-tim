@@ -397,7 +397,8 @@ void plugIn(Common::Array<Part> &parts, uint index) {
 
 Level::Level() :
 		_format(kFormatUnknown), _bonus1(0), _bonus2(0), _airPressure(0), _gravity(0),
-		_originX(0), _originY(0), _music(0), _backgroundColor(0), _ownBin(false), _goalHold(0) {
+		_originX(0), _originY(0), _music(0), _backgroundColor(0), _ownBin(false), _goalHold(0),
+		_formerPictures(true) {
 }
 
 bool Level::readPart(Common::SeekableReadStream &stream, PartPlacement placement, bool demo) {
@@ -600,6 +601,7 @@ bool Level::loadTim2(Common::SeekableReadStream &stream, uint16 magic2) {
 	} else if (magic2 == 0x0115) {
 		stream.readByte(); // unknown
 		_backgroundColor = stream.readUint32LE();
+		_formerPictures = false;
 	}
 
 	_title = stream.readString();
@@ -726,6 +728,7 @@ bool Level::load(Common::SeekableReadStream &stream) {
 	_hints.clear();
 	_goals.clear();
 	_goalHold = 0;
+	_formerPictures = true;
 	_format = kFormatUnknown;
 	_bonus1 = 0;
 	_bonus2 = 0;

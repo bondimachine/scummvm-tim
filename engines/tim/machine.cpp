@@ -45,7 +45,7 @@ static const uint16 kOwnBinVersion = 0x0105;  ///< and from this one on, it may 
 /** And at the head of those of The Incredible Machine 2, which also have these. */
 static const uint16 kLaterFileMagic = 0xacef;
 static const uint16 kLaterFileVersion = 0x0113;
-static const uint16 kMixedFileVersion = 0x0115;  ///< with a color that is not from the palette
+static const uint16 kNewestFileVersion = 0x0115;  ///< with any color, and the pictures there are since Contraptions
 static const uint16 kNewLaterMusic = 1000;
 static const byte kLaterBackground = 3;
 static const uint kMostLaterNotes = 8;       ///< as many hints, and as many goals
@@ -406,12 +406,12 @@ void Level::saveLater(Common::WriteStream &stream, const Common::Array<Part> &pa
 
 	stream.writeUint16LE(kLaterFileMagic);
 	// Only one from the palette fits where it used to be.
-	const bool mixed = _backgroundColor > 0xff;
+	const bool newest = _backgroundColor > 0xff || !_formerPictures;
 
-	stream.writeUint16LE(mixed ? kMixedFileVersion : kLaterFileVersion);
+	stream.writeUint16LE(newest ? kNewestFileVersion : kLaterFileVersion);
 	stream.writeByte(0);
 
-	if (mixed)
+	if (newest)
 		stream.writeUint32LE(_backgroundColor);
 	else
 		stream.writeByte(_backgroundColor);

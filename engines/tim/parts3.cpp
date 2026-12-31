@@ -1057,7 +1057,8 @@ void LaterSimulation::setUpBoot(Body *body) {
 	body->beltY = 0x1f;
 	body->beltSize = 7;
 
-	if (body->rope[0] && body->rope[0]->end[0])
+	// Since Contraptions the rope finds out only when it is next looked at.
+	if (_rules < kRulesNewest && body->rope[0] && body->rope[0]->end[0])
 		noteEnds(body->rope[0]);
 
 	place(body);
@@ -1156,7 +1157,8 @@ void LaterSimulation::setUpLift(Body *body) {
 	body->beltY = over ? 0xc : 0x39;
 	body->beltSize = 7;
 
-	if (body->rope[0] && body->rope[0]->end[0])
+	// Since Contraptions the rope finds out only when it is next looked at.
+	if (_rules < kRulesNewest && body->rope[0] && body->rope[0]->end[0])
 		noteEnds(body->rope[0]);
 
 	place(body);

@@ -241,6 +241,7 @@ LaterWorkbench::LaterWorkbench(Renderer &renderer, Kinds &kinds) : Workbench(ren
 
 void LaterWorkbench::open(const Level &level, bool workshop) {
 	_level = level;
+	LaterSimulation::renewGoals(_renderer, _level);
 	_parts = level.parts();
 	_workshop = workshop;
 

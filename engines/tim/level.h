@@ -439,6 +439,7 @@ public:
 	void setTitle(const Common::String &title) { _title = title; }
 	void setBackgroundColor(uint32 color) { _backgroundColor = color; }
 	void setGoalHold(uint16 steps) { _goalHold = steps; }
+	void setFormerPictures(bool former) { _formerPictures = former; }
 	void setOrigin(int16 x, int16 y) {
 		_originX = x;
 		_originY = y;
@@ -456,6 +457,9 @@ public:
 
 	/** How many steps they have to go on for. */
 	uint16 goalHold() const { return _goalHold; }
+
+	/** Whether its goals go by the pictures there were before Contraptions. */
+	bool hasFormerPictures() const { return _formerPictures; }
 	uint16 bonus1() const { return _bonus1; }
 	uint16 bonus2() const { return _bonus2; }
 	int16 airPressure() const { return _airPressure; }
@@ -498,6 +502,7 @@ private:
 	Common::Array<Part> _parts;
 	Common::Array<LevelGoal> _goals;
 	uint16 _goalHold;
+	bool _formerPictures;
 	Common::Array<Hint> _hints;
 };
 

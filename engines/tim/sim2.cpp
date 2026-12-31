@@ -72,6 +72,26 @@ static int pictureNow(const Animation *animation, uint16 type, int picture) {
 	return picture;
 }
 
+void LaterSimulation::renewGoals(Renderer &renderer, Level &level) {
+	if (!renderer.isDrawnAnew() || !level.hasFormerPictures())
+		return;
+
+	for (uint i = 0; i < level.goals().size(); i++) {
+		LevelGoal &goal = level.goals()[i];
+
+		if (goal.part < 0 || goal.part >= (int)level.parts().size())
+			continue;
+
+		const uint16 type = level.parts()[goal.part].type;
+		const Animation *const animation = renderer.animationForPart(type);
+
+		goal.from = pictureNow(animation, type, goal.from);
+		goal.to = pictureNow(animation, type, goal.to);
+	}
+
+	level.setFormerPictures(false);
+}
+
 LaterSimulation::LaterSimulation() :
 		Physics(kRulesLater), _renderer(nullptr), _airPressure(0), _gravity(0), _goalSteps(0),
 		_goalHold(0), _random("tim2") {
@@ -348,12 +368,15 @@ void LaterSimulation::build(Renderer &renderer, Kinds &kinds, const Level &level
 		goal.from = from.from;
 		goal.to = from.to;
 
-		if (goal.body) {
+
+		// Those made since then have the right ones already.
+		if (goal.body && level.hasFormerPictures()) {
 			const Animation *const animation = renderer.animationForPart(goal.body->type);
 
 			goal.from = pictureNow(animation, goal.body->type, from.from);
 			goal.to = pictureNow(animation, goal.body->type, from.to);
 		}
+
 		goal.count = from.count;
 		goal.x = from.x;
 		goal.y = from.y;
