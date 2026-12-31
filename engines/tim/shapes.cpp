@@ -550,6 +550,7 @@ bool drawnInLayer(uint16 type, int layer) {
 	case kPartTennisBall:
 	case kPartCandle:
 	case kPartMel:
+	case kPartTitleWord:
 	case kPartSuperBall:
 	case kPartTeapot:
 	case kPartEightBall:

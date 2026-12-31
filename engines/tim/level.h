@@ -170,6 +170,7 @@ enum PartFlipFlags {
 /** What the flags of a part say about how it behaves. */
 enum PartBehaviorFlags {
 	kPartOwn = 0x8000,   ///< in flags1: came with the puzzle, not out of the parts bin
+	kPartMoves = 0x1000, ///< in flags1: is not one of those that stay where they are
 	kPartDrags = 0x20,   ///< in flags1: does not roll
 	kPartTies = 4,       ///< in flags2: a rope can be tied to it
 	kPartTiesTwo = 8,    ///< in flags2: and another to its other end

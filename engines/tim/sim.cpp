@@ -325,7 +325,10 @@ void Simulation::build(Renderer &renderer, const Level &level, const Common::Arr
 
 		bodies[i] = body;
 
-		if (body->isLoose())
+		// One of the words of the title does not move, nor is it in the way.
+		if (part.type == kPartTitleWord && !(part.flags1 & kPartMoves))
+			body->state &= ~kBodyLoose;
+		else if (body->isLoose())
 			addLoose(body);
 		else if (!evenMore)
 			addFixed(body);
