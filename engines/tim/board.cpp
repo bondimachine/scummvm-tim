@@ -150,7 +150,8 @@ enum {
 	kTextWorkshopSolved = 178,
 	kTextNothingToSave = 209,
 	kTextNoMoreHints = 265,
-	kTextNoDisk = 409,         ///< these are only in the demo
+	kTextNoPart = 373,         ///< these are only in the demos
+	kTextNoDisk = 409,
 	kTextNoTestDrive = 410
 };
 
@@ -309,7 +310,7 @@ Common::String BoardScreen::goalText() const {
 		return isBuilding() ? _toolkit.message(kSection, kTypeIt) : goal;
 	}
 
-	return goal.empty() ? _toolkit.text("SYSTEM.RES", 2) : goal;
+	return goal.empty() ? _engine.systemText(2) : goal;
 }
 
 /** Contraptions has all of it on a line above the board. */
@@ -789,7 +790,7 @@ Common::String BoardScreen::goalVoice() const {
 	if (!_together || isBuilding() || _homeMade)
 		return "";
 
-	return Common::String::format("GOAL%02u%02u.WAV", category, _puzzle - _engine.firstPuzzle(category));
+	return Common::String::format("GOAL%02u%02u.WAV", category, _engine.numberOf(_puzzle));
 }
 
 Common::String BoardScreen::hintVoice(uint hint) const {
@@ -798,7 +799,7 @@ Common::String BoardScreen::hintVoice(uint hint) const {
 	if (!_together || isBuilding() || _homeMade)
 		return "";
 
-	return Common::String::format("HINT%u%u%02u.WAV", hint + 1, category, _puzzle - _engine.firstPuzzle(category));
+	return Common::String::format("HINT%u%u%02u.WAV", hint + 1, category, _engine.numberOf(_puzzle));
 }
 
 void BoardScreen::sayGoal() {
@@ -819,10 +820,7 @@ void BoardScreen::drawGoal() {
 	TextStyle style;
 
 	style.edges = kLightEdges;
-
-	// There is less room next to the clock.
-	if (_mode == kModeTwoPlayers)
-		style.align = TextStyle::kBlock;
+	style.align = TextStyle::kBlock;
 
 	_goalUi.draw(_engine.screen());
 
@@ -1133,7 +1131,7 @@ void BoardScreen::setUpBin() {
 
 	const bool pressed = isBuilding() ? _sceneryPage : !_engine.prefers(kPrefersScenery);
 
-	const bool scenery = !isBuilding() || !_engine.isDemo();
+	const bool scenery = !isBuilding() || !_engine.isDemo() || !_engine.isForWindows();
 
 	_binUi.show(kBinShowScenery, scenery && !pressed);
 	_binUi.show(kBinHideScenery, scenery && pressed);
@@ -1159,10 +1157,7 @@ void BoardScreen::layOutBin() {
 		return (picture ? picture->h : 0) + kBelow;
 	};
 
-	if (isBuilding() && _engine.isDemo())
-		_bench.listDemo(_entries);
-	else
-		_bench.listBin(isBuilding() && _sceneryPage, _entries);
+	_bench.listBin(isBuilding() && _sceneryPage, _engine.isDemo(), _entries);
 
 	_pages.clear();
 	_cells.clear();
@@ -1252,7 +1247,7 @@ void BoardScreen::layOutRows() {
 	if (isBuilding())
 		_bench.listSorted(_sort, _entries);
 	else
-		_bench.listBin(false, _entries);
+		_bench.listBin(false, false, _entries);
 
 	// What counts is rows in one, and how far down it is in the other.
 	if (_tallBin != _engine.tall().isTall()) {
@@ -1496,6 +1491,11 @@ void BoardScreen::takeAnother(uint16 type, int like) {
 	if (_mode == kModeTwoPlayers && _turnPart >= 0) {
 		_engine.playSound(kSoundWrong);
 		ask(_engine, 153, kTextOk);
+		return;
+	}
+
+	if (_engine.isDemo() && !_engine.isForWindows() && (!_engine.kinds()[type].isThere || !_renderer.animationForPart(type))) {
+		ask(_engine, kTextNoPart, kTextNoPart + 1);
 		return;
 	}
 
@@ -2904,7 +2904,7 @@ void BoardScreen::placeSolution() {
 void BoardScreen::startTest() {
 	static bool told = false;
 
-	if (_engine.isDemo() && !_together) {
+	if (_engine.isDemo() && _engine.isForWindows() && !_together) {
 		tellNotInDemo(_engine, kTextNoTestDrive);
 		return;
 	}

@@ -129,7 +129,7 @@ public:
 	uint count() const { return _count; }
 
 private:
-	bool loadScenery(TimArchive &archive, uint16 type);
+	void loadScenery(TimArchive &archive, uint16 type);
 
 	Kind _kinds[kKindCount];
 	uint _count;

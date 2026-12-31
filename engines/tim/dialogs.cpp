@@ -722,8 +722,12 @@ void tellWebIsGone(LaterEngine &engine) {
 }
 
 void tellNotInDemo(LaterEngine &engine, uint text) {
+	static const uint kNotInThisVersion = 156;
+
 	if (engine.toolkit().isLatest())
 		ask(engine, "This item is not available in the demo.", kMessageOk);
+	else if (!engine.isForWindows())
+		ask(engine, kNotInThisVersion, kMessageOk);
 	else if (text)
 		ask(engine, text, kMessageOk);
 }
@@ -756,7 +760,8 @@ public:
 		_ui.setPaper(Paper("MAINBUTN.BMP", 4), 3);
 		_no = kQuit;
 
-		_ui.show(kDiploma, !engine.player().diplomaName.empty());
+		// It is how to get the whole game that is there in the demo of TIM 2.
+		_ui.show(kDiploma, !engine.player().diplomaName.empty() || (engine.isDemo() && !engine.isForWindows()));
 
 		if (_toolkit.isLatest())
 			greet(engine.nextGreeting(), 1000);
@@ -828,6 +833,18 @@ private:
 	Common::Point _was;
 };
 
+/** How to get the whole game, in the demo of TIM 2. */
+class OrderDialog : public LaterDialog {
+public:
+	OrderDialog(LaterEngine &engine) : LaterDialog(engine, "ORDRINFO", true) {
+		static const uint16 kDone = 0x84d8, kText = 0x853d;
+
+		_ui.setPaper(Paper("CREDITS.BMP", 0), 3);
+		_ui.setText(kText, "~JX" + _toolkit.text("ORDRINFO.RES", 1));
+		_yes = _no = kDone;
+	}
+};
+
 void LaterEngine::runMenu(bool signIn) {
 	static const uint kTours = 6;
 	static const uint kAboutMenu = 16001;
@@ -864,6 +881,11 @@ void LaterEngine::runMenu(bool signIn) {
 			showBoard(*this, kModeTwoPlayers);
 			break;
 		case MenuDialog::kTour:
+			if (isDemo() && !isForWindows()) {
+				tellNotInDemo(*this);
+				break;
+			}
+
 			if (isDemo() && !isLatest()) {
 				showOrderPictures();
 				break;
@@ -899,7 +921,11 @@ void LaterEngine::runMenu(bool signIn) {
 			showPreferences(*this);
 			break;
 		case MenuDialog::kDiploma:
-			showDiploma(*this, false);
+			if (isDemo() && !isForWindows())
+				OrderDialog(*this).run();
+			else
+				showDiploma(*this, false);
+
 			break;
 		case MenuDialog::kQuit:
 			if (isDemo() && isLatest())

@@ -356,22 +356,73 @@ void LaterWorkbench::makeFresh(Part &part) const {
 		part.behavior = 0;
 }
 
-void LaterWorkbench::listBin(bool scenery, Common::Array<BinEntry> &bin) const {
+void LaterWorkbench::listAll(bool demo, Common::Array<uint16> &types) const {
+	/** What the demos of TIM 2 and TIM 3 have, which comes first. */
+	static const byte kSecond[] = {
+		0x00, 0x1c, 0x06, 0x0e, 0x56, 0x08, 0x05, 0x45, 0x38, 0x65, 0x6d, 0x47, 0x61, 0x58, 0x4e, 0x50, 0x16,
+		0xcb, 0xa9, 0x80, 0x99, 0x8e
+	};
+	static const byte kThird[] = {0x44, 0x01, 0x66, 0x04, 0x0a, 0x07, 0x8b, 0x23, 0x47, 0x27};
+
+	/** The scenery that is on file by itself, and before which of the others it goes. */
+	static const uint16 kAdded[][3] = {
+		{0xcb, 0xcb, 0x6e}, {0xcd, 0xcd, 0x6e}, {0x10f, 0x10f, 0x6e}, {0x118, 0x118, 0x6e}, {0x96, 0xa7, 0x85}, {0xcb, 0xcb, 0},
+		{0xa8, 0xca, 0}, {0xcc, 0x10b, 0}, {0x10f, 0x10f, 0}, {0x10c, 0x10e, 0}, {0x110, 0x118, 0}
+	};
+
+	types.clear();
+
+	for (uint i = 0; demo && i < (_kinds.wide() ? ARRAYSIZE(kThird) : ARRAYSIZE(kSecond)); i++)
+		types.push_back(_kinds.wide() ? kThird[i] : kSecond[i]);
+
+	// There is nothing else to build with in the third one.
+	if (demo && _workshop && _kinds.wide())
+		return;
+
+	for (uint i = 0; i <= ARRAYSIZE(kBinOrder); i++) {
+		const uint16 type = i < ARRAYSIZE(kBinOrder) ? kBinOrder[i] : 0;
+
+		for (uint k = 0; i && k < ARRAYSIZE(kAdded); k++) {
+			for (uint16 added = kAdded[k][0]; kAdded[k][2] == type && added <= kAdded[k][1]; added++)
+				types.push_back(added);
+		}
+
+		if (i < ARRAYSIZE(kBinOrder))
+			types.push_back(type);
+	}
+}
+
+bool LaterWorkbench::isScenery(uint16 type) const {
+	return _kinds[type].flags3 & kPartScenery;
+}
+
+void LaterWorkbench::listBin(bool scenery, bool demo, Common::Array<BinEntry> &bin) const {
+	Common::Array<uint16> types;
+
+	listAll(demo, types);
 	bin.clear();
 
-	for (uint i = 0; i < ARRAYSIZE(kBinOrder); i++) {
-		const uint16 type = kBinOrder[i];
+	for (uint i = 0; i < types.size(); i++) {
+		const uint16 type = types[i];
 		uint count = 0;
 
-		if (((_kinds[type].flags3 & kPartScenery) != 0) != scenery)
+		if (isScenery(type) != scenery)
 			continue;
 
 		if (_workshop) {
-			if (!isSeldomSeen(type) && type != 0x41)
+			// What a demo lacks is there to be looked at.
+			if ((_kinds[type].isThere || demo) && !isSeldomSeen(type) && type != 0x41)
 				bin.push_back(BinEntry(type));
 
 			continue;
 		}
+
+		// Some are in there twice.
+		for (uint k = 0; k < bin.size() && !count; k++)
+			count = bin[k].type == type;
+
+		if (count)
+			continue;
 
 		for (uint k = 0; k < _parts.size(); k++) {
 			if (_parts[k].type == type && !isThere(k))
@@ -436,36 +487,15 @@ static bool isOfSort(uint16 type, const Kind &kind, BinSort sort) {
 }
 
 void LaterWorkbench::listSorted(BinSort sort, Common::Array<BinEntry> &bin) const {
-	// The scenery it adds, from one to another, and which of the rest it goes before.
-	static const uint16 kAdded[][3] = {
-		{0xcb, 0xcb, 0x6e}, {0xcd, 0xcd, 0x6e}, {0x10f, 0x10f, 0x6e}, {0x118, 0x118, 0x6e}, {0x96, 0xa7, 0x85}, {0xcb, 0xcb, 0},
-		{0xa8, 0xca, 0}, {0xcc, 0x10b, 0}, {0x10f, 0x10f, 0}, {0x10c, 0x10e, 0}, {0x110, 0x118, 0}
-	};
+	Common::Array<uint16> types;
 
+	listAll(false, types);
 	bin.clear();
 
-	for (uint i = 0; i <= ARRAYSIZE(kBinOrder); i++) {
-		const uint16 type = i < ARRAYSIZE(kBinOrder) ? kBinOrder[i] : 0;
-
-		for (uint k = 0; i && k < ARRAYSIZE(kAdded); k++) {
-			for (uint16 added = kAdded[k][0]; kAdded[k][2] == type && added <= kAdded[k][1] && added < _kinds.count(); added++) {
-				if (isOfSort(added, _kinds[added], sort))
-					bin.push_back(BinEntry(added));
-			}
-		}
-
-		if (i < ARRAYSIZE(kBinOrder) && !isSeldomSeen(type) && type != 0x41 && isOfSort(type, _kinds[type], sort))
-			bin.push_back(BinEntry(type));
+	for (uint i = 0; i < types.size(); i++) {
+		if (!isSeldomSeen(types[i]) && types[i] != 0x41 && isOfSort(types[i], _kinds[types[i]], sort))
+			bin.push_back(BinEntry(types[i]));
 	}
-}
-
-void LaterWorkbench::listDemo(Common::Array<BinEntry> &bin) const {
-	static const byte kThese[] = {0x44, 0x01, 0x66, 0x04, 0x0a, 0x07, 0x8b, 0x23, 0x47, 0x27};
-
-	bin.clear();
-
-	for (uint i = 0; i < ARRAYSIZE(kThese); i++)
-		bin.push_back(BinEntry(kThese[i]));
 }
 
 void LaterWorkbench::place(uint part) {

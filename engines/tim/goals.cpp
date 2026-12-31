@@ -211,7 +211,8 @@ static const Clause kClauses[] = {
 	{156, kEvery, kPartMelHouse, 0, ANYWHERE, FROM(6)},
 	{157, kEvery, kPartRocket, 0, ACROSS, UP_TO(-48), ANY_PICTURE},
 	{158, kEvery, kPartRocket, 0, ACROSS, UP_TO(-48), ANY_PICTURE},
-	{159, kEvery, kPartRocket, 0, ACROSS, UP_TO(-48), ANY_PICTURE}
+	{159, kEvery, kPartRocket, 0, ACROSS, UP_TO(-48), ANY_PICTURE},
+	{kMelAndBobOfDemo, kEvery, kPartFishbowl, 0, ANYWHERE, UP_TO(10)}
 };
 
 static bool fits(const Clause &clause, const Body &body) {
@@ -311,7 +312,7 @@ bool Simulation::solved() {
 		}
 	}
 
-	if (listed && !holds && _puzzle != 78)
+	if (listed && !holds && _puzzle != 78 && _puzzle != kMelAndBobOfDemo)
 		return false;
 
 	return solvedSpecially(holds, listed);
@@ -501,10 +502,11 @@ bool Simulation::solvedSpecially(bool holds, bool listed) {
 		return count == 2;
 
 	case 88:
+	case kMelAndBobOfDemo:
 		// One of them getting home will do.
 		for (const Body *body = _loose; body; body = body->next)
 			count += (body->type == kPartMel && body->home) ? 1 : 0;
-		return lasts(count > 0, kMelIsHome);
+		return lasts(holds && count > 0, kMelIsHome);
 
 	case 95:
 	case 102:

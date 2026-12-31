@@ -205,7 +205,7 @@ bool TimEngine::loadScene(const char *name) {
 void TimEngine::nextIntro() {
 	uint16 music = kTitleMusic;
 
-	if (_demo && _scene == kSceneMaker && showTitlePicture()) {
+	if (isFirstDemo() && _scene == kSceneMaker && showTitlePicture()) {
 		// This one stays until it is clicked away.
 		_scene = kScenePicture;
 		_sceneStep = 0;
@@ -247,7 +247,7 @@ void TimEngine::stepIntro() {
 		return;
 	}
 
-	const uint length = _scene == kSceneMaker ? (_demo ? kSignSteps : kMakerSteps) : _scene == kSceneTitle ? kTitleSteps : kCreditsSteps;
+	const uint length = _scene == kSceneMaker ? (isFirstDemo() ? kSignSteps : kMakerSteps) : _scene == kSceneTitle ? kTitleSteps : kCreditsSteps;
 
 	if (++_sceneStep >= length) {
 		nextIntro();
@@ -259,7 +259,7 @@ void TimEngine::stepIntro() {
 	else if (length - _sceneStep < kFullBrightness)
 		setBrightness(length - _sceneStep);
 
-	if (_scene == kSceneMaker && _demo)
+	if (_scene == kSceneMaker && isFirstDemo())
 		return;
 
 	if (_scene == kSceneMaker) {
@@ -295,7 +295,7 @@ void TimEngine::drawIntro() {
 		if (_scene == kScenePicture)
 			return;
 
-		if (_demo) {
+		if (isFirstDemo()) {
 			if (const Graphics::Surface *art = _makerArt->frame(0))
 				_renderer->blit(_screen, *art, kScreenWidth - MIN<int>(_sceneStep * kSignSpeed, kSignWidth), kSignTop - over);
 

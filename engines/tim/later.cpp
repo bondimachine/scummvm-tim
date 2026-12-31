@@ -105,7 +105,7 @@ bool LaterEngine::hasFeature(EngineFeature f) const {
 
 bool LaterEngine::loadPalette() {
 	const bool full = isForWindows();
-	Common::SeekableReadStream *const stream = _archive->createReadStreamForMember(Common::Path(full ? "TIM.PAL" : "TIM2.PAL"));
+	Common::SeekableReadStream *const stream = _archive->createReadStreamForMember(Common::Path(!full && _archive->hasFile("TIM2.PAL") ? "TIM2.PAL" : "TIM.PAL"));
 	int transparent = -1;
 
 	if (!stream)
@@ -149,7 +149,7 @@ bool LaterEngine::openArchive() {
 	if (_gameDescription->gameId != GID_CONTRAPTIONS)
 		return _archive->open(Common::Path("RESOURCE.MAP"));
 
-	static const char *const kDemoVolume = "EvenMore Demo.tbv";
+	const char *const kDemoVolume = Common::File::exists("Contraptions Demo.tbv") ? "Contraptions Demo.tbv" : "EvenMore Demo.tbv";
 
 	// The demo has all of it in one, which is as good inside of its installer.
 	if (!Common::File::exists(kDemoVolume) && Common::File::exists("data1.hdr")) {
@@ -239,7 +239,7 @@ Common::Error LaterEngine::run() {
 	if (!isForWindows())
 		_sounds.open(*_archive, "TIM2.SX");
 
-	_sound.open(isForWindows());
+	_sound.open(isLatest() ? kSongsMidi : isForWindows() ? kSongsHmi : kSongsInBank);
 	syncSoundSettings();
 
 	loadPlayers();
@@ -257,6 +257,9 @@ Common::Error LaterEngine::run() {
 
 		showDemoPictures(kFirst, ARRAYSIZE(kFirst));
 	}
+
+	if (isDemo() && !isForWindows() && slot < 0)
+		showDemoScreens();
 
 	runMenu(!isLatest() && !isDemo());
 	savePlayers();
@@ -666,11 +669,11 @@ bool LaterEngine::hasDiploma() const {
 }
 
 bool LaterEngine::hasTours() const {
-	return !isForWindows();
+	return !isForWindows() && !isDemo();
 }
 
 bool LaterEngine::isDemo() const {
-	return _archive->hasFile(kDemoPictures[0]) || _archive->hasFile("DEMOSPLASH.TBI");
+	return _archive->hasFile("ORDRINFO.BMP") || _archive->hasFile(kDemoPictures[0]) || _archive->hasFile("DEMOSPLASH.TBI");
 }
 
 void LaterEngine::showDemoPictures(const char *const *names, uint count) {
@@ -687,6 +690,44 @@ void LaterEngine::showDemoPictures(const char *const *names, uint count) {
 		while (frame(1) && !_input.pressed && _input.keys.empty())
 			;
 	}
+}
+
+const Common::String &LaterEngine::systemText(uint line) const {
+	// The demo of TIM 2 does not have the language it is in before the rest.
+	return _toolkit->text("SYSTEM.RES", isDemo() && !isForWindows() ? line - 1 : line);
+}
+
+void LaterEngine::showDemoScreens() {
+	static const char *const kScreens[][2] = {
+		{"TITLE.SCR", "TITLE.PAL"}, {"TIM2_AD.SCR", "TIM2_AD.PAL"}, {"TIM2HELP.SCR", "TIM.PAL"}, {"TOON_AD.SCR", "TOON_AD.PAL"}
+	};
+
+	CursorMan.showMouse(false);
+
+	for (uint i = 0; i < ARRAYSIZE(kScreens) && !isOver(); i++) {
+		Common::SeekableReadStream *const picture = _archive->createReadStreamForMember(Common::Path(kScreens[i][0]));
+		Common::SeekableReadStream *const colors = _archive->createReadStreamForMember(Common::Path(kScreens[i][1]));
+		Graphics::Palette palette(256);
+		Graphics::Surface screen;
+		int transparent = -1;
+
+		if (picture && colors && loadScreen(*picture, screen) && Tim::loadPalette(*colors, palette, transparent)) {
+			g_system->getPaletteManager()->setPalette(palette);
+			_screen.copyRectToSurface(screen, 0, 0, Common::Rect(MIN(screen.w, _screen.w), MIN(screen.h, _screen.h)));
+			_tall->showArea(Common::Rect(_screen.w, _screen.h));
+
+			while (frame(1) && !_input.pressed && _input.keys.empty())
+				;
+		}
+
+		screen.free();
+		delete picture;
+		delete colors;
+	}
+
+	_screen.fillRect(Common::Rect(_screen.w, _screen.h), 0);
+	g_system->getPaletteManager()->setPalette(_palette);
+	CursorMan.showMouse(true);
 }
 
 void LaterEngine::showOrderPictures() {
@@ -844,18 +885,19 @@ void LaterEngine::playMusic(uint id, bool again) {
 		Common::SeekableReadStream *const file = _archive->createReadStreamForMember(Common::Path(Common::String::format("SX_%04u.WAV", tuneFor(id))));
 		Audio::SeekableAudioStream *const tune = file ? Audio::makeWAVStream(file, DisposeAfterUse::YES) : nullptr;
 
-		if (tune)
+		if (tune) {
 			_mixer->playStream(Audio::Mixer::kMusicSoundType, &_tune, Audio::makeLoopingAudioStream(tune, 0));
-
-		return;
+			return;
+		}
 	}
 
 	uint32 size = 0;
 	byte *data = nullptr;
 
-	if (_gameDescription->gameId == GID_TIM3) {
-		// Here each tune has a file to itself.
-		Common::SeekableReadStream *const file = _archive->createReadStreamForMember(Common::Path(Common::String::format("SX_%04u.HMI", id)));
+	if (isForWindows()) {
+		// Here each tune has a file to itself, which is not in the archive in the demo of Contraptions.
+		const Common::String name = isLatest() ? Common::String::format("sx_%04u.mid", tuneFor(id)) : Common::String::format("SX_%04u.HMI", id);
+		Common::SeekableReadStream *const file = SearchMan.createReadStreamForMember(Common::Path(name));
 
 		if (file && (data = (byte *)malloc(file->size())))
 			size = file->read(data, file->size());
@@ -915,7 +957,7 @@ void LaterEngine::loadPlayers() {
 
 	if (_players.empty()) {
 		_players.push_back(Player(puzzleCount()));
-		_players[0].name = isLatest() ? _toolkit->message(6, 0) : _toolkit->text("SYSTEM.RES", 4);
+		_players[0].name = isLatest() ? _toolkit->message(6, 0) : systemText(4);
 	}
 }
 
@@ -992,15 +1034,19 @@ uint LaterEngine::firstPuzzle(uint category) const {
 	return _firstPuzzles[MIN<uint>(category, kPuzzleCategories)];
 }
 
-/** Each release has as many of them as there are files. */
+/** Each release has as many of them as there are files. A demo may leave some out. */
 void LaterEngine::countPuzzles() {
+	static const uint kMostPuzzles = 100;
+
+	_puzzleNumbers.clear();
+
 	for (uint i = 0; i < kPuzzleCategories; i++) {
-		uint count = 0;
+		for (uint number = 0; number < kMostPuzzles; number++) {
+			if (_archive->hasFile(Common::Path(puzzleFile(i, number))))
+				_puzzleNumbers.push_back(number);
+		}
 
-		while (_archive->hasFile(Common::Path(puzzleFile(i, count))))
-			count++;
-
-		_firstPuzzles[i + 1] = _firstPuzzles[i] + count;
+		_firstPuzzles[i + 1] = _puzzleNumbers.size();
 	}
 }
 
@@ -1021,9 +1067,7 @@ Common::String LaterEngine::puzzleFile(uint category, uint number) const {
 }
 
 Common::String LaterEngine::puzzleFile(uint puzzle) const {
-	const uint category = categoryOf(puzzle);
-
-	return puzzleFile(category, puzzle - firstPuzzle(category));
+	return puzzleFile(categoryOf(puzzle), numberOf(puzzle));
 }
 
 bool LaterEngine::loadPuzzle(uint puzzle, Level &level) {

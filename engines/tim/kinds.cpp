@@ -25,6 +25,7 @@
 #include "common/textconsole.h"
 #include "common/util.h"
 
+#include "tim/image.h"
 #include "tim/kinds.h"
 #include "tim/maths.h"
 #include "tim/resource.h"
@@ -279,8 +280,8 @@ bool Kinds::load(TimArchive &archive, bool wide) {
 		Common::SeekableReadStream *const stream = archive.createReadStreamForMember(Common::Path(name));
 		const bool loaded = stream && _kinds[i].load(*stream, wide);
 
-		// The demo of the last one has only those that it needs.
-		const bool leftOut = !stream && i && wide;
+		// The demos have only those that they need.
+		const bool leftOut = !stream && i;
 
 		delete stream;
 
@@ -315,30 +316,25 @@ bool Kinds::load(TimArchive &archive, bool wide) {
 		_kinds[i].shapesEachWay = _kinds[0x5b].shapesEachWay;
 	}
 
-	_count = kLaterKindCount;
+	_count = kKindCount;
 
-	for (uint i = kLaterKindCount; i < kKindCount; i++) {
-		if (loadScenery(archive, i))
-			_count = i + 1;
-	}
+	for (uint i = kLaterKindCount; i < kKindCount; i++)
+		loadScenery(archive, i);
 
 	return true;
 }
 
-/** The scenery that Contraptions adds has pictures and nothing else. */
-bool Kinds::loadScenery(TimArchive &archive, uint16 type) {
+/** The rest of the scenery has pictures and nothing else. */
+void Kinds::loadScenery(TimArchive &archive, uint16 type) {
 	static const uint16 kUsual = 141, kStretched = 121;
 	static const uint16 kThoseStretched[] = {203, 205, 271, 280};
 	static const int kSizeAt = 18;
 
-	Common::SeekableReadStream *const stream = archive.createReadStreamForMember(Common::Path(Common::String::format("PART%d.TBB", type)));
+	Common::SeekableReadStream *stream = archive.createReadStreamForMember(Common::Path(Common::String::format("PART%d.TBB", type)));
+	const bool older = !stream;
 
-	if (!stream) {
-		// There are numbers that nothing has.
-		_kinds[type] = _kinds[kUsual];
-		_kinds[type].isThere = false;
-		return false;
-	}
+	if (older)
+		stream = archive.createReadStreamForMember(Common::Path(Common::String::format("PART%d.BMP", type)));
 
 	bool stretched = false;
 
@@ -348,14 +344,30 @@ bool Kinds::loadScenery(TimArchive &archive, uint16 type) {
 	Kind &kind = _kinds[type];
 
 	kind = _kinds[stretched ? kStretched : kUsual];
-	stream->seek(kSizeAt);
-	kind.width = stream->readSint16LE();
-	kind.height = stream->readSint16LE();
 
-	const bool good = !stream->err() && !stream->eos();
+	// There are numbers that nothing has.
+	kind.isThere = stream != nullptr;
+
+	if (!stream)
+		return;
+
+	if (older) {
+		Bitmap bitmap;
+
+		kind.isThere = bitmap.load(*stream, 0) && bitmap.frame(0);
+
+		if (kind.isThere) {
+			kind.width = bitmap.frame(0)->w;
+			kind.height = bitmap.frame(0)->h;
+		}
+	} else {
+		stream->seek(kSizeAt);
+		kind.width = stream->readSint16LE();
+		kind.height = stream->readSint16LE();
+		kind.isThere = !stream->err() && !stream->eos();
+	}
 
 	delete stream;
-	return good;
 }
 
 void Kinds::loadFirst() {

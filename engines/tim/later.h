@@ -266,6 +266,9 @@ public:
 
 	// The puzzles.
 	uint firstPuzzle(uint category) const;
+
+	/** The number that its files have, counted from the first one of its category. */
+	uint numberOf(uint puzzle) const { return puzzle < _puzzleNumbers.size() ? _puzzleNumbers[puzzle] : 0; }
 	uint puzzleCount() const { return firstPuzzle(kPuzzleCategories); }
 	uint categoryOf(uint puzzle) const;
 	Common::String puzzleFile(uint puzzle) const;
@@ -293,9 +296,14 @@ public:
 	/** Whether there is a guided tour to go on. */
 	bool hasTours() const;
 
+	/** Whether it is one of those for Windows, which have a file for each noise and all the colours. */
+	bool isForWindows() const;
+
 	/** The demo has a few puzzles, and only some of what is in the menu. */
 	bool isDemo() const;
 	void showDemoPictures(const char *const *names, uint count);
+	void showDemoScreens();
+	const Common::String &systemText(uint line) const;
 	void showOrderPictures();
 
 	bool isTouring() const { return _tour != nullptr; }
@@ -310,8 +318,6 @@ private:
 	void countPuzzles();
 	Common::String puzzleFile(uint category, uint number) const;
 
-	/** Whether it is one of those for Windows, which have a file for each noise and all the colours. */
-	bool isForWindows() const;
 	bool loadPalette();
 	void loadPlayers();
 	void drawTip();
@@ -361,6 +367,7 @@ private:
 
 	/** The first puzzle of each category, and how many there are. */
 	uint _firstPuzzles[kPuzzleCategories + 1] = {};
+	Common::Array<uint> _puzzleNumbers;
 
 	Common::Array<Player> _players;
 	uint _player;

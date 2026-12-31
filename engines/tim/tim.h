@@ -251,6 +251,7 @@ private:
 
 	// Points and passwords
 	uint puzzle() const;
+	bool isFirstDemo() const { return _demo && !_evenMore; }
 	uint goalPuzzle() const; ///< the one whose rules it goes by
 	void unlock(uint puzzle);
 	void tryPassword();
@@ -347,7 +348,7 @@ private:
 
 	TimArchive *_archive;
 	bool _evenMore;                 ///< whether it is The Even More Incredible Machine
-	bool _demo;                     ///< or the demo of the first one
+	bool _demo;                     ///< or the demo of either
 	Renderer *_renderer;
 	Level *_level;
 	Simulation _simulation;

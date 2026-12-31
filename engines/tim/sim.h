@@ -50,6 +50,9 @@ struct Beam {
 /** Puzzle 78 as it is in the demo, where nothing lures the cat away. */
 static const uint kMiceOfDemo = 178;
 
+/** Puzzle 88 with a fishbowl to look after, which only the later demo has. */
+static const uint kMelAndBobOfDemo = 188;
+
 /**
  * A running machine of The Incredible Machine, or of The Even More Incredible
  * Machine, which goes thirty or so steps a second.

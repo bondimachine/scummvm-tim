@@ -478,7 +478,7 @@ bool getSampledSound(const byte *data, uint32 size, uint16 &rate,
 
 SoundPlayer::SoundPlayer() :
 		_driver(nullptr), _musicParser(nullptr), _effectParser(nullptr),
-		_musicSmf(nullptr), _effectSmf(nullptr), _hmiMusic(false) {
+		_musicSmf(nullptr), _effectSmf(nullptr), _songs(kSongsInBank) {
 }
 
 SoundPlayer::~SoundPlayer() {
@@ -506,7 +506,7 @@ SoundPlayer::~SoundPlayer() {
 	free(_effectSmf);
 }
 
-bool SoundPlayer::open(bool hmiMusic) {
+bool SoundPlayer::open(SongFormat songs) {
 	const MidiDriver::DeviceHandle device =
 		MidiDriver::detectDevice(MDT_MIDI | MDT_ADLIB | MDT_PREFER_GM);
 
@@ -537,8 +537,8 @@ bool SoundPlayer::open(bool hmiMusic) {
 	_driver->setSourceType(kSourceMusic, MidiDriver_Multisource::SOURCE_TYPE_MUSIC);
 	_driver->setSourceType(kSourceEffect, MidiDriver_Multisource::SOURCE_TYPE_SFX);
 
-	_hmiMusic = hmiMusic;
-	_musicParser = hmiMusic ? MidiParser::createParser_HMI(kSourceMusic) : MidiParser::createParser_SMF(kSourceMusic);
+	_songs = songs;
+	_musicParser = songs == kSongsHmi ? MidiParser::createParser_HMI(kSourceMusic) : MidiParser::createParser_SMF(kSourceMusic);
 	_musicParser->setMidiDriver(_driver);
 	_musicParser->setTimerRate(_driver->getBaseTempo());
 
@@ -602,7 +602,7 @@ void SoundPlayer::start(MidiParser *parser, byte *&slot, const byte *data, uint3
 }
 
 void SoundPlayer::playMusic(const byte *data, uint32 size) {
-	if (_hmiMusic) {
+	if (_songs != kSongsInBank) {
 		stopMusic();
 
 		// The parser takes these as they are, and knows how they loop.

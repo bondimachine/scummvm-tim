@@ -71,14 +71,11 @@ public:
 
 	void refresh() override;
 
-	/** What there is in the bin, of the parts that do something or of the scenery. */
-	void listBin(bool scenery, Common::Array<BinEntry> &bin) const;
+	/** What there is in the bin, of the parts that do something or of the scenery. A demo has its own first. */
+	void listBin(bool scenery, bool demo, Common::Array<BinEntry> &bin) const;
 
 	/** The same in Contraptions, where there are more sorts of them than those two. */
 	void listSorted(BinSort sort, Common::Array<BinEntry> &bin) const;
-
-	/** The few that the demo of TIM 3 has to build with. */
-	void listDemo(Common::Array<BinEntry> &bin) const;
 
 	int take(uint16 type, int like = -1) override;
 	void putBack(uint part) override;
@@ -122,6 +119,9 @@ private:
 	void setLength(Part &part, bool across, int length) const;
 	void place(uint part) override;
 	void remove(uint part);
+	/** All that there is, in the order of the bin. */
+	void listAll(bool demo, Common::Array<uint16> &types) const;
+	bool isScenery(uint16 type) const;
 	void dropLinks(uint part);
 	bool beltsReach(uint part) const;
 	void swapParts(uint a, uint b);

@@ -96,6 +96,20 @@ static const TimGameDescription gameDescriptions[] = {
 
 	{
 		{
+			"tim",
+			"The Even More Incredible Machine Demo",
+			AD_ENTRY2s("RESOURCE.MAP", "09e8358d0530609dbf93ee97593c6937", 789,
+					   "RESOURCE.001", "cedd834292abb9b57b76846213d9e607", 509786),
+			Common::EN_ANY,
+			Common::kPlatformDOS,
+			ADGF_DEMO | ADGF_UNSTABLE,
+			GUIO0()
+		},
+		GID_TIM
+	},
+
+	{
+		{
 			"tim2",
 			nullptr,
 			AD_ENTRY2s("RESOURCE.MAP", "aeacfb0467dac724d01769c94474fd99", 11757,
@@ -103,6 +117,20 @@ static const TimGameDescription gameDescriptions[] = {
 			Common::EN_ANY,
 			Common::kPlatformDOS,
 			ADGF_UNSTABLE,
+			GUIO0()
+		},
+		GID_TIM2
+	},
+
+	{
+		{
+			"tim2",
+			"Demo",
+			AD_ENTRY2s("RESOURCE.MAP", "8a12488f991789c452038dd1fb63b669", 2357,
+					   "RESOURCE.001", "d0ca905198b91a463e60567342fa4f3b", 1469664),
+			Common::EN_ANY,
+			Common::kPlatformDOS,
+			ADGF_DEMO | ADGF_UNSTABLE,
 			GUIO0()
 		},
 		GID_TIM2
@@ -145,6 +173,19 @@ static const TimGameDescription gameDescriptions[] = {
 			Common::EN_ANY,
 			Common::kPlatformWindows,
 			ADGF_UNSTABLE,
+			GUIO0()
+		},
+		GID_CONTRAPTIONS
+	},
+
+	{
+		{
+			"contraptions",
+			"Demo",
+			AD_ENTRY1s("Contraptions Demo.tbv", "c43bba539fef9e3dfef6cee33550281c", 16185455),
+			Common::EN_ANY,
+			Common::kPlatformMacintosh,
+			ADGF_DEMO | ADGF_UNSTABLE,
 			GUIO0()
 		},
 		GID_CONTRAPTIONS

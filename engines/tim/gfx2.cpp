@@ -107,6 +107,10 @@ Common::String Renderer::fileNamed(const Common::String &name) const {
 			latest = kOthers[i][1];
 	}
 
+	// There may be only the tunes that are for a synthesizer.
+	if (latest == "DIGITALMUSIC.TBT" && !_archive.hasFile("SX_1000.WAV") && _archive.hasFile("MIDIMUSIC.TBT"))
+		return "MIDIMUSIC.TBT";
+
 	return !latest.empty() && _archive.hasFile(Common::Path(latest)) ? latest : name;
 }
 

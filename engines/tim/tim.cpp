@@ -143,11 +143,12 @@ bool TimEngine::loadArchive() {
 	// sound code can reach its members by name.
 	SearchMan.add("tim-archive", _archive, 0, false);
 
-	// The Even More Incredible Machine is the one with this many puzzles.
-	_evenMore = _archive->hasFile("L160.LEV");
+	// The Even More Incredible Machine has a control panel of its own.
+	_evenMore = _archive->hasFile("NEWCP.BMP");
 
-	// Only the demo of the first one comes with an empty board.
-	_demo = _archive->hasFile(kEmptyBoard);
+	// Only the demo of the first one comes with an empty board, and that of
+	// the second one has few puzzles.
+	_demo = _archive->hasFile(kEmptyBoard) || (_evenMore && !_archive->hasFile("L160.LEV"));
 
 	return true;
 }
@@ -1191,7 +1192,10 @@ Common::Error TimEngine::run() {
 	if (_levelNames.empty())
 		return Common::Error(Common::kNoGameDataFoundError, "The archive holds no puzzles");
 
-	if (ConfMan.hasKey("unlocked_puzzle"))
+	// All of the later demo can be tried from the start.
+	if (_demo && _evenMore)
+		_unlocked = _levelNames.size() - 1;
+	else if (ConfMan.hasKey("unlocked_puzzle"))
 		_unlocked = CLIP<int>(ConfMan.getInt("unlocked_puzzle"), 0, _levelNames.size() - 1);
 
 	_screen.create(kScreenWidth, kScreenHeight, Graphics::PixelFormat::createFormatCLUT8());

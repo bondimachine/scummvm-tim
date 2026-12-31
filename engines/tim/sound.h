@@ -121,6 +121,13 @@ byte *convertSoundToSmf(const byte *data, uint32 size, uint32 &smfSize, uint32 *
 bool getSampledSound(const byte *data, uint32 size, uint16 &rate,
 					 const byte *&samples, uint32 &length);
 
+/** What the music comes as. */
+enum SongFormat {
+	kSongsInBank,
+	kSongsHmi,
+	kSongsMidi
+};
+
 /**
  * Plays the game's music and its effects.
  *
@@ -136,9 +143,9 @@ public:
 	/**
 	 * Open a MIDI device. Returns false if none could be had.
 	 *
-	 * With @p hmiMusic the tunes are HMI songs, and not from a SoundBank.
+	 * The tunes are from a SoundBank, or else are files of the kind that @p songs is.
 	 */
-	bool open(bool hmiMusic = false);
+	bool open(SongFormat songs = kSongsInBank);
 
 	/** Start a tune, which plays until something else replaces it. */
 	void playMusic(const byte *data, uint32 size);
@@ -174,7 +181,7 @@ private:
 	byte *_musicSmf;
 	byte *_effectSmf;
 
-	bool _hmiMusic;
+	SongFormat _songs;
 };
 
 } // End of namespace Tim

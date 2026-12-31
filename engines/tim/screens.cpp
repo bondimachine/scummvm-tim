@@ -190,13 +190,20 @@ uint TimEngine::puzzle() const {
 	return _freeform || _levelNames.empty() ? 0 : atoi(_levelNames[_levelIndex].c_str() + 1);
 }
 
-/** The puzzles of the whole game that want the same as each of the demo. */
+/** The puzzles of the whole game that want the same as each of the demos. */
 static const uint16 kPuzzlesOfDemo[] = {2, 20, 21, 22, 1, kMiceOfDemo, 30, 79};
+static const uint16 kPuzzlesOfLaterDemo[] = {88, 17, 53, 19, 7, 57, 88, 150, 53, kMelAndBobOfDemo};
 
 uint TimEngine::goalPuzzle() const {
 	const uint number = puzzle();
 
-	return _demo && number && number <= ARRAYSIZE(kPuzzlesOfDemo) ? kPuzzlesOfDemo[number - 1] : number;
+	if (!_demo || !number)
+		return number;
+
+	const uint16 *const wants = _evenMore ? kPuzzlesOfLaterDemo : kPuzzlesOfDemo;
+	const uint count = _evenMore ? ARRAYSIZE(kPuzzlesOfLaterDemo) : ARRAYSIZE(kPuzzlesOfDemo);
+
+	return number <= count ? wants[number - 1] : number;
 }
 
 void TimEngine::unlock(uint puzzle) {
@@ -311,7 +318,7 @@ void TimEngine::answer(bool first) {
 		} else if (_levelIndex + 1 < _levelNames.size()) {
 			showLevel(_levelIndex + 1);
 			openPanel();
-		} else if (_demo) {
+		} else if (isFirstDemo()) {
 			showLevel(_levelIndex);
 			openSelect();
 		} else {
@@ -537,6 +544,15 @@ void TimEngine::pressButton(Button button) {
 
 	case kButtonLoad:
 	case kButtonSave:
+		if (_demo) {
+			if (button == kButtonSave)
+				tell("SAVE MACHINE NOT ACTIVE", "Saving of machines is only available in the full game.");
+			else
+				tell("LOAD MACHINE NOT ACTIVE", "Loading of machines is only available in the full game.");
+
+			break;
+		}
+
 		openFiles(button == kButtonSave);
 		break;
 
