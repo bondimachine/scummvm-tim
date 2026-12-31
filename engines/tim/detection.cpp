@@ -23,6 +23,7 @@
 
 #include "common/file.h"
 #include "common/fs.h"
+#include "common/gui_options.h"
 #include "common/str.h"
 #include "engines/advancedDetector.h"
 #include "engines/game.h"
@@ -234,6 +235,19 @@ static const TimGameDescription gameDescriptions[] = {
 		GID_CONTRAPTIONS
 	},
 
+	{
+		{
+			"evenmore",
+			nullptr,
+			AD_ENTRY1s("TIMCOLOR.PRC", "cc1027f0120836fbe488c4f9d6179ce6", 159179),
+			Common::EN_ANY,
+			Common::kPlatformPalmOS,
+			ADGF_UNSTABLE,
+			GUIO3(GUIO_NOMUSIC, GUIO_NOSFX, GUIO_NOSPEECH)
+		},
+		GID_PALM
+	},
+
 	{AD_TABLE_END_MARKER, GID_TIM}
 };
 
@@ -371,10 +385,15 @@ static bool listArchive(const Common::FSNode &mapNode, const Common::FSList &fsl
 
 } // End of namespace Tim
 
-/** Where the files are on the discs of Contraptions, and in what folder on that of the second one. */
+/**
+ * Where the files are on the discs of Contraptions, and in what folder on that
+ * of the second one, and where the one for Palm OS has its program.
+ */
 static const char *const directoryGlobs[] = {
 	"Files",
 	"Contraptions",
+	"Handheld",
+	"Color",
 	nullptr
 };
 

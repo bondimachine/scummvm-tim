@@ -25,6 +25,7 @@
 
 #include "tim/detection.h"
 #include "tim/later.h"
+#include "tim/palm.h"
 #include "tim/tim.h"
 
 class TimMetaEngine : public AdvancedMetaEngine<Tim::TimGameDescription> {
@@ -34,7 +35,9 @@ class TimMetaEngine : public AdvancedMetaEngine<Tim::TimGameDescription> {
 
 	Common::Error createInstance(OSystem *syst, Engine **engine,
 								 const Tim::TimGameDescription *desc) const override {
-		if (desc->gameId != Tim::GID_TIM)
+		if (desc->gameId == Tim::GID_PALM)
+			*engine = new Tim::PalmEngine(syst);
+		else if (desc->gameId != Tim::GID_TIM)
 			*engine = new Tim::LaterEngine(syst, desc);
 		else
 			*engine = new Tim::TimEngine(syst, desc);

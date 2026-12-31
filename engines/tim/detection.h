@@ -38,7 +38,8 @@ enum GameId {
 				   ///< Machine, which shares its file formats
 	GID_TIM2,      ///< The Incredible Machine 2
 	GID_TIM3,      ///< The Incredible Machine 3, the same puzzles in 256 colours
-	GID_CONTRAPTIONS ///< Return of the Incredible Machine: Contraptions, in true colour
+	GID_CONTRAPTIONS, ///< Return of the Incredible Machine: Contraptions, in true colour
+	GID_PALM       ///< The one for Palm OS, which has a simulation of its own
 };
 
 struct TimGameDescription {

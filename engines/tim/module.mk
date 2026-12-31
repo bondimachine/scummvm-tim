@@ -21,6 +21,10 @@ MODULE_OBJS = \
 	machine.o \
 	maths.o \
 	metaengine.o \
+	palm.o \
+	palmdata.o \
+	palmsim.o \
+	palmui.o \
 	panels.o \
 	parts2.o \
 	parts3.o \
