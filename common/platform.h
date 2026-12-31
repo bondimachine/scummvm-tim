@@ -83,6 +83,7 @@ class String;
 #define kPlatformZX_VAL                0x24, "\xA4"
 #define kPlatformTI994_VAL             0x25, "\xA5"
 #define kPlatformNintendoSwitch_VAL    0x26, "\xA6"
+#define kPlatformPalmOS_VAL            0x27, "\xA7"
 
 /**
  * List of game platforms. Specifying a platform for a target can be used to
@@ -130,6 +131,7 @@ enum Platform : int8 {
 	kPlatformZX = GET_ENUM_VAL(kPlatformZX_VAL),
 	kPlatformTI994 = GET_ENUM_VAL(kPlatformTI994_VAL),
 	kPlatformNintendoSwitch = GET_ENUM_VAL(kPlatformNintendoSwitch_VAL),
+	kPlatformPalmOS = GET_ENUM_VAL(kPlatformPalmOS_VAL),
 
 	// This is a special case, unknown platform won't be added to gui options string
 	kPlatformUnknown = -1

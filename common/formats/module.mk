@@ -8,6 +8,7 @@ MODULE_OBJS := \
 	ini-file.o \
 	json.o \
 	markdown.o \
+	palmos.o \
 	po_parser.o \
 	prodos.o \
 	quicktime.o \

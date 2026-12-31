@@ -11,6 +11,7 @@ MODULE_OBJS := \
 	jpeg.o \
 	neo.o \
 	pal.o \
+	palmbitmap.o \
 	pcx.o \
 	pict.o \
 	png.o \
