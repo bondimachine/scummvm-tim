@@ -692,7 +692,12 @@ void BoardScreen::drawTool(const BoardTool &tool, bool over) {
 	if (!art)
 		return;
 
-	const int start = art->startOf(kSequences[tool.kind][over]);
+	int start = art->startOf(kSequences[tool.kind][over]);
+
+	// The latest of the games has only the one of those that turns about.
+	if (art->sequenceAt(start) != kSequences[tool.kind][over])
+		start = art->startOf(kSequences[tool.kind][1]);
+
 	uint length = 1;
 
 	while (start + length < art->length() && !art->sequenceAt(start + length))
