@@ -68,6 +68,7 @@ static const uint kClickFrames = 2;
 /** The colours of the bar that moves the board on a screen that is held upright. */
 static const byte kTallDark = 1;
 static const byte kTallLight = 14;
+static const byte kTallPanel = 6;
 static const uint kMostPlayers = 1000;
 static const uint kLargestMachine = 0x40000;
 
@@ -86,6 +87,7 @@ LaterEngine::LaterEngine(OSystem *syst, const TimGameDescription *desc) : Engine
 LaterEngine::~LaterEngine() {
 	_screen.free();
 	_shown.free();
+	_tallPanel.free();
 	delete _tall;
 	delete _toolkit;
 	delete _renderer;
@@ -249,6 +251,20 @@ bool LaterEngine::frame(uint ticks) {
 		_shown.copyRectToSurface(_screen, 0, 0, Common::Rect(_screen.w, _screen.h));
 		drawTip();
 		shown = &_shown;
+	}
+
+	// Where nothing else is said, it goes on the same as the buttons.
+	if (!_tall->hasBackdrop()) {
+		if (isLatest()) {
+			_tall->setBackdrop(_renderer->picture("GENERICFILL.TBB", 0));
+		} else {
+			if (!_tallPanel.getPixels()) {
+				_tallPanel.create(8, 8, _screen.format);
+				_tallPanel.fillRect(Common::Rect(8, 8), kTallPanel);
+			}
+
+			_tall->setBackdrop(&_tallPanel);
+		}
 	}
 
 	_tall->show(*shown, _renderer->color(_screen, kTallDark), _renderer->color(_screen, kTallLight));

@@ -54,6 +54,11 @@ public:
 	/** The frame round the board, and the column down its side. */
 	void boardFrame();
 
+	/** Have wood instead of black outside the round corners of that frame. */
+	void woodenCorners();
+
+	const Graphics::Surface *wood() const;
+
 	/** A board of wood that a screen is put on, with a shadow if it is up over another. */
 	void window(int x1, int y1, int x2, int y2, bool shadow);
 

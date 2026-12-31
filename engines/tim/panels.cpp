@@ -69,6 +69,13 @@ void Panels::tile(const Bitmap &art, uint frame, int x, int y, int width, int he
 	}
 }
 
+const Graphics::Surface *Panels::wood() const {
+	return _border.frame(42);
+}
+
+/** How wide the board is, with the frame round it. */
+static const int kFrameWidth = 576;
+
 void Panels::boardFrame() {
 	for (int x = 16; x < 559; x += kEdgeStep) {
 		border(6, x, 0);
@@ -81,6 +88,32 @@ void Panels::boardFrame() {
 	border(0, 0, 0);
 	border(1, 560, 0);
 	border(2, 0, 352);
+}
+
+void Panels::woodenCorners() {
+	static const int kCorner = 16;
+	const Graphics::Surface *const picture = wood();
+
+	if (!picture || !picture->w || !picture->h)
+		return;
+
+	for (int side = 0; side < 2; side++) {
+		// It is not the first of the colours that is outside
+		const byte outside = *(const byte *)_screen.getBasePtr(side ? kFrameWidth - 1 : 0, 0);
+
+		for (int y = 0; y < kCorner; y++) {
+			// From the outside, up to where the frame is
+			for (int i = 0; i < kCorner; i++) {
+				const int x = side ? kFrameWidth - 1 - i : i;
+				byte *const pixel = (byte *)_screen.getBasePtr(x, y);
+
+				if (*pixel != outside)
+					break;
+
+				*pixel = *(const byte *)picture->getBasePtr(x % picture->w, y % picture->h);
+			}
+		}
+	}
 }
 
 void Panels::window(int x1, int y1, int x2, int y2, bool shadow) {

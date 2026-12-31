@@ -90,6 +90,11 @@ Toolkit::~Toolkit() {
 
 	for (Common::HashMap<Common::String, Animation *>::iterator it = _animations.begin(); it != _animations.end(); ++it)
 		delete it->_value;
+
+	for (Common::HashMap<Common::String, Graphics::Surface *>::iterator it = _papers.begin(); it != _papers.end(); ++it) {
+		it->_value->free();
+		delete it->_value;
+	}
 }
 
 bool Toolkit::load() {
@@ -425,9 +430,6 @@ void Toolkit::drawBox(Graphics::Surface &dest, const Common::Rect &box, uint sty
 }
 
 void Toolkit::drawWallpaper(Graphics::Surface &dest, const Common::Rect &area, const Paper &paper, byte color) const {
-	static const int kPaperLeft = -16;
-	static const int kPaperTop = -23;
-
 	// What is below the board is covered on its own.
 	static const int kBoardBottom = 377;
 
@@ -455,6 +457,22 @@ void Toolkit::drawWallpaper(Graphics::Surface &dest, const Common::Rect &area, c
 
 	cover(kPaperTop, shown.top, MIN<int>(shown.bottom, kBoardBottom));
 	cover(kBoardBottom + 1 - picture->h, MAX<int>(shown.top, kBoardBottom), shown.bottom);
+}
+
+const Graphics::Surface *Toolkit::paperTile(const Paper &paper, byte color) {
+	const Common::String name = Common::String::format("%s:%u:%u", paper.file, paper.picture, color);
+	const Graphics::Surface *const picture = _renderer.picture(paper.file, paper.picture);
+
+	if (!_papers.contains(name) && picture && picture->w && picture->h) {
+		Graphics::Surface *const tile = new Graphics::Surface();
+
+		tile->create(picture->w, picture->h, picture->format);
+		tile->fillRect(Common::Rect(tile->w, tile->h), color);
+		_renderer.blit(*tile, *picture, 0, 0);
+		_papers[name] = tile;
+	}
+
+	return _papers.getValOrDefault(name, nullptr);
 }
 
 void Toolkit::dim(Graphics::Surface &dest, const Common::Rect &area) const {

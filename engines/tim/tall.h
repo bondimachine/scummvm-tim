@@ -76,6 +76,33 @@ public:
 	void addRow(const Common::Array<Common::Rect> &pieces, const Common::Rect &room);
 	void addRow(const Common::Array<Common::Rect> &pieces, const Common::Array<Common::Rect> &targets, const Common::Rect &room);
 
+	/** What there is over a round button. */
+	enum Sign {
+		kSignNone,
+		kSignLeft,  ///< one that leans to the left
+		kSignRight,
+		kSignMiddle ///< one that hardly leans
+	};
+
+	/** Have what is round, with or without a sign over it, go without its corners. */
+	void setRound(const Common::Rect &target, Sign sign = kSignNone);
+
+	/** Have what is at the edges of a piece, in some of these colours, become the first of them. */
+	void setBare(const Common::Rect &target, const byte *colors, uint count);
+
+	/** For the next picture, put a tray with an edge there, for what is added after it. */
+	void addTray(const Common::Rect &to, uint32 fill, uint32 light, uint32 dark);
+
+	/**
+	 * For the next picture, have this behind everything. It is to stay, and
+	 * what is in it too. One of them is where that is on the wide screen.
+	 */
+	void setBackdrop(const Graphics::Surface *tile, int x = 0, int y = 0) {
+		_nextBackdrop = tile;
+		_nextOrigin = Common::Point(x, y);
+	}
+	bool hasBackdrop() const { return _nextBackdrop != nullptr; }
+
 	/** What is above has taken up this much, with the bar to move the board. */
 	int below() const { return _below; }
 
@@ -103,13 +130,25 @@ private:
 		Common::Rect to;
 		Common::Rect target; ///< what it is that is pressed on the wide screen
 		const Graphics::Surface *picture; ///< or null, if it is from the screen
+		bool round;
+		Sign sign;
+		Common::Array<byte> bare;
 
-		Piece() : picture(nullptr) {}
-		Piece(const Common::Rect &f, const Common::Rect &t, const Common::Rect &g) : from(f), to(t), target(g), picture(nullptr) {}
+		Piece() : picture(nullptr), round(false), sign(kSignNone) {}
+		Piece(const Common::Rect &f, const Common::Rect &t, const Common::Rect &g) : from(f), to(t), target(g), picture(nullptr), round(false), sign(kSignNone) {}
+	};
+
+	struct Tray {
+		Common::Rect to;
+		uint32 fill;
+		uint32 light;
+		uint32 dark;
 	};
 
 	void resize(int width, int height, int density);
-	void draw(const Graphics::Surface &source, const Common::Rect &from, const Common::Rect &to);
+	void draw(const Graphics::Surface &source, const Common::Rect &from, const Common::Rect &to, int circle = 0, Sign sign = kSignNone);
+	void drawBackdrop();
+	void drawTray(const Tray &tray);
 	bool find(const Common::Point &at, bool nearest, Common::Point &found) const;
 	Common::Rect bar() const;
 	bool isPart() const { return _from.width() < _board.width() || _from.height() < _board.height(); }
@@ -126,9 +165,15 @@ private:
 	int _height;
 	int _density; ///< how many pixels there are on the screen for each of those
 	Graphics::Surface _picture;
+	Graphics::Surface _behind; ///< the backdrop, over all of the screen
+	const Graphics::Surface *_backdrop;
+	Common::Point _origin;
 
 	/** What was asked for the next picture. */
 	Common::Array<Piece> _next;
+	Common::Array<Tray> _nextTrays;
+	const Graphics::Surface *_nextBackdrop;
+	Common::Point _nextOrigin;
 	Common::Rect _nextArea;
 	Common::Rect _nextBoard;
 	int _nextFixed;

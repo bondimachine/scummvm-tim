@@ -124,6 +124,13 @@ public:
 	/** Cover an area with paper, which is where it would be if it went over the whole screen. */
 	void drawWallpaper(Graphics::Surface &dest, const Common::Rect &area, const Paper &paper, byte color) const;
 
+	/** One of the pictures of that paper, with what is behind it. */
+	const Graphics::Surface *paperTile(const Paper &paper, byte color);
+
+	/** Where one of them is on the screen. */
+	static const int kPaperLeft = -16;
+	static const int kPaperTop = -23;
+
 	/** Black out every other point, as is done to what is behind a question. */
 	void dim(Graphics::Surface &dest, const Common::Rect &area) const;
 
@@ -138,6 +145,7 @@ private:
 	Common::HashMap<uint, Common::StringArray> _messages;
 	Common::HashMap<Common::String, Common::StringArray> _texts;
 	Common::HashMap<Common::String, Animation *> _animations;
+	Common::HashMap<Common::String, Graphics::Surface *> _papers;
 	Common::String _nothing;
 	Touch _touch;
 };
@@ -261,6 +269,9 @@ public:
 		_paper = paper;
 		_paperColor = color;
 	}
+
+	/** One of the pictures of the paper, with what is behind it. */
+	const Graphics::Surface *paperTile() { return _toolkit.paperTile(_paper, _paperColor); }
 
 	/** The box that everything is in, which is that of the item at the back. */
 	Common::Rect bounds() const { return _items.empty() ? Common::Rect() : _items.back().box; }

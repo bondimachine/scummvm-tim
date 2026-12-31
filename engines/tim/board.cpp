@@ -361,6 +361,8 @@ void BoardScreen::layOutTall(bool running) {
 	static const uint16 kButtons[] = {kBinPlay, kBinPanel, kBinPuzzle, kBinWorkshop, kBinTwoPlayers, kBinEndTurn, kBinTour,
 									  kBinBuilder, kBinShowScenery, kBinHideScenery};
 	static const int kButtonsHeight = 39;
+	static const byte kTrayColor = 11, kTrayLight = 14, kTrayDark = 0;
+	static const byte kBare[] = {6, 14, 15};
 
 	_engine.setCarrying(!running && (!_hands.isEmpty() || _heldHint >= 0));
 
@@ -403,6 +405,8 @@ void BoardScreen::layOutTall(bool running) {
 
 	// What comes after them stays where it is when there are less of them.
 	y = MAX(y, parts + kPartRows * kPartHeight) + kGap;
+	tall.addTray(Common::Rect(2, parts - 4, TallScreen::kWidth - 2, y - 2), kTrayColor, kTrayLight, kTrayDark);
+	y += kGap;
 
 	if (_mode == kModeTwoPlayers) {
 		const Common::Rect scores(0, LaterEngine::kGoalTop, TallScreen::kWidth, LaterEngine::kScreenHeight);
@@ -424,6 +428,7 @@ void BoardScreen::layOutTall(bool running) {
 			continue;
 
 		tall.add(item->box, x, y + (kButtonsHeight - item->box.height()) / 2);
+		tall.setBare(item->box, kBare, ARRAYSIZE(kBare));
 		x += item->box.width() + 2;
 	}
 
@@ -435,6 +440,7 @@ void BoardScreen::layOutTall(bool running) {
 
 		box.extend(next->box);
 		tall.add(box, TallScreen::kWidth - box.width() - kMargin, y + (kButtonsHeight - box.height()) / 2);
+		tall.setBare(box, kBare, ARRAYSIZE(kBare));
 	}
 }
 
@@ -498,12 +504,17 @@ void BoardScreen::layOutLatestTall(bool running) {
 						Common::Rect(0, y, TallScreen::kWidth, y + kRowHeight));
 		}
 	} else if (const InterfaceItem *const list = _binUi.named("PARTSBIN")) {
+		static const int kTrayEdge = 4;
 		const int half = kRowCells / kPartRows * rowPitch(list->box);
+		const Graphics::PixelFormat &format = _engine.screen().format;
+
+		tall.addTray(Common::Rect(0, parts - 4, half + 2 * kTrayEdge, parts + kPartRows * kRowHeight + 4), format.RGBToColor(0, 228, 255),
+					 format.RGBToColor(255, 214, 0), format.RGBToColor(120, 92, 0));
 
 		for (int i = 0; i < kPartRows; i++) {
 			const int x = list->box.left + i * half;
 
-			tall.add(Common::Rect(x, list->box.top, x + half, list->box.top + kRowHeight), 0, parts + i * kRowHeight);
+			tall.add(Common::Rect(x, list->box.top, x + half, list->box.top + kRowHeight), kTrayEdge, parts + i * kRowHeight);
 		}
 
 		// The buttons for the others are small, so make them larger.
@@ -511,11 +522,14 @@ void BoardScreen::layOutLatestTall(bool running) {
 
 		for (uint i = 0; i < ARRAYSIZE(kArrows); i++) {
 			const InterfaceItem *const item = find(kArrows[i]);
-			const int x = half + (TallScreen::kWidth - half - kArrow) / 2;
+			const int taken = half + 2 * kTrayEdge;
+			const int x = taken + (TallScreen::kWidth - taken - kArrow) / 2;
 			const int y = parts + (int)i * kRowHeight + (kRowHeight - kArrow) / 2;
 
-			if (item)
+			if (item) {
 				tall.add(item->box, Common::Rect(x, y, x + kArrow, y + kArrow), item->box);
+				tall.setRound(item->box);
+			}
 		}
 	}
 
@@ -550,6 +564,9 @@ void BoardScreen::layOutLatestTall(bool running) {
 
 	row(kButtons, ARRAYSIZE(kButtons), 0, 32);
 	row(kLast, ARRAYSIZE(kLast), TallScreen::kCorner, 48);
+
+	if (const InterfaceItem *const start = find(kBinPlay, running))
+		tall.setRound(start->box);
 }
 
 /** What the puzzle is about, in lines that are not as wide. Where the room below it starts. */
@@ -592,7 +609,8 @@ int BoardScreen::addTallGoal(const Common::String &text, bool cursor, int y, int
 	} else {
 		target.bottom = kTop + height;
 		_tallGoal.fillRect(Common::Rect(width, height), 15);
-		_tallGoal.frameRect(Common::Rect(width, height), 6);
+		_tallGoal.frameRect(Common::Rect(width, height), 0);
+		_tallGoal.frameRect(Common::Rect(1, 1, width - 1, height - 1), 14);
 	}
 
 	_toolkit.drawText(_tallGoal, text, Common::Rect(kMargin, 0, width - kMargin, height), style);

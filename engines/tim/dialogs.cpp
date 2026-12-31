@@ -99,6 +99,10 @@ Common::Rect LaterDialog::shownArea() const {
 
 void LaterDialog::layOutTall() {
 	_engine.tall().showArea(shownArea());
+
+	// There is more of the paper all around.
+	if (!_toolkit.isLatest())
+		_engine.tall().setBackdrop(_ui.paperTile(), Toolkit::kPaperLeft, Toolkit::kPaperTop);
 }
 
 void LaterDialog::showTall(const Common::Rect &middle, const uint16 *buttons, uint count, int above, const uint16 *others, uint otherCount) {
@@ -133,6 +137,10 @@ void LaterDialog::showTall(const Common::Rect &middle, const uint16 *buttons, ui
 		const int y = tall.below() + kGap;
 
 		tall.addRow(boxes, targets, Common::Rect(left, y, width, y + highest));
+
+		// Those with a sign over them are round. The way back is always the first.
+		for (uint i = 0; more && i < targets.size(); i++)
+			tall.setRound(targets[i], i ? TallScreen::kSignRight : TallScreen::kSignLeft);
 	};
 
 	tall.showPieces(width);
@@ -961,6 +969,13 @@ protected:
 		static const uint16 kParts[] = {kSound, kMusic, kGraphics};
 
 		showTall(Common::Rect(165, 4, 655, 388), kBelow, ARRAYSIZE(kBelow), 42, kParts, ARRAYSIZE(kParts));
+
+		// Here the sign over the first hardly leans, and the second has none.
+		if (const InterfaceItem *const back = _ui.item(kBack))
+			_engine.tall().setRound(back->box, TallScreen::kSignMiddle);
+
+		if (const InterfaceItem *const apply = _ui.item(kApply))
+			_engine.tall().setRound(apply->box);
 	}
 
 	void read(const char *file, Common::Array<Tune> &tunes) {

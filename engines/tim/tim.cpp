@@ -906,6 +906,10 @@ void TimEngine::redraw() {
 		}
 
 		_panels->boardFrame();
+
+		if (_tall.isTall())
+			_panels->woodenCorners();
+
 		drawPartsBin();
 		drawScores();
 

@@ -280,6 +280,7 @@ private:
 	Renderer *_renderer;
 	Toolkit *_toolkit;
 	TallScreen *_tall;
+	Graphics::Surface _tallPanel; ///< what goes behind it all when it is upright
 	bool _carrying;
 	Kinds _kinds;
 	Graphics::Palette _palette;

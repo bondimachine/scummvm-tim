@@ -52,12 +52,13 @@ static const float kNearest = 2.5f;
 static const float kAsItWas = 0.07f;
 
 TallScreen::TallScreen(Touch &touch, int width, int height, const Graphics::PixelFormat &format) : _touch(touch), _fullWidth(width), _fullHeight(height), _format(format),
-	_width(width), _height(height), _density(1), _nextFixed(0), _nextWidth(kWidth), _below(0), _zoom(1), _left(0), _top(0), _wasTall(false), _pinchTime(0),
+	_width(width), _height(height), _density(1), _nextBackdrop(nullptr), _backdrop(nullptr), _nextFixed(0), _nextWidth(kWidth), _below(0), _zoom(1), _left(0), _top(0), _wasTall(false), _pinchTime(0),
 	_lastTime(0), _down(false), _sliding(false) {
 }
 
 TallScreen::~TallScreen() {
 	_picture.free();
+	_behind.free();
 }
 
 bool TallScreen::isTall() const {
@@ -205,7 +206,158 @@ Common::Rect TallScreen::bar() const {
 						_view.bottom + (kBarRoom + kBarHeight) / 2);
 }
 
-void TallScreen::draw(const Graphics::Surface &source, const Common::Rect &from, const Common::Rect &to) {
+void TallScreen::setRound(const Common::Rect &target, Sign sign) {
+	for (uint i = 0; i < _next.size(); i++) {
+		if (_next[i].target == target) {
+			_next[i].round = true;
+			_next[i].sign = sign;
+		}
+	}
+}
+
+void TallScreen::setBare(const Common::Rect &target, const byte *colors, uint count) {
+	for (uint i = 0; i < _next.size(); i++) {
+		if (_next[i].target == target)
+			_next[i].bare = Common::Array<byte>(colors, count);
+	}
+}
+
+/** Go from the edges of a picture as far as there is nothing but some colours, and make that the first of them. */
+static void makeBare(Graphics::Surface &picture, const Common::Array<byte> &colors) {
+	Common::Array<bool> seen;
+	Common::Array<Common::Point> left;
+	const auto look = [&](int x, int y) {
+		if (x < 0 || y < 0 || x >= picture.w || y >= picture.h || seen[y * picture.w + x])
+			return;
+
+		seen[y * picture.w + x] = true;
+
+		if (Common::find(colors.begin(), colors.end(), *(const byte *)picture.getBasePtr(x, y)) != colors.end())
+			left.push_back(Common::Point(x, y));
+	};
+
+	seen.resize(picture.w * picture.h);
+
+	for (int x = 0; x < picture.w; x++) {
+		look(x, 0);
+		look(x, picture.h - 1);
+	}
+
+	for (int y = 0; y < picture.h; y++) {
+		look(0, y);
+		look(picture.w - 1, y);
+	}
+
+	while (!left.empty()) {
+		const Common::Point at = left.back();
+
+		left.pop_back();
+		*(byte *)picture.getBasePtr(at.x, at.y) = colors[0];
+		look(at.x - 1, at.y);
+		look(at.x + 1, at.y);
+		look(at.x, at.y - 1);
+		look(at.x, at.y + 1);
+	}
+
+	// What is left of the corners of the frame is only a few dots, which touch nothing
+	const uint kFewest = 12;
+
+	Common::fill(seen.begin(), seen.end(), false);
+
+	for (int y = 0; y < picture.h; y++) {
+		for (int x = 0; x < picture.w; x++) {
+			Common::Array<Common::Point> dots;
+			const auto join = [&](int atX, int atY) {
+				if (atX < 0 || atY < 0 || atX >= picture.w || atY >= picture.h || seen[atY * picture.w + atX] ||
+						*(const byte *)picture.getBasePtr(atX, atY) == colors[0])
+					return;
+
+				seen[atY * picture.w + atX] = true;
+				dots.push_back(Common::Point(atX, atY));
+			};
+
+			join(x, y);
+
+			for (uint i = 0; i < dots.size(); i++) {
+				const Common::Point at = dots[i];
+
+				for (int j = 0; j < 9; j++)
+					join(at.x + j % 3 - 1, at.y + j / 3 - 1);
+			}
+
+			if (dots.size() < kFewest) {
+				for (const Common::Point &dot : dots)
+					*(byte *)picture.getBasePtr(dot.x, dot.y) = colors[0];
+			}
+		}
+	}
+}
+
+void TallScreen::addTray(const Common::Rect &to, uint32 fill, uint32 light, uint32 dark) {
+	Tray tray;
+
+	tray.to = to;
+	tray.fill = fill;
+	tray.light = light;
+	tray.dark = dark;
+	_nextTrays.push_back(tray);
+}
+
+void TallScreen::drawTray(const Tray &tray) {
+	Common::Rect box(tray.to.left * _density, tray.to.top * _density, tray.to.right * _density, tray.to.bottom * _density);
+	const uint32 edges[] = {tray.dark, tray.light, tray.light, tray.dark};
+
+	for (int i = 0; i < (int)ARRAYSIZE(edges) * _density / 2; i++) {
+		_picture.frameRect(box, edges[i * 2 / _density]);
+		box.grow(-1);
+	}
+
+	_picture.fillRect(box, tray.fill);
+}
+
+void TallScreen::drawBackdrop() {
+	const Graphics::Surface *const tile = _nextBackdrop;
+
+	if (!tile || !tile->w || !tile->h) {
+		_backdrop = nullptr;
+		_picture.fillRect(Common::Rect(_picture.w, _picture.h), _format.bytesPerPixel == 1 ? 0 : _format.RGBToColor(0, 0, 0));
+		return;
+	}
+
+	if (tile != _backdrop || _nextOrigin != _origin || _behind.w != _picture.w || _behind.h != _picture.h) {
+		_behind.free();
+		_behind.create(_picture.w, _picture.h, _picture.format);
+		_backdrop = tile;
+		_origin = _nextOrigin;
+
+		// Where the first of them is, or would be.
+		const int right = 2 * tile->w - (_origin.x % (2 * tile->w) + 2 * tile->w) % (2 * tile->w);
+		const int below = 2 * tile->h - (_origin.y % (2 * tile->h) + 2 * tile->h) % (2 * tile->h);
+		const int bytes = _picture.format.bytesPerPixel;
+		const bool turned = bytes > 1;
+
+		for (int y = 0; y < _behind.h; y++) {
+			int down = (y / _density + below) % (2 * tile->h);
+
+			// What was not made to go on for ever is turned over each time.
+			if (down >= tile->h)
+				down = turned ? 2 * tile->h - 1 - down : down - tile->h;
+
+			for (int x = 0; x < _behind.w; x++) {
+				int across = (x / _density + right) % (2 * tile->w);
+
+				if (across >= tile->w)
+					across = turned ? 2 * tile->w - 1 - across : across - tile->w;
+
+				memcpy(_behind.getBasePtr(x, y), tile->getBasePtr(across, down), bytes);
+			}
+		}
+	}
+
+	_picture.copyRectToSurface(_behind, 0, 0, Common::Rect(_behind.w, _behind.h));
+}
+
+void TallScreen::draw(const Graphics::Surface &source, const Common::Rect &from, const Common::Rect &to, int circle, Sign sign) {
 	const Graphics::Surface area = source.getSubArea(from);
 	const Common::Rect all(to.left * _density, to.top * _density, to.right * _density, to.bottom * _density);
 	Common::Rect seen = all;
@@ -219,7 +371,53 @@ void TallScreen::draw(const Graphics::Surface &source, const Common::Rect &from,
 
 	part.translate(-all.left, -all.top);
 
-	if (area.w == all.width() && area.h == all.height()) {
+	if (circle) {
+		// There is a circle at the bottom. A sign over it is a part of a larger
+		// one, between two lines. All of it is told in halves of the button,
+		// from its middle.
+		struct SignShape {
+			float x, y, half;           // the circle that it is a part of
+			float leftAt, leftSlope;    // the lines: where they are in the middle of
+			float rightAt, rightSlope;  // the button, and how much they go out going up
+		};
+
+		static const SignShape kSigns[] = {
+			{0.066f, -0.44f, 1.27f, 0.0f, 1.04f, 0.09f, 0.70f},
+			{-0.008f, -0.49f, 1.20f, 0.0f, 0.665f, 0.07f, 1.03f},
+			{0.099f, -0.54f, 1.18f, 0.1f, 0.91f, 0.075f, 0.70f}
+		};
+
+		Graphics::Surface *const other = area.scale(all.width(), all.height(), _format.bytesPerPixel > 1);
+		const float down = circle * _density / 2.0f;
+		// With a sign that is wider than the button it is at the left
+		const float across = sign == kSignNone ? all.width() / 2.0f : down;
+		const float middle = all.height() - down;
+
+		for (int y = part.top; y < part.bottom; y++) {
+			for (int x = part.left; x < part.right; x++) {
+				const float dx = (x + 0.5f - across) / across;
+				const float dy = (y + 0.5f - middle) / down;
+				const float far = dx * dx + dy * dy;
+
+				bool inside = far <= (sign == kSignNone ? 1.0f : 0.96f);
+
+				if (!inside && sign != kSignNone && dy < 0) {
+					const SignShape &shape = kSigns[sign - kSignLeft];
+					const float fromX = dx - shape.x;
+					const float fromY = dy - shape.y;
+
+					inside = fromX * fromX + fromY * fromY <= shape.half * shape.half &&
+						dx >= shape.leftAt + shape.leftSlope * dy && dx <= shape.rightAt - shape.rightSlope * dy;
+				}
+
+				if (inside)
+					memcpy(_picture.getBasePtr(x + all.left, y + all.top), other->getBasePtr(x, y), _format.bytesPerPixel);
+			}
+		}
+
+		other->free();
+		delete other;
+	} else if (area.w == all.width() && area.h == all.height()) {
 		_picture.copyRectToSurface(area, seen.left, seen.top, part);
 	} else {
 		// When each pixel only becomes a few of them there is nothing to smooth.
@@ -240,7 +438,7 @@ void TallScreen::show(const Graphics::Surface &screen, uint32 dark, uint32 light
 			_picture.create(_width * _density, _height * _density, screen.format);
 		}
 
-		_picture.fillRect(Common::Rect(_picture.w, _picture.h), _format.bytesPerPixel == 1 ? 0 : _format.RGBToColor(0, 0, 0));
+		drawBackdrop();
 	};
 
 	_pieces.clear();
@@ -315,10 +513,13 @@ void TallScreen::show(const Graphics::Surface &screen, uint32 dark, uint32 light
 				_pieces.push_back(_next[i]);
 				_pieces.back().to.translate(left, top);
 			}
+
+			for (uint i = 0; i < _nextTrays.size(); i++)
+				_nextTrays[i].to.translate(left, top);
 		} else {
 			Common::Rect area = _nextArea.isEmpty() ? Common::Rect(_fullWidth, _fullHeight) : _nextArea;
 
-			if (!_nextArea.isEmpty())
+			if (!_nextArea.isEmpty() && !_nextBackdrop)
 				area.grow(kMargin);
 
 			area.clip(Common::Rect(_fullWidth, _fullHeight));
@@ -334,6 +535,7 @@ void TallScreen::show(const Graphics::Surface &screen, uint32 dark, uint32 light
 			const Common::Rect from(x, y, x + wide, y + high);
 
 			_pieces.push_back(Piece(from, Common::Rect(left, top, left + wide, top + high), from));
+			_nextOrigin += Common::Point(left - x, top - y);
 		}
 
 		clear();
@@ -341,8 +543,24 @@ void TallScreen::show(const Graphics::Surface &screen, uint32 dark, uint32 light
 		if (!_board.isEmpty())
 			draw(screen, _from, _to);
 
-		for (uint i = 0; i < _pieces.size(); i++)
-			draw(_pieces[i].picture ? *_pieces[i].picture : screen, _pieces[i].from, _pieces[i].to);
+		for (uint i = 0; i < _nextTrays.size(); i++)
+			drawTray(_nextTrays[i]);
+
+		for (uint i = 0; i < _pieces.size(); i++) {
+			const Piece &piece = _pieces[i];
+			const int circle = piece.round ? piece.to.height() * piece.target.height() / piece.from.height() : 0;
+
+			if (piece.bare.empty()) {
+				draw(piece.picture ? *piece.picture : screen, piece.from, piece.to, circle, piece.sign);
+			} else {
+				Graphics::Surface bare;
+
+				bare.copyFrom(screen.getSubArea(piece.from));
+				makeBare(bare, piece.bare);
+				draw(bare, Common::Rect(bare.w, bare.h), piece.to);
+				bare.free();
+			}
+		}
 
 		if (!_board.isEmpty() && _from.width() < _board.width()) {
 			const Common::Rect all = bar();
@@ -359,6 +577,8 @@ void TallScreen::show(const Graphics::Surface &screen, uint32 dark, uint32 light
 	_touch.setAcross((int)(MIN(_width, _height) / (_board.isEmpty() ? 1 : zoom())));
 
 	_next.clear();
+	_nextTrays.clear();
+	_nextBackdrop = nullptr;
 	_nextArea = _nextBoard = Common::Rect();
 }
 

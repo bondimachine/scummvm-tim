@@ -904,6 +904,9 @@ void TimEngine::layOutTall() {
 		return;
 	}
 
+	if (_view != kViewIntro)
+		_tall.setBackdrop(_panels->wood());
+
 	if (_dialog.kind != kDialogNone) {
 		_tall.showArea(Common::Rect(160, 104, 408, 260));
 	} else if (_view == kViewPanel) {
@@ -949,6 +952,8 @@ void TimEngine::layOutTall() {
 
 		int y = _tall.below();
 
+		_tall.addTray(Common::Rect(2, y - 4, TallScreen::kWidth - 2, y + kBinRowHeight + 4), kColorBin, kColorYellow, kColorBrown);
+
 		for (uint row = 0; row < kBinRows; row++) {
 			const int top = kBinTop + row * kBinRowHeight;
 
@@ -966,8 +971,10 @@ void TimEngine::layOutTall() {
 		if (!_tallPanel.getPixels())
 			_tallPanel.create(kPanelButton, kPanelButton, _screen.format);
 
-		_tallPanel.fillRect(Common::Rect(kPanelButton, kPanelButton), kColorYellow);
+		_tallPanel.fillRect(Common::Rect(kPanelButton, kPanelButton), kColorBin);
 		_tallPanel.frameRect(Common::Rect(kPanelButton, kPanelButton), kColorBrown);
+		_tallPanel.frameRect(Common::Rect(1, 1, kPanelButton - 1, kPanelButton - 1), kColorYellow);
+		_tallPanel.frameRect(Common::Rect(2, 2, kPanelButton - 2, kPanelButton - 2), kColorYellow);
 
 		if (const Graphics::Surface *picture = _controlPanel->frame(kControlFreeform))
 			_renderer->blit(_tallPanel, *picture, (kPanelButton - picture->w) / 2, (kPanelButton - picture->h) / 2);
