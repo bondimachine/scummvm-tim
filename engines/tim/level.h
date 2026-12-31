@@ -219,6 +219,9 @@ bool isMovableType(uint16 type);
 /** Belts, ropes and cables, which join two parts instead of standing alone. */
 bool isLinkType(uint16 type);
 
+/** What a part of this type has in flags3 to begin with. */
+uint16 usualFlags3(uint16 type);
+
 /** One part placed on the board or waiting in the parts bin. */
 struct Part {
 	uint16 type;
@@ -426,12 +429,15 @@ public:
 	/** Write a machine that The Incredible Machine 2 can read, with what it is meant to do. */
 	void saveLater(Common::WriteStream &stream, const Common::Array<Part> &parts, const Kinds &kinds) const;
 
+	/** On a color of the board that is not from the palette. */
+	static const uint32 kMixedColor = 0x10000;
+
 	void setAirPressure(int16 airPressure) { _airPressure = airPressure; }
 	void setGravity(int16 gravity) { _gravity = gravity; }
 	void setMusic(uint16 music) { _music = music; }
 	void setGoal(const Common::String &goal) { _goal = goal; }
 	void setTitle(const Common::String &title) { _title = title; }
-	void setBackgroundColor(byte color) { _backgroundColor = color; }
+	void setBackgroundColor(uint32 color) { _backgroundColor = color; }
 	void setGoalHold(uint16 steps) { _goalHold = steps; }
 	void setOrigin(int16 x, int16 y) {
 		_originX = x;
@@ -456,8 +462,11 @@ public:
 	int16 gravity() const { return _gravity; }
 	uint16 music() const { return _music; }
 
-	/** What is behind everything, where a puzzle has its own. */
-	byte backgroundColor() const { return _backgroundColor; }
+	/**
+	 * What is behind everything, where a puzzle has its own: one of the palette,
+	 * or with kMixedColor, five bits each of red, green and blue.
+	 */
+	uint32 backgroundColor() const { return _backgroundColor; }
 
 	/**
 	 * Where the playfield starts on screen. Part positions are stored
@@ -484,7 +493,7 @@ private:
 	int16 _originX;
 	int16 _originY;
 	uint16 _music;
-	byte _backgroundColor;
+	uint32 _backgroundColor;
 	bool _ownBin;
 	Common::Array<Part> _parts;
 	Common::Array<LevelGoal> _goals;

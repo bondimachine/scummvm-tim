@@ -187,6 +187,15 @@ uint TimEngine::puzzle() const {
 	return _freeform || _levelNames.empty() ? 0 : atoi(_levelNames[_levelIndex].c_str() + 1);
 }
 
+/** The puzzles of the whole game that want the same as each of the demo. */
+static const uint16 kPuzzlesOfDemo[] = {2, 20, 21, 22, 1, kMiceOfDemo, 30, 79};
+
+uint TimEngine::goalPuzzle() const {
+	const uint number = puzzle();
+
+	return _demo && number && number <= ARRAYSIZE(kPuzzlesOfDemo) ? kPuzzlesOfDemo[number - 1] : number;
+}
+
 void TimEngine::unlock(uint puzzle) {
 	if (puzzle <= _unlocked)
 		return;
@@ -244,6 +253,8 @@ void TimEngine::askToReplay() {
 	if (_levelIndex + 1 < _levelNames.size()) {
 		ask(kAskReplay, "REPLAY SOLUTION", "Do you want to advance to the next puzzle or replay your "
 			"solution to this puzzle?", "REPLAY", "ADVANCE");
+	} else if (_demo) {
+		ask(kAskReplay, "SOLVED ALL PUZZLES", "You have completed all puzzles in this demo.", "REPLAY", "ADVANCE");
 	} else {
 		ask(kAskReplay, "SOLVED ALL PUZZLES", "Wow!!  INCREDIBLE Job!!!  You have solved all of the "
 			"puzzles!!  Advance will take you to freeform mode.", "REPLAY", "ADVANCE");
@@ -297,6 +308,9 @@ void TimEngine::answer(bool first) {
 		} else if (_levelIndex + 1 < _levelNames.size()) {
 			showLevel(_levelIndex + 1);
 			openPanel();
+		} else if (_demo) {
+			showLevel(_levelIndex);
+			openSelect();
 		} else {
 			enterFreeform();
 		}
@@ -509,6 +523,12 @@ void TimEngine::pressButton(Button button) {
 		break;
 
 	case kButtonFreeform:
+		if (_demo) {
+			tell("FREEFORM NOT ACTIVE", "Freeform mode is only available in the full game version of "
+				 "'The Incredible Machine'.");
+			break;
+		}
+
 		ask(kAskFreeform, kFreeformTitle, "Are you sure you want to enter freeform mode?");
 		break;
 

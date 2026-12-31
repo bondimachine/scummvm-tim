@@ -34,6 +34,7 @@ static const PlainGameDescriptor timGames[] = {
 	{"tim2", "The Incredible Machine 2"},
 	{"tim3", "The Incredible Machine 3"},
 	{"contraptions", "Return of the Incredible Machine: Contraptions"},
+	{"evenmore", "The Incredible Machine: Even More Contraptions"},
 	{nullptr, nullptr}
 };
 
@@ -60,6 +61,20 @@ static const TimGameDescription gameDescriptions[] = {
 			Common::EN_ANY,
 			Common::kPlatformDOS,
 			ADGF_UNSTABLE,
+			GUIO0()
+		},
+		GID_TIM
+	},
+
+	{
+		{
+			"tim",
+			"Demo",
+			AD_ENTRY2s("RESOURCE.MAP", "47dded00962a97f21badccc224000ddb", 381,
+					   "RESOURCE.001", "6cd250520f9739fe1ba803fe38fe1c49", 295501),
+			Common::EN_ANY,
+			Common::kPlatformDOS,
+			ADGF_DEMO | ADGF_UNSTABLE,
 			GUIO0()
 		},
 		GID_TIM
@@ -109,13 +124,70 @@ static const TimGameDescription gameDescriptions[] = {
 
 	{
 		{
+			"tim3",
+			"Demo",
+			AD_ENTRY2s("RESOURCE.MAP", "f065a40eff17509611d0c072aadf6096", 10636,
+					   "RESOURCE.001", "287bebdc9671e52bc6180d30c4428979", 7565415),
+			Common::EN_ANY,
+			Common::kPlatformWindows,
+			ADGF_DEMO | ADGF_UNSTABLE,
+			GUIO0()
+		},
+		GID_TIM3
+	},
+
+	{
+		{
 			"contraptions",
-			"Some of its screens are missing",
+			nullptr,
 			AD_ENTRY2s("Levels.tbv", "8ef6f07f937837b2fe0296ea4553b9df", 653933,
 					   "Parts.tbv", "06570b3643b962048ebbef8f7b6bd276", 11106854),
 			Common::EN_ANY,
 			Common::kPlatformWindows,
 			ADGF_UNSTABLE,
+			GUIO0()
+		},
+		GID_CONTRAPTIONS
+	},
+
+	{
+		{
+			"evenmore",
+			nullptr,
+			AD_ENTRY2s("Levels.tbv", "08d74b78ce64f3a977a5e134a65fb5d4", 1113137,
+					   "Parts.tbv", "1d375de5966db6a1872672126297d1dd", 11106455),
+			Common::EN_ANY,
+			Common::kPlatformWindows,
+			ADGF_UNSTABLE,
+			GUIO0()
+		},
+		GID_CONTRAPTIONS
+	},
+
+	{
+		{
+			"evenmore",
+			"Demo",
+			AD_ENTRY2s("EvenMore Demo.tbv", "9a7573b41c8a15ce40eacc0d1aa75949", 16652432,
+					   "EvenMore Demo Voice.tbv", "689b5932fd8820b7845a430573a0fd00", 7662291),
+			Common::EN_ANY,
+			Common::kPlatformWindows,
+			ADGF_DEMO | ADGF_UNSTABLE,
+			GUIO0()
+		},
+		GID_CONTRAPTIONS
+	},
+
+	// As it was given away, inside of its installer.
+	{
+		{
+			"evenmore",
+			"Demo",
+			AD_ENTRY2s("data1.hdr", "cd17df691a0c5fbf6e9d1d400b73520f", 12365,
+					   "data2.cab", "641bd0175996ae496b85c495cf79bd1c", 18079334),
+			Common::EN_ANY,
+			Common::kPlatformWindows,
+			ADGF_DEMO | ADGF_UNSTABLE,
 			GUIO0()
 		},
 		GID_CONTRAPTIONS
@@ -141,7 +213,20 @@ static TimGameDescription g_fallbackDesc = {
 static TimGameDescription g_fallbackDescContraptions = {
 	{
 		"contraptions",
-		"Some of its screens are missing",
+		nullptr,
+		AD_ENTRY1(nullptr, nullptr),
+		Common::UNK_LANG,
+		Common::kPlatformWindows,
+		ADGF_UNSTABLE,
+		GUIO0()
+	},
+	GID_CONTRAPTIONS
+};
+
+static TimGameDescription g_fallbackDescEvenMore = {
+	{
+		"evenmore",
+		nullptr,
 		AD_ENTRY1(nullptr, nullptr),
 		Common::UNK_LANG,
 		Common::kPlatformWindows,
@@ -245,9 +330,10 @@ static bool listArchive(const Common::FSNode &mapNode, const Common::FSList &fsl
 
 } // End of namespace Tim
 
-/** Where the files are on the disc of Contraptions. */
+/** Where the files are on the discs of Contraptions, and in what folder on that of the second one. */
 static const char *const directoryGlobs[] = {
 	"Files",
+	"Contraptions",
 	nullptr
 };
 
@@ -255,7 +341,7 @@ class TimMetaEngineDetection : public AdvancedMetaEngineDetection<Tim::TimGameDe
 public:
 	TimMetaEngineDetection() : AdvancedMetaEngineDetection(Tim::gameDescriptions, timGames) {
 		_directoryGlobs = directoryGlobs;
-		_maxScanDepth = 2;
+		_maxScanDepth = 3;
 	}
 
 	const char *getName() const override {
@@ -293,7 +379,7 @@ ADDetectedGame TimMetaEngineDetection::fallbackDetect(const FileMap &allFiles, c
 
 	if (!haveMap) {
 		if (allFiles.contains("System.tbv") && allFiles.contains("Levels.tbv") && allFiles.contains("Parts.tbv"))
-			return ADDetectedGame(&Tim::g_fallbackDescContraptions.desc);
+			return ADDetectedGame(allFiles.contains("EvenMore.exe") ? &Tim::g_fallbackDescEvenMore.desc : &Tim::g_fallbackDescContraptions.desc);
 
 		return ADDetectedGame();
 	}

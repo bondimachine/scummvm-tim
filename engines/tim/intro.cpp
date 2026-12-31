@@ -39,10 +39,17 @@ namespace Tim {
 
 /** The first rows of the maker's picture, which are black, do not show. */
 static const int kMakerTop = 24;
+static const int kTitleTop = 12;
 
 /** The machines take less than the whole height of the screen. */
 static const int kSceneHeight = 400;
 static const int kSceneTop = (kScreenHeight - kSceneHeight) / 2;
+
+/** The demo has a sign that slides in instead, this much at every step, and then a picture. */
+static const int kSignSpeed = 2;
+static const int kSignWidth = 73;
+static const int kSignTop = 432;
+static const uint kSignSteps = 140;
 
 static const uint kTitleSteps = 272;
 static const uint kCreditsSteps = 338;
@@ -94,7 +101,7 @@ static const uint16 kSoundArrive = 19;
 static const uint kFullBrightness = 8;
 
 void TimEngine::setBrightness(uint brightness) {
-	const Graphics::Palette &full = _view == kViewIntro && _scene == kSceneMaker ? _makerPalette : _palette;
+	const Graphics::Palette &full = _view == kViewIntro && isPictureScene() ? _makerPalette : _palette;
 	Graphics::Palette palette(full.size());
 
 	for (uint i = 0; i < full.size(); i++) {
@@ -143,6 +150,22 @@ void TimEngine::startIntro() {
 		nextIntro();
 }
 
+bool TimEngine::showTitlePicture() {
+	Common::SeekableReadStream *const picture = _archive->createReadStreamForMember("TITLE.SCR");
+	Common::SeekableReadStream *const palette = _archive->createReadStreamForMember("TITLE.PAL");
+	int transparentColor;
+
+	_makerPicture.free();
+
+	const bool ok = picture && palette && loadScreen(*picture, _makerPicture)
+		&& loadPalette(*palette, _makerPalette, transparentColor);
+
+	delete picture;
+	delete palette;
+
+	return ok;
+}
+
 void TimEngine::endIntro() {
 	delete _sceneLevel;
 	delete _makerArt;
@@ -182,6 +205,15 @@ bool TimEngine::loadScene(const char *name) {
 void TimEngine::nextIntro() {
 	uint16 music = kTitleMusic;
 
+	if (_demo && _scene == kSceneMaker && showTitlePicture()) {
+		// This one stays until it is clicked away.
+		_scene = kScenePicture;
+		_sceneStep = 0;
+		startMusic(music);
+		setBrightness(0);
+		return;
+	}
+
 	if (_scene == kSceneTitle) {
 		// The credits have a tune of their own every time they come round.
 		if (!_creditsMusic)
@@ -208,7 +240,14 @@ void TimEngine::nextIntro() {
 }
 
 void TimEngine::stepIntro() {
-	const uint length = _scene == kSceneMaker ? kMakerSteps : _scene == kSceneTitle ? kTitleSteps : kCreditsSteps;
+	if (_scene == kScenePicture) {
+		if (_sceneStep < kFullBrightness)
+			setBrightness(++_sceneStep);
+
+		return;
+	}
+
+	const uint length = _scene == kSceneMaker ? (_demo ? kSignSteps : kMakerSteps) : _scene == kSceneTitle ? kTitleSteps : kCreditsSteps;
 
 	if (++_sceneStep >= length) {
 		nextIntro();
@@ -219,6 +258,9 @@ void TimEngine::stepIntro() {
 		setBrightness(_sceneStep);
 	else if (length - _sceneStep < kFullBrightness)
 		setBrightness(length - _sceneStep);
+
+	if (_scene == kSceneMaker && _demo)
+		return;
 
 	if (_scene == kSceneMaker) {
 		const uint moving = _sceneStep - kMakerWait;
@@ -244,11 +286,21 @@ void TimEngine::stepIntro() {
 void TimEngine::drawIntro() {
 	_screen.fillRect(Common::Rect(kScreenWidth, kScreenHeight), kColorBlack);
 
-	if (_scene == kSceneMaker) {
+	if (isPictureScene()) {
 		// The picture is a little taller than what the rest of the game needs.
-		const int over = kMakerTop;
+		const int over = _scene == kSceneMaker ? kMakerTop : kTitleTop;
 
 		_screen.copyRectToSurface(_makerPicture, 0, 0, Common::Rect(0, over, kScreenWidth, over + kScreenHeight));
+
+		if (_scene == kScenePicture)
+			return;
+
+		if (_demo) {
+			if (const Graphics::Surface *art = _makerArt->frame(0))
+				_renderer->blit(_screen, *art, kScreenWidth - MIN<int>(_sceneStep * kSignSpeed, kSignWidth), kSignTop - over);
+
+			return;
+		}
 
 		if (_sceneStep < kMakerWait)
 			return;

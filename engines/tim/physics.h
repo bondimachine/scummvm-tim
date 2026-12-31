@@ -46,7 +46,8 @@ struct RopeRun {
 enum Rules {
 	kRulesFirst,    ///< The Incredible Machine
 	kRulesEvenMore, ///< The Even More Incredible Machine
-	kRulesLater     ///< The Incredible Machine 2, and all since
+	kRulesLater,    ///< The Incredible Machine 2 and 3
+	kRulesNewest    ///< Contraptions, and all since
 };
 
 /**

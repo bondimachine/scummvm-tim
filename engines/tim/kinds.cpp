@@ -138,7 +138,7 @@ static const Traits kTraits[] = {
 };
 
 /** Which of those goes with each kind. */
-static const byte kTraitsOf[kKindCount] = {
+static const byte kTraitsOf[kLaterKindCount] = {
 	0, 1, 2, 3, 4, 5, 6, 7, 8, 0, 8, 9, 10, 11, 12, 13, 14, 9, 15, 16,
 	17, 18, 19, 20, 21, 14, 22, 23, 0, 19, 24, 25, 17, 26, 27, 14, 28, 14, 29, 30,
 	31, 17, 10, 0, 0, 16, 1, 32, 1, 33, 34, 21, 0, 35, 36, 13, 1, 37, 38, 0,
@@ -152,7 +152,7 @@ static const byte kTraitsOf[kKindCount] = {
 Kind::Kind() :
 		density(0), mass(kHeavy), bounce(0), friction(0), width(0), height(0),
 		leastWidth(0), leastHeight(0), mostWidth(0), mostHeight(0), solidWidth(0),
-		solidHeight(0), flags1(0), flags2(0), flags3(0), pull(0), top(0), shapesEachWay(0) {
+		solidHeight(0), flags1(0), flags2(0), flags3(0), pull(0), top(0), shapesEachWay(0), isThere(true) {
 }
 
 /** Work out which way the sides of an outline face. */
@@ -273,19 +273,23 @@ void Kind::addMirrored(uint16 type, bool horiz, bool vert) {
 bool Kinds::load(TimArchive &archive, bool wide) {
 	_wide = wide;
 
-	for (uint i = 0; i < kKindCount; i++) {
+	for (uint i = 0; i < kLaterKindCount; i++) {
 		const Traits &traits = kTraits[kTraitsOf[i]];
 		const Common::String name = Common::String::format("PART%d.PAR", i);
 		Common::SeekableReadStream *const stream = archive.createReadStreamForMember(Common::Path(name));
 		const bool loaded = stream && _kinds[i].load(*stream, wide);
 
+		// The demo of the last one has only those that it needs.
+		const bool leftOut = !stream && i && wide;
+
 		delete stream;
 
-		if (!loaded) {
+		if (!loaded && !leftOut) {
 			warning("Kinds: no use in %s", name.c_str());
 			return false;
 		}
 
+		_kinds[i].isThere = !leftOut;
 		_kinds[i].flags1 = traits.flags1;
 		_kinds[i].flags2 = traits.flags2;
 		_kinds[i].flags3 = traits.flags3;
@@ -311,11 +315,51 @@ bool Kinds::load(TimArchive &archive, bool wide) {
 		_kinds[i].shapesEachWay = _kinds[0x5b].shapesEachWay;
 	}
 
+	_count = kLaterKindCount;
+
+	for (uint i = kLaterKindCount; i < kKindCount; i++) {
+		if (loadScenery(archive, i))
+			_count = i + 1;
+	}
+
 	return true;
 }
 
+/** The scenery that Contraptions adds has pictures and nothing else. */
+bool Kinds::loadScenery(TimArchive &archive, uint16 type) {
+	static const uint16 kUsual = 141, kStretched = 121;
+	static const uint16 kThoseStretched[] = {203, 205, 271, 280};
+	static const int kSizeAt = 18;
+
+	Common::SeekableReadStream *const stream = archive.createReadStreamForMember(Common::Path(Common::String::format("PART%d.TBB", type)));
+
+	if (!stream) {
+		// There are numbers that nothing has.
+		_kinds[type] = _kinds[kUsual];
+		_kinds[type].isThere = false;
+		return false;
+	}
+
+	bool stretched = false;
+
+	for (uint i = 0; i < ARRAYSIZE(kThoseStretched); i++)
+		stretched |= type == kThoseStretched[i];
+
+	Kind &kind = _kinds[type];
+
+	kind = _kinds[stretched ? kStretched : kUsual];
+	stream->seek(kSizeAt);
+	kind.width = stream->readSint16LE();
+	kind.height = stream->readSint16LE();
+
+	const bool good = !stream->err() && !stream->eos();
+
+	delete stream;
+	return good;
+}
+
 void Kinds::loadFirst() {
-	for (uint i = 0; i < kKindCount; i++) {
+	for (uint i = 0; i < kLaterKindCount; i++) {
 		const Material &material = materialOf(i);
 
 		_kinds[i].density = material.density;
@@ -347,7 +391,7 @@ int Kinds::pullFor(int density, int gravity, int airPressure) {
 }
 
 void Kinds::setGravity(int gravity, int airPressure) {
-	for (uint i = 0; i < kKindCount; i++) {
+	for (uint i = 0; i < _count; i++) {
 		_kinds[i].pull = pullFor(_kinds[i].density, gravity, airPressure);
 		_kinds[i].top = kUsualTop - thicknessOf(airPressure);
 	}

@@ -270,7 +270,10 @@ void Simulation::build(Renderer &renderer, const Level &level, const Common::Arr
 	bodies.resize(parts.size());
 
 	renderer.setOrigin(_originX, _originY);
-	_ownKinds.setGravity(level.gravity(), level.airPressure());
+	// The usual air is 21 in the demo, and 67 from then on.
+	const bool demo = level.format() == kFormatTim1Demo;
+
+	_ownKinds.setGravity(level.gravity(), demo ? level.airPressure() * 67 / 21 : level.airPressure());
 
 	Common::Array<uint> standing;
 

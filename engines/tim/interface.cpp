@@ -30,6 +30,7 @@
 #include "tim/gfx.h"
 #include "tim/image.h"
 #include "tim/interface.h"
+#include "tim/level.h"
 #include "tim/resource.h"
 
 namespace Tim {
@@ -193,6 +194,10 @@ const Common::StringArray &Toolkit::lines(const Common::String &file) {
 					line += stream->readLine();
 				}
 
+				// Some of Contraptions have their quotes as in a program.
+				if (isLatest())
+					Common::replace(line, "\\\"", "\"");
+
 				found.push_back(line);
 			}
 		} else {
@@ -203,6 +208,16 @@ const Common::StringArray &Toolkit::lines(const Common::String &file) {
 	}
 
 	return _texts[file];
+}
+
+uint32 Toolkit::boardColor(const Graphics::Surface &dest, uint32 color) const {
+	static const uint32 kUsualOne = 3, kInItsPlace = 106;
+
+	if (color >= Level::kMixedColor)
+		return dest.format.RGBToColor((color >> 10 & 31) << 3, (color >> 5 & 31) << 3, (color & 31) << 3);
+
+	// Contraptions has another one instead of that which most have.
+	return _renderer.color(dest, color == kUsualOne && isLatest() ? kInItsPlace : color);
 }
 
 const Common::String &Toolkit::text(const Common::String &file, uint line) {
@@ -308,7 +323,8 @@ void Toolkit::breakText(const Common::String &text, int width, uint font, Common
 			word += text[at++];
 		}
 
-		if (!line.empty() && letters.getStringWidth(line + word) > width) {
+		// The last ones leave no line that is as wide as it could be.
+		if (!line.empty() && letters.getStringWidth(line + word) > (isLatest() ? width - 1 : width)) {
 			lines.push_back(line);
 			line.clear();
 
@@ -333,11 +349,28 @@ void Toolkit::breakText(const Common::String &text, int width, uint font, Common
 
 void Toolkit::drawText(Graphics::Surface &dest, const Common::String &text, const Common::Rect &box, TextStyle style) const {
 	const Common::String plain = plainText(text, style);
-	const uint32 color = _renderer.color(dest, style.color);
+	const uint32 color = style.ink < 0 ? _renderer.color(dest, style.color) : dest.format.RGBToColor(style.ink >> 16, style.ink >> 8, style.ink);
 	const GameFont &letters = font(style.font);
 	const int height = letters.getFontHeight();
 	Common::StringArray lines;
 	int widest = 0;
+
+	if (style.shadow != Common::Point()) {
+		TextStyle behind = style;
+		Common::Rect there = box;
+
+		behind.shadow = Common::Point();
+		behind.ink = 0xffffff;
+		behind.writing = false;
+		drawText(dest, text, there, behind);
+
+		// What is in front is what moves.
+		there.translate(-style.shadow.x, -style.shadow.y);
+		behind = style;
+		behind.shadow = Common::Point();
+		drawText(dest, text, there, behind);
+		return;
+	}
 
 	breakText(plain, box.width(), style.font, lines);
 
@@ -527,6 +560,8 @@ static const char *const kLatestFiles[][2] = {
 	{"INFO", "INFOPART.TBI"},
 	{"HELP", "PROFHOWTO.TBI"},
 	{"BINSOLVE", "PROFTYPESOLVED.TBI"},
+	{"INTRO", "PROFINTRO.TBI"},
+	{"BUTTONHELP", "PROFPLAYFIELDHELP.TBI"},
 	{"SOLVE", "SOLUTIONDIALOGMN.TBI"},
 	{"SOLVEMORE", "SOLUTIONDIALOGMA.TBI"},
 	{"SOLVESTAYS", "SOLUTIONDIALOGSN.TBI"},
@@ -539,7 +574,11 @@ static const char *const kLatestFiles[][2] = {
 	{"USERPREF", "PREFERENCES.TBI"},
 	{"PREFGRAPHICS", "PREFGRAPHICS.TBI"},
 	{"PREFSOUND", "PREFSOUND.TBI"},
-	{"PREFMUSIC", "PREFMUSIC.TBI"}
+	{"PREFMUSIC", "PREFMUSIC.TBI"},
+	{"DIPLOMASOLVED", "PROFSOLVED.TBI"},
+	{"DIPLOMANAME", "PROFGETNAME.TBI"},
+	{"DIPLOMA", "PROFCERT.TBI"},
+	{"DIPLOMABACK", "PROFCOMEBACK.TBI"}
 };
 
 /**
@@ -554,24 +593,30 @@ static const struct {
 } kLatestItems[] = {
 	{"MM_HELP", 0x3e88, nullptr}, {"MM_PLAY", 0x3e8a, nullptr}, {"MM_BUILD", 0x3e8b, nullptr},
 	{"MM_TWOPLAYER", 0x3e8c, nullptr}, {"MM_SIGNIN", 0x3e8e, nullptr}, {"MM_HOW", 0x3e8f, nullptr},
-	{"MM_EXIT", 0x3e90, nullptr}, {"MM_PREF", 0x3e92, nullptr},
+	{"MM_EXIT", 0x3e90, nullptr}, {"MM_PREF", 0x3e92, nullptr}, {"MM_PLAY_SOUND", kSayAgain, nullptr},
+	{"MM_SOUND", kSayAgain, nullptr}, {"MAIN_MENU_DIPLOMA", 0x3e93, nullptr}, {"MM_PUZZLE_SWAP", 0x3e94, nullptr},
 	{"CT_TYPE", 0x84d2, nullptr}, {"CT_TITLE", 0x84d3, nullptr}, {"CT_OK", 0x84d4, nullptr},
 	{"CS_RESTART", 0x426a, nullptr}, {"CS_NEXT", 0x426b, nullptr}, {"CS_REPLAY", 0x426c, nullptr},
+	{"CS_SHOW_SOLUTION", 0x426d, nullptr},
 	{"CC_LISTBOX", 0x32cc, nullptr}, {"CC_LOAD", 0x32df, nullptr}, {"CC_BACK", 0x32ca, nullptr},
-	{"CC_TYPE", 0x32e4, nullptr},
+	{"CC_TYPE", 0x32e4, nullptr}, {"CC_RED_BUTTON", 0x32e6, nullptr}, {"CC_TYPE_LIST", 0x32e7, nullptr},
 	{"LK_LOCK", 0x791c, nullptr}, {"LK_LOCK_ANIM", 0x791c, nullptr}, {"LK_UNLOCK", 0x791d, nullptr},
 	{"LK_UNLOCK_ANIM", 0x791d, nullptr}, {"LK_BACK", 0x791f, nullptr},
 	{"SL_SAVE", 0x36b5, nullptr}, {"SL_SAVE_ANIM", 0x36b5, nullptr}, {"SL_LOAD", 0x36b7, nullptr},
 	{"SL_LOAD_ANIM", 0x36b7, nullptr}, {"SL_BACK", 0x36b8, nullptr},
 	{"EN_BACK", 0x4657, nullptr}, {"EN_PICTURE", 0x465b, nullptr}, {"EN_PREV", 0x465c, nullptr}, {"EN_NEXT", 0x465d, nullptr},
-	{"HI_TEXT", 0x5273, nullptr}, {"HI_BACK", 0x5271, nullptr},
+	{"HI_TEXT", 0x5273, nullptr}, {"HI_BACK", 0x5271, nullptr}, {"HI_PUSHHERE", kSayAgain, nullptr},
 	{"HM_TEXT", 0x5273, nullptr}, {"HM_PLACEHINT", 0x5279, nullptr}, {"HM_DELETE", 0x5275, nullptr}, {"HM_BACK", 0x5276, nullptr},
 	{"HP_SHOWHINTS", 0x5279, nullptr}, {"HP_HIDEHINTS", 0x5274, nullptr}, {"HP_NEWHINT", 0x5278, nullptr}, {"HP_BACK", 0x5271, nullptr},
 	{"SI_LIST", 0x61aa, nullptr}, {"SI_ENTRY", 0x61ab, nullptr}, {"SI_NEXT", 0x61af, nullptr}, {"SI_BACK", 0x61b0, nullptr},
+	{"SI_RED_BUTTON", 0x61b3, nullptr}, {"DI_DELETE", 0x61b4, nullptr},
 	{"PI_TITLE", 0x55fb, nullptr}, {"PI_TEXT", 0x55fe, nullptr}, {"PI_PICTURE", 0x55fa, nullptr}, {"IP_OK", 0x55f5, nullptr},
-	{"PH_LIST", 0x5a43, "PROFHOWTO.TBI"}, {"PH_NEXT", 0x5a47, "PROFHOWTO.TBI"}, {"PH_BACK", 0x5a49, "PROFHOWTO.TBI"},
+	{"PI_TEXTBOX", kSpoken, nullptr}, {"PI_NEXT", 0x5703, nullptr}, {"PI_BACK", 0x5704, nullptr}, {"PI_DONE", 0x5705, nullptr},
+	{"PI_PLAYSOUND", kSayAgain, nullptr}, {"PI_PART_ICON", 0x5706, nullptr}, {"PH_PLAYSOUND", kSayAgain, nullptr},
+	{"PH_LIST", kSpoken, nullptr}, {"PH_NEXT", 0x5a47, "PROFHOWTO.TBI"}, {"PH_BACK", 0x5a49, "PROFHOWTO.TBI"},
 	{"PH_HELP", 0x5a48, "PROFHOWTO.TBI"},
-	{"PH_TEXTBOX", 0x7d07, "PROFTYPESOLVED.TBI"}, {"PH_NEXT", 0x7d08, "PROFTYPESOLVED.TBI"},
+	{"PH_TEXTBOX", kSpoken, nullptr}, {"PH_NEXT", 0x7d08, "PROFTYPESOLVED.TBI"},
+	{"PH_HELP", 0x5703, "PROFPLAYFIELDHELP.TBI"}, {"PH_BACK", 0x5704, "PROFPLAYFIELDHELP.TBI"},
 	{"PP_BALL_APPLY", 0x5dc4, nullptr}, {"PP_BALL_HELP", 0x5e0f, nullptr}, {"PP_BALL_NEXT", 0x5dc3, nullptr},
 	{"PP_BALL_PREV", 0x5dc2, nullptr}, {"PP_BALL_PICTURE", 0x5dc1, nullptr}, {"PP_PAINT_PICTURE", 0x5dc1, nullptr},
 	{"PP_PAINT_APPLY", 0x5dc4, nullptr}, {"PP_OTHERS_PICTURE", 0x5dc1, nullptr}, {"PP_OTHERS_APPLY", 0x5dc4, nullptr},
@@ -585,7 +630,26 @@ static const struct {
 	{"PG_TOOLTIPS_OFF", 0x7213, nullptr}, {"PG_INFO_ON", 0x7214, nullptr}, {"PG_INFO_OFF", 0x7215, nullptr},
 	{"PG_FULLSCREEN_ON", 0x7230, nullptr}, {"PG_FULLSCREEN_OFF", 0x7231, nullptr},
 	{"PS_ON", 0x7216, nullptr}, {"PS_OFF", 0x7217, nullptr}, {"PM_DIGITAL", 0x7218, nullptr}, {"PM_NONE", 0x7219, nullptr},
-	{"PS_PLAY_SOUND", 0x721a, nullptr}, {"PS_LIST", 0x721b, nullptr}, {"PM_LIST", 0x721c, nullptr}
+	{"PS_PLAY_SOUND", 0x721a, nullptr}, {"PS_LIST", 0x721b, nullptr}, {"PM_LIST", 0x721c, nullptr},
+	{"PS_PROFESSOR_ON", 0x7232, nullptr}, {"PS_PROFESSOR_MUFFLED", 0x7233, nullptr}, {"PS_PROFESSOR_OFF", 0x7234, nullptr},
+	{"PROF_SOLVED_LIST", kSpoken, nullptr}, {"PROF_SOLVED_BUTN", kSayAgain, nullptr}, {"PROF_SOLVED_NEXT", 0x5733, nullptr},
+	{"PROF_GETNAME_LIST", kSpoken, nullptr}, {"PROF_GETNAME_HORN_BUTN", kSayAgain, nullptr}, {"PROF_GETNAME_NEXT", 0x5733, nullptr},
+	{"PROF_GETNAME_EDIT_BOX", 0x5735, nullptr},
+	{"PROF_COMEBACK_LIST", kSpoken, nullptr}, {"PROF_COMEBACK_HORN_BUTN", kSayAgain, nullptr}, {"PROF_COMEBACK_NEXT_BUTN", 0x5733, nullptr},
+	{"PROF_COMEBACK_BACK", 0x5734, nullptr},
+	{"PROF_DLG_MAINMENU", 0x5736, nullptr}, {"PROF_DLG_PRINT", 0x5737, nullptr}, {"PROF_DLG_WEBLIST", 0x573a, nullptr}, {"PROF_DLG_TEXT", 0x5738, nullptr},
+	{"PROF_DIPLOMA_DATE", 0x5739, nullptr}
+};
+
+/** What has the same in white behind it, and how far to the left and down that is. */
+static const struct {
+	const char *name;
+	int16 left;
+	int16 down;
+} kLatestShadows[] = {
+	{"CC_LISTBOX", 2, 2}, {"CC_TITLE", 1, 2}, {"CC_TYPE_LABEL", 2, 2}, {"CC_TYPE_LIST", 3, 3},
+	{"SI_TITLE", 2, 2}, {"SI_ENTRY_LABEL", 2, 2}, {"SI_LIST_TITLE", 2, 3}, {"SI_LIST_UNDERSCORE", 2, 3}, {"SI_LIST", 2, 3},
+	{"PH_TITLE", 1, 1}, {"PB_TITLE", 1, 1}, {"PF2_TITLE", 1, 1}, {"PC_TITLE", 1, 1}
 };
 
 /** The same for what they have on the boards, without what they start with. */
@@ -595,7 +659,7 @@ static const struct {
 } kLatestBoardItems[] = {
 	{"START", 0x2afb}, {"OPTIONS", 0x2afc}, {"HIDE_OPTIONS", 0x2afc}, {"MAINMENU", 0x2afd}, {"END_TURN", 0x2b02},
 	{"LOAD", 0x2712}, {"SAVELOAD", 0x2712}, {"PREFERENCES", 0x2713}, {"ENVIRONMENT", 0x2714}, {"CLEAR", 0x2715},
-	{"LOCK", 0x2718}, {"PROFESSOR", 0x2719}, {"HINTS", 0x271a}, {"TESTRUN", 0x271b}, {"GOAL", 0x2b12}
+	{"LOCK", 0x2718}, {"PROFESSOR", 0x2719}, {"HINTS", 0x271a}, {"HELP", 0x2716}, {"TESTRUN", 0x271b}, {"GOAL", 0x2b12}
 };
 
 /** And for what they have for a solution, whatever kind it is. */
@@ -620,6 +684,11 @@ static const struct {
 	{"CC_SCROLLBAR", {0x32d5, 0x32d4, 0x32f0, 0x32f1}},
 	{"SI_SCROLLBAR", {0x61ad, 0x61ae, 0x61c0, 0x61c1}},
 	{"PI_SCROLLBAR", {0x55fd, 0x55fc, 0x5601, 0x5602}},
+	{"PH_SCROLLBAR", {0x55fd, 0x55fc, 0x5601, 0x5602}},
+	{"PROF_SOLVED_SCROLLBAR", {0x55fd, 0x55fc, 0x5601, 0x5602}},
+	{"PROF_GETNAME_SCROLLBAR", {0x55fd, 0x55fc, 0x5601, 0x5602}},
+	{"PROF_COMEBACK_SCROLLBAR", {0x55fd, 0x55fc, 0x5601, 0x5602}},
+	{"TITLE_SCROLLBAR", {0x55fd, 0x55fc, 0x5601, 0x5602}},
 	{"EN_GRAVITY", {0x4660, 0x4661, 0x4656, 0x4654}},
 	{"EN_AIRPRESSURE", {0x4662, 0x4663, 0x4655, 0x4653}},
 	{"PP_BALL_MASS", {0x5df8, 0x5df9, 0x5e00, 0x5df6}},
@@ -679,7 +748,11 @@ Interface::Interface(Toolkit &toolkit, const Common::String &name) :
 		}
 	}
 
-	Common::SeekableReadStream *const stream = SearchMan.createReadStreamForMember(Common::Path(file));
+	Common::SeekableReadStream *stream = SearchMan.createReadStreamForMember(Common::Path(file));
+
+	// The demo has some of its own.
+	if (!stream && toolkit.isLatest())
+		stream = SearchMan.createReadStreamForMember(Common::Path("DEMO" + file));
 
 	if (!stream || !(toolkit.isLatest() ? loadLatest(*stream, file) : load(*stream))) {
 		warning("Interface: no use in %s", name.c_str());
@@ -754,13 +827,20 @@ bool Interface::append(const Common::String &name) {
 bool Interface::loadLatest(Common::SeekableReadStream &stream, const Common::String &file) {
 	enum {
 		kLatestPicture = 0,
+		kLatestList = 9,
 		kLatestScroller = 10,
 		kLatestWords = 11,
 		kLatestButton = 12,
 		kLatestLabel = 13
 	};
 
-	static const uint kWordsAt = 87;   ///< in what there is about a label
+	// Where there is what in what there is about a label, and about a list.
+	static const uint kFlagsAt = 46, kMarginsAt = 54, kInkAt = 63, kWordsAt = 87;
+	static const uint kListFlagsAt = 42, kListColumnsAt = 54, kListInkAt = 64, kListFontAt = 108;
+	static const uint16 kColumnRight = 0x20;
+	static const uint16 kListCentered = 2;
+	static const uint32 kCentered = 8, kMiddle = 0x300;
+	static const uint16 kMoves = 0x200;
 	static const uint kScrollerAt = 54;
 
 	Common::HashMap<uint16, Common::String> names;
@@ -789,7 +869,9 @@ bool Interface::loadLatest(Common::SeekableReadStream &stream, const Common::Str
 			const uint16 kind = stream.readUint16LE();
 
 			item.id = stream.readUint16LE();
-			stream.skip(8);
+			stream.readUint16LE();
+			item.moves = (stream.readUint16LE() & kMoves) != 0;
+			stream.skip(4);
 			item.box.left = stream.readSint16LE();
 			item.box.top = stream.readSint16LE();
 			item.box.right = item.box.left + stream.readUint16LE();
@@ -799,17 +881,58 @@ bool Interface::loadLatest(Common::SeekableReadStream &stream, const Common::Str
 			item.artX = stream.readSint16LE();
 			item.artY = stream.readSint16LE();
 			item.isArt = item.look > 0;
+
+			if (kind == kLatestButton) {
+				stream.skip(4);
+
+				const int16 whenDown = stream.readSint16LE();
+				const int16 whenPressed = stream.readSint16LE();
+
+				item.sound = whenPressed ? whenPressed : whenDown;
+			}
+
 			item.kind = kind == kLatestButton ? InterfaceItem::kPictureButton : InterfaceItem::kPicture;
 
 			if ((kind == kLatestWords || kind == kLatestLabel) && size > kWordsAt) {
+				stream.seek(start + kFlagsAt);
+
+				const uint32 flags = stream.readUint32LE();
+
+				item.textFlags = flags & kCentered ? TextStyle::kCentered : TextStyle::kLeft;
+				item.middle = (flags & kMiddle) == kMiddle;
+				stream.seek(start + kMarginsAt);
+				item.box.left += stream.readSint16LE();
+				item.box.top += stream.readSint16LE();
+				item.box.right -= stream.readSint16LE();
+				item.box.bottom -= stream.readSint16LE();
+				stream.seek(start + kInkAt);
+				item.ink = stream.readUint32BE() >> 8;
 				stream.seek(start + kWordsAt);
 				stream.readUint32LE(); // how many letters there are
 				item.setText(stream.readString());
 				item.font = _toolkit.fontNamed(stream.readString());
 				item.kind = InterfaceItem::kLabel;
+			} else if (kind == kLatestList && size > kListFontAt) {
+				stream.seek(start + kListFlagsAt);
+				item.textFlags = stream.readUint16LE() & kListCentered ? TextStyle::kCentered : TextStyle::kLeft;
+				stream.seek(start + kListColumnsAt);
 
-				if (kind == kLatestWords)
-					item.textFlags = TextStyle::kLeft;
+				for (uint count = stream.readUint16LE(); count > 0; count--) {
+					const uint32 wide = stream.readUint32LE();
+
+					item.columns.push_back(ListColumn(wide, (stream.readUint32LE() & kColumnRight) != 0));
+				}
+
+				const uint more = item.columns.size() * 8;
+
+				stream.seek(start + kListInkAt + more);
+				item.ink = stream.readUint32BE() >> 8;
+				stream.skip(4);
+				item.chosenInk = stream.readUint32BE() >> 8;
+				stream.skip(4);
+				item.overInk = stream.readUint32BE() >> 8;
+				stream.seek(start + kListFontAt + more);
+				item.font = _toolkit.fontNamed(stream.readString());
 			}
 
 			// It is made up of others, which there is a line for in the animation.
@@ -845,6 +968,12 @@ bool Interface::loadLatest(Common::SeekableReadStream &stream, const Common::Str
 		InterfaceItem &item = found[i];
 
 		item.name = names.getValOrDefault(item.id);
+
+		for (uint k = 0; k < ARRAYSIZE(kLatestShadows); k++) {
+			if (item.name == kLatestShadows[k].name)
+				item.shadow = Common::Point(-kLatestShadows[k].left, kLatestShadows[k].down);
+		}
+
 		item.animation = _animation;
 		item.tip = item.id;
 
@@ -853,20 +982,19 @@ bool Interface::loadLatest(Common::SeekableReadStream &stream, const Common::Str
 			continue;
 		}
 
+		static const uint16 kFirstSort = 0x61bd, kLastSort = 0x61c8;
+
 		const uint16 id = latestId(file, item.name);
+
+		// Those that sort the parts all go by the name of the first.
+		const bool sorts = file.hasPrefix("PLAYFIELD") && item.isButton() && item.id >= kFirstSort && item.id <= kLastSort;
 
 		if (id)
 			item.id = id;
+		else if (sorts)
+			item.disabled = false;
 		else
 			item.disabled = item.isButton();
-
-		// All there is of these is what they say.
-		if (item.kind == InterfaceItem::kLabel && (item.name.hasSuffix("_TEXT") || item.name.hasSuffix("_LIST") || item.name.hasSuffix("_ENTRY") || item.name.hasSuffix("_TEXTBOX")))
-			item.textFlags = TextStyle::kLeft;
-
-		// Those of the solutions are next to a lamp.
-		if (file.hasPrefix("SOLUTION") && item.name.hasSuffix("_LABEL"))
-			item.textFlags = TextStyle::kLeft;
 
 		_items.push_back(item);
 	}
@@ -951,6 +1079,12 @@ void Interface::setKnob(uint16 knobId, uint16 trackId, int at, int most) {
 	if (!knob || !track)
 		return;
 
+	// The buttons next to it say whether it goes on.
+	for (uint i = 0, count = 0; _toolkit.isLatest() && i < _items.size(); i++) {
+		if (_items[i].kind == InterfaceItem::kRepeating && _items[i].name == knob->name)
+			_items[i].atEnd = count++ ? at >= most : at <= 0;
+	}
+
 	knob->hidden = most <= 0;
 
 	if (most <= 0)
@@ -1007,16 +1141,16 @@ uint Interface::pictureCount(const InterfaceItem &item) const {
 	return length;
 }
 
-void Interface::drawLatest(Graphics::Surface &dest, const InterfaceItem &item, bool pressed) const {
+void Interface::drawLatest(Graphics::Surface &dest, const InterfaceItem &item, bool pressed, bool over) const {
 	Renderer &renderer = _toolkit.renderer();
 	TextStyle style;
 
 	if (item.kind == InterfaceItem::kLabel) {
 		style.font = item.font;
 		style.align = (TextStyle::Align)item.textFlags;
-		style.middle = style.align != TextStyle::kLeft || item.box.height() < 2 * (int)_toolkit.font(item.font).getFontHeight();
+		style.middle = item.middle;
 		style.writing = item.writing;
-		style.color = item.look;
+		style.ink = item.ink;
 
 		Common::Rect box = item.box;
 		const int more = _toolkit.font(item.font).getStringWidth(item.text) + 2 - box.width();
@@ -1027,19 +1161,20 @@ void Interface::drawLatest(Graphics::Surface &dest, const InterfaceItem &item, b
 			box.right += style.align == TextStyle::kLeft ? more : (more + 1) / 2;
 		}
 
+		style.shadow = item.shadow;
 		_toolkit.drawText(dest, item.text, box, style);
 		return;
 	}
 
-	static const char *const kPieces = "GENERIC.TBB";
+	static const char *const kPictures = "GENERIC.TBB";
 	const Common::Rect &box = item.box;
 	const auto put = [&](uint piece, int x, int y) {
-		if (const Graphics::Surface *const picture = renderer.picture(kPieces, piece))
+		if (const Graphics::Surface *const picture = renderer.picture(kPictures, piece))
 			renderer.blit(dest, *picture, x, y);
 	};
 	const auto fill = [&](uint piece, const Common::Rect &area) {
 		const Common::Rect shown = area.findIntersectingRect(Common::Rect(dest.w, dest.h));
-		const Graphics::Surface *const picture = renderer.picture(kPieces, piece);
+		const Graphics::Surface *const picture = renderer.picture(kPictures, piece);
 
 		if (shown.isEmpty() || !picture || !picture->w || !picture->h)
 			return;
@@ -1053,16 +1188,22 @@ void Interface::drawLatest(Graphics::Surface &dest, const InterfaceItem &item, b
 	};
 
 	if (item.isButton()) {
-		// Three pieces for how it is, for when it is pointed at, and for when it is pressed.
-		static const uint kButtonPieces = 8, kPressedPieces = 14;
-		const uint first = pressed ? kPressedPieces : kButtonPieces;
+		// Three pieces for how it is, for when it is pointed at, and for when
+		// it is pressed; and as many for one on the other side.
+		static const uint kButtonPieces = 8, kPieces = 3, kSides = 9;
+		static const int kBefore = 36, kAfter = 33, kAbove = 10, kBelow = 17;
+		const uint first = kButtonPieces + item.look * kSides + (pressed ? 2 : over) * kPieces;
+		const Graphics::Surface *const start = renderer.picture(kPictures, first), *const end = renderer.picture(kPictures, first + 2);
 
-		fill(first + 1, Common::Rect(box.left + 66, box.top, box.right - 63, box.bottom));
-		put(first, box.left, box.top);
-		put(first + 2, box.right - 63, box.top);
+		if (start && end) {
+			fill(first + 1, Common::Rect(box.left + start->w, box.top, box.right - end->w, box.bottom));
+			put(first, box.left, box.top);
+			put(first + 2, box.right - end->w, box.top);
+		}
+
 		style.color = pressed ? 15 : 0;
 		style.font = 1;
-		_toolkit.drawText(dest, item.text, Common::Rect(box.left + 24, box.top, box.right - 6, box.bottom - 6), style);
+		_toolkit.drawText(dest, item.text, Common::Rect(box.left + kBefore, box.top + kAbove, box.right - kAfter, box.bottom - kBelow), style);
 		return;
 	}
 
@@ -1092,7 +1233,14 @@ void Interface::drawLatest(Graphics::Surface &dest, const InterfaceItem &item, b
 		return;
 	}
 
+	// There is something light behind it.
+	Common::Rect above = box;
+
+	above.translate(-1, -1);
+	style.ink = 0xc0c0c0;
 	_toolkit.drawText(dest, item.text, box, style);
+	style.ink = 0;
+	_toolkit.drawText(dest, item.text, above, style);
 }
 
 void Interface::add(uint16 id, uint16 kind, const Common::Rect &box, bool isArt, int16 look, bool behind) {
@@ -1164,26 +1312,56 @@ const InterfaceItem *Interface::tipAt(int x, int y) const {
 	return nullptr;
 }
 
-void Interface::draw(Graphics::Surface &dest, uint16 pressed) const {
+void Interface::draw(Graphics::Surface &dest, uint16 pressed, uint16 over) const {
 	for (int i = (int)_items.size() - 1; i >= 0; i--) {
 		if (!_items[i].hidden)
-			drawItem(dest, _items[i], pressed && _items[i].id == pressed);
+			drawItem(dest, _items[i], pressed && _items[i].id == pressed, over && _items[i].id == over);
 	}
 }
 
-void Interface::drawItem(Graphics::Surface &dest, const InterfaceItem &item, bool pressed) const {
+void Interface::drawNamed(Graphics::Surface &dest, const char *name, uint16 pressed, uint16 over) const {
+	for (int i = (int)_items.size() - 1; i >= 0; i--) {
+		const char *const line = strchr(_items[i].name.c_str(), '_');
+
+		if (!_items[i].hidden && line && !strcmp(line + 1, name))
+			drawItem(dest, _items[i], pressed && _items[i].id == pressed, over && _items[i].id == over);
+	}
+}
+
+void Interface::drawItem(Graphics::Surface &dest, const InterfaceItem &item, bool pressed, bool over) const {
 	if (item.isArt) {
 		const Animation *const animation = item.animation ? item.animation : _animation;
 
 		if (!animation)
 			return;
 
-		const int start = animation->startOf(item.look);
+		int start = animation->startOf(item.look);
 		uint picture = item.picture + (item.kind == InterfaceItem::kSwitch ? item.on : pressed);
 
 		// Those of Contraptions look some other way when they are pointed at.
-		if (_toolkit.isLatest() && (pressed || item.on))
-			picture = MIN<uint>(2, pictureCount(item) - 1);
+		if (_toolkit.isLatest() && item.moves) {
+			// What moves has as many pictures again for each.
+			if (item.isButton())
+				start = animation->startOf(item.look + (pressed ? 2 : over));
+
+			picture = item.picture;
+		} else if (_toolkit.isLatest() && (pressed || item.on || item.atEnd || over)) {
+			picture = MIN<uint>(item.atEnd ? 3 : pressed || item.on ? 2 : 1, pictureCount(item) - 1);
+
+			// Some are drawn like that on what is behind them, and have
+			// next to nothing for it.
+			for (uint i = 0; item.atEnd && start >= 0 && i < pictureCount(item); i++) {
+				static const int kNothing = 4;
+				const AnimationFrame *const frame = animation->frame(animation->frameFor(start + i));
+
+				if (frame && frame->height < kNothing)
+					picture = i;
+			}
+		}
+
+		// Without a picture for it, it is on what is behind them.
+		if (_toolkit.isLatest() && item.atEnd && !item.moves && pictureCount(item) < 4)
+			return;
 
 		// Some lamps go on and off little by little.
 		if (item.kind == InterfaceItem::kSwitch && start >= 0) {
@@ -1209,7 +1387,7 @@ void Interface::drawItem(Graphics::Surface &dest, const InterfaceItem &item, boo
 	if (_toolkit.isLatest()) {
 		// What has no picture is only there to be pressed, or to say where something goes.
 		if (item.name.empty() || item.kind == InterfaceItem::kLabel)
-			drawLatest(dest, item, pressed);
+			drawLatest(dest, item, pressed, over);
 
 		return;
 	}

@@ -446,6 +446,7 @@ bool Simulation::solvedSpecially(bool holds, bool listed) {
 		return _steps >= kStaysWhole;
 
 	case 78:
+	case kMiceOfDemo:
 		// Each of the mice has to have had its run at some time.
 		for (const Body *body = first(kAllOnes); body; body = after(body, kAllOnes)) {
 			if (body->type == kPartMouseCage && body->own) {
@@ -459,7 +460,7 @@ bool Simulation::solvedSpecially(bool holds, bool listed) {
 					holds = false;
 
 				count++;
-			} else if (body->type == kPartCat && body->x <= body->startX) {
+			} else if (body->type == kPartCat && _puzzle == 78 && body->x <= body->startX) {
 				holds = false;
 			} else if (body->type == kPartBirdcage && body->y + 8 >= body->startY) {
 				holds = false;

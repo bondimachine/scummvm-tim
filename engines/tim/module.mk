@@ -6,6 +6,7 @@ MODULE_OBJS = \
 	console.o \
 	decompress.o \
 	dialogs.o \
+	diploma.o \
 	font.o \
 	gfx.o \
 	gfx2.o \

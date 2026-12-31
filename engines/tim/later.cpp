@@ -23,6 +23,7 @@
 #include "audio/decoders/raw.h"
 #include "audio/decoders/wave.h"
 
+#include "common/compression/installshield_cab.h"
 #include "common/config-manager.h"
 #include "common/events.h"
 #include "common/file.h"
@@ -30,6 +31,7 @@
 #include "common/memstream.h"
 #include "common/savefile.h"
 #include "common/system.h"
+#include "common/formats/winexe_pe.h"
 
 #include "engines/util.h"
 
@@ -50,9 +52,6 @@
 
 namespace Tim {
 
-/** The first puzzle of each category, and how many there are. */
-static const uint kFirstPuzzles[] = {0, 40, 66, 96, 127, 156, 206};
-static const uint kLatestFirstPuzzles[] = {0, 50, 91, 136, 177, 217, 267};
 static const char *const kPuzzleNames[] = {"TLEV", "ELEV", "MLEV", "HLEV", "RLEV", "HH"};
 
 /** How long the pointer has to stay for there to be something said about it. */
@@ -62,6 +61,8 @@ static const uint32 kTipDelay = 600;
 static const uint32 kPlayersMagic = MKTAG('T', 'I', 'M', 'P');
 static const uint32 kMachineMagic = MKTAG('T', 'I', 'M', 'W');
 static const byte kFilesVersion = 1;
+static const byte kPlayersVersion = 2; ///< since there is a diploma
+
 /** A button that is held for no longer than this is just clicked. */
 static const uint kClickFrames = 2;
 
@@ -148,10 +149,32 @@ bool LaterEngine::openArchive() {
 	if (_gameDescription->gameId != GID_CONTRAPTIONS)
 		return _archive->open(Common::Path("RESOURCE.MAP"));
 
+	static const char *const kDemoVolume = "EvenMore Demo.tbv";
+
+	// The demo has all of it in one, which is as good inside of its installer.
+	if (!Common::File::exists(kDemoVolume) && Common::File::exists("data1.hdr")) {
+		if (Common::Archive *const installer = Common::makeInstallShieldArchive("data"))
+			SearchMan.add("tim-installer", installer);
+	}
+
+	if (Common::File::exists(kDemoVolume)) {
+		static const char *const kDemoVoice = "EvenMore Demo Voice.tbv";
+		const bool packed = SearchMan.hasArchive("tim-installer");
+
+		if (!_archive->addVolume(kDemoVolume, packed))
+			return false;
+
+		if (Common::File::exists(kDemoVoice))
+			_archive->addVolume(kDemoVoice, packed);
+
+		return true;
+	}
+
 	static const char *const needed[] = {"System.tbv", "Levels.tbv", "Parts.tbv"};
 	static const char *const others[] = {"Interfaces.tbv", "Sounds.tbv", "Music.tbv", "Voice.tbv", "Intro.tbv"};
 
 	SearchMan.addSubDirectoryMatching(Common::FSNode(ConfMan.getPath("path")), "Files");
+	SearchMan.addSubDirectoryMatching(Common::FSNode(ConfMan.getPath("path")), "Contraptions/Files");
 
 	for (uint i = 0; i < ARRAYSIZE(needed); i++) {
 		if (!_archive->addVolume(Common::Path(needed[i])))
@@ -177,6 +200,7 @@ bool LaterEngine::open() {
 	}
 
 	SearchMan.add("tim-archive", _archive, 0, false);
+	countPuzzles();
 
 	if (!loadPalette() || !_kinds.load(*_archive, isForWindows()))
 		return false;
@@ -228,7 +252,13 @@ Common::Error LaterEngine::run() {
 	if (slot >= 0)
 		loadGameState(slot);
 
-	runMenu();
+	if (isDemo() && isLatest() && slot < 0) {
+		static const char *const kFirst[] = {"DEMOSPLASH1.TBB", "DEMOSPLASH2.TBB"};
+
+		showDemoPictures(kFirst, ARRAYSIZE(kFirst));
+	}
+
+	runMenu(!isLatest() && !isDemo());
 	savePlayers();
 
 	return Common::kNoError;
@@ -244,6 +274,7 @@ void LaterEngine::syncSoundSettings() {
 bool LaterEngine::frame(uint ticks) {
 	_input.pressed = _input.released = _input.copied = false;
 	_input.keys.clear();
+	keepTalking();
 
 	const Graphics::Surface *shown = &_screen;
 
@@ -488,12 +519,26 @@ void LaterEngine::setPointer(uint pointer) {
 	if (_pointer == (int)pointer)
 		return;
 
-	// The ones of the last game are in its program, so have the usual one.
+	// The last game has the usual one, but for one that is in its program.
 	if (isLatest()) {
-		Graphics::Cursor *const usual = Graphics::makeDefaultWinCursor();
+		static const uint kAskingGroup = 10;
 
-		CursorMan.replaceCursor(usual);
-		delete usual;
+		Common::PEResources program;
+		Graphics::WinCursorGroup *group = nullptr;
+
+		if (pointer == kPointerWhat && (program.loadFromEXE("CONTRAPTIONS.EXE") || program.loadFromEXE("EVENMORE.EXE")))
+			group = Graphics::WinCursorGroup::createCursorGroup(&program, kAskingGroup);
+
+		if (group && !group->cursors.empty()) {
+			CursorMan.replaceCursor(group->cursors[0].cursor);
+		} else {
+			Graphics::Cursor *const usual = Graphics::makeDefaultWinCursor();
+
+			CursorMan.replaceCursor(usual);
+			delete usual;
+		}
+
+		delete group;
 		_pointer = pointer;
 		return;
 	}
@@ -612,8 +657,43 @@ void LaterEngine::drawTip() {
 	_toolkit->drawText(_shown, _tip, Common::Rect(left, y, left + body, y + picture->h - 1), style);
 }
 
+/** How to get the whole game, which only the demo has. */
+static const char *const kDemoPictures[] = {"DEMOSCR1.BMP", "DEMOSCR2.BMP"};
+static const char *const kLatestOrderPictures[] = {"DEMOSPLASH3.TBB", "DEMOSPLASH4.TBB"};
+
+bool LaterEngine::hasDiploma() const {
+	return _archive->hasFile("PROFCERT.TBI");
+}
+
 bool LaterEngine::hasTours() const {
 	return !isForWindows();
+}
+
+bool LaterEngine::isDemo() const {
+	return _archive->hasFile(kDemoPictures[0]) || _archive->hasFile("DEMOSPLASH.TBI");
+}
+
+void LaterEngine::showDemoPictures(const char *const *names, uint count) {
+	for (uint i = 0; i < count && !isOver(); i++) {
+		const Graphics::Surface *const picture = _renderer->picture(names[i], 0);
+
+		if (!picture)
+			continue;
+
+		_screen.fillRect(Common::Rect(_screen.w, _screen.h), 0);
+		_renderer->blit(_screen, *picture, (_screen.w - picture->w) / 2, (_screen.h - picture->h) / 2);
+		_tall->showArea(Common::Rect(_screen.w, _screen.h));
+
+		while (frame(1) && !_input.pressed && _input.keys.empty())
+			;
+	}
+}
+
+void LaterEngine::showOrderPictures() {
+	if (isLatest())
+		showDemoPictures(kLatestOrderPictures, ARRAYSIZE(kLatestOrderPictures));
+	else
+		showDemoPictures(kDemoPictures, ARRAYSIZE(kDemoPictures));
 }
 
 Common::String LaterEngine::description(const char *file, uint number) {
@@ -696,14 +776,57 @@ uint LaterEngine::tuneFor(uint id) {
 	return id;
 }
 
-void LaterEngine::playVoice(const Common::String &file) {
+void LaterEngine::say(const Common::String &file, uint wait) {
+	if (player().voice == kVoiceOff)
+		return;
+
+	const Speech speech = {file, wait};
+
+	if (!isSpeaking())
+		_quietSince = g_system->getMillis();
+
+	_speeches.push_back(speech);
+}
+
+void LaterEngine::hush() {
+	_speeches.clear();
+	_mixer->stopHandle(_voice);
+}
+
+bool LaterEngine::isSpeaking() const {
+	return !_speeches.empty() || _mixer->isSoundHandleActive(_voice);
+}
+
+bool LaterEngine::isFirst(uint what) {
+	const bool first = !(_said & (1 << what));
+
+	_said |= 1 << what;
+
+	return first;
+}
+
+void LaterEngine::keepTalking() {
+	static const byte kMuffled = 65 * Audio::Mixer::kMaxChannelVolume / 100;
+
+	const uint32 now = g_system->getMillis();
+
+	if (_mixer->isSoundHandleActive(_voice)) {
+		_quietSince = now;
+		return;
+	}
+
+	if (_speeches.empty() || now - _quietSince < _speeches[0].wait)
+		return;
+
+	const Common::String file = _speeches[0].file;
+
+	_speeches.remove_at(0);
+
 	Common::SeekableReadStream *const stream = _archive->createReadStreamForMember(Common::Path(file));
 	Audio::SeekableAudioStream *const voice = stream ? Audio::makeWAVStream(stream, DisposeAfterUse::YES) : nullptr;
 
-	_mixer->stopHandle(_voice);
-
 	if (voice)
-		_mixer->playStream(Audio::Mixer::kSpeechSoundType, &_voice, voice);
+		_mixer->playStream(Audio::Mixer::kSpeechSoundType, &_voice, voice, -1, player().voice == kVoiceMuffled ? kMuffled : Audio::Mixer::kMaxChannelVolume);
 }
 
 void LaterEngine::playMusic(uint id, bool again) {
@@ -756,7 +879,10 @@ void LaterEngine::loadPlayers() {
 	_players.clear();
 	_player = 0;
 
-	if (file && file->readUint32BE() == kPlayersMagic && file->readByte() == kFilesVersion) {
+	const bool known = file && file->readUint32BE() == kPlayersMagic;
+	const byte version = known ? file->readByte() : 0;
+
+	if (version && version <= kPlayersVersion) {
 		const uint last = file->readUint16LE();
 		const uint count = file->readUint16LE();
 
@@ -768,6 +894,12 @@ void LaterEngine::loadPlayers() {
 			player.music = file->readByte() != 0;
 			player.effects = file->readByte() != 0;
 			player.puzzle = MIN<uint>(file->readUint16LE(), puzzleCount() - 1);
+
+			if (version >= 2) {
+				player.voice = (VoiceLoudness)MIN<uint>(file->readByte(), kVoiceOff);
+				player.diplomaName = file->readString();
+				player.diplomaDate = file->readString();
+			}
 
 			for (uint k = 0; k < player.puzzles.size(); k++)
 				player.puzzles[k] = file->readByte();
@@ -798,7 +930,7 @@ void LaterEngine::savePlayers() {
 		return;
 
 	file->writeUint32BE(kPlayersMagic);
-	file->writeByte(kFilesVersion);
+	file->writeByte(kPlayersVersion);
 	file->writeUint16LE(_player);
 	file->writeUint16LE(_players.size());
 
@@ -811,6 +943,11 @@ void LaterEngine::savePlayers() {
 		file->writeByte(player.music);
 		file->writeByte(player.effects);
 		file->writeUint16LE(player.puzzle);
+		file->writeByte(player.voice);
+		file->writeString(player.diplomaName);
+		file->writeByte(0);
+		file->writeString(player.diplomaDate);
+		file->writeByte(0);
 
 		for (uint k = 0; k < player.puzzles.size(); k++)
 			file->writeByte(player.puzzles[k]);
@@ -837,10 +974,34 @@ void LaterEngine::signIn(const Common::String &name) {
 	savePlayers();
 }
 
+void LaterEngine::removePlayer(uint player) {
+	if (player >= _players.size() || _players.size() < 2)
+		return;
+
+	_players.remove_at(player);
+
+	if (_player >= player && _player)
+		_player--;
+
+	savePlayers();
+}
+
 // The puzzles
 
 uint LaterEngine::firstPuzzle(uint category) const {
-	return (isLatest() ? kLatestFirstPuzzles : kFirstPuzzles)[MIN<uint>(category, kPuzzleCategories)];
+	return _firstPuzzles[MIN<uint>(category, kPuzzleCategories)];
+}
+
+/** Each release has as many of them as there are files. */
+void LaterEngine::countPuzzles() {
+	for (uint i = 0; i < kPuzzleCategories; i++) {
+		uint count = 0;
+
+		while (_archive->hasFile(Common::Path(puzzleFile(i, count))))
+			count++;
+
+		_firstPuzzles[i + 1] = _firstPuzzles[i] + count;
+	}
 }
 
 uint LaterEngine::categoryOf(uint puzzle) const {
@@ -852,13 +1013,17 @@ uint LaterEngine::categoryOf(uint puzzle) const {
 	return category;
 }
 
+Common::String LaterEngine::puzzleFile(uint category, uint number) const {
+	if (isLatest())
+		return Common::String::format("CTRP%02u%02u.LEV", category, number);
+
+	return Common::String::format("%s%u.LEV", kPuzzleNames[category], number + 1);
+}
+
 Common::String LaterEngine::puzzleFile(uint puzzle) const {
 	const uint category = categoryOf(puzzle);
 
-	if (isLatest())
-		return Common::String::format("CTRP%02u%02u.LEV", category, puzzle - firstPuzzle(category));
-
-	return Common::String::format("%s%u.LEV", kPuzzleNames[category], puzzle - firstPuzzle(category) + 1);
+	return puzzleFile(category, puzzle - firstPuzzle(category));
 }
 
 bool LaterEngine::loadPuzzle(uint puzzle, Level &level) {

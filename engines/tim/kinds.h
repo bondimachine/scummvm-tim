@@ -34,8 +34,11 @@ namespace Tim {
 class Level;
 class TimArchive;
 
-/** How many kinds of part The Incredible Machine 2 has. */
-static const uint kKindCount = 149;
+/** How many kinds of part there are at most: those of Contraptions. */
+static const uint kKindCount = 281;
+
+/** And how many the games before that have. The rest is all scenery. */
+static const uint kLaterKindCount = 149;
 
 /** A corner of an outline, and which way the side that starts there faces. */
 struct Corner {
@@ -86,6 +89,9 @@ struct Kind {
 	Common::Array<Shape> shapes;
 	uint shapesEachWay;
 
+	/** The demo of the last one does not have them all. */
+	bool isThere;
+
 	Kind();
 	bool load(Common::SeekableReadStream &stream, bool wide);
 
@@ -96,7 +102,7 @@ private:
 /** All the kinds there are, read from the game's own files. */
 class Kinds {
 public:
-	Kinds() : _wide(false) {}
+	Kinds() : _wide(false), _count(kLaterKindCount) {}
 
 	/**
 	 * @param wide  whether the game is one of 32 bits. The third is, and has it
@@ -118,10 +124,15 @@ public:
 	/** How something as dense as that falls, or rises. */
 	static int pullFor(int density, int gravity, int airPressure);
 
-	const Kind &operator[](uint16 type) const { return _kinds[type < kKindCount ? type : 0]; }
+	const Kind &operator[](uint16 type) const { return _kinds[type < _count ? type : 0]; }
+
+	uint count() const { return _count; }
 
 private:
+	bool loadScenery(TimArchive &archive, uint16 type);
+
 	Kind _kinds[kKindCount];
+	uint _count;
 	bool _wide;
 };
 

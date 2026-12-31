@@ -90,8 +90,8 @@ bool LaterSimulation::hitMel(Body *other) {
 }
 
 void LaterSimulation::workMel(Body *body) {
-	// How far he gets with each frame, on the flat and on slopes. Going up
-	// some slopes the game reads on past the end of it.
+	// How far he gets with each frame, on the flat and on slopes. Up to the
+	// third game some slopes have it read on past the end of it.
 	static const int kFlat = 17;
 	static const int kSteps[] = {
 		2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2,
@@ -191,7 +191,8 @@ void LaterSimulation::workMel(Body *body) {
 
 			// Going downhill he has to keep his feet on the ground.
 			if (down) {
-				body->y += stepOf(body->picture - walks + (second && turned ? kFlat : 0));
+				body->y += second && _rules >= kRulesNewest ? along
+						: stepOf(body->picture - walks + (second && turned ? kFlat : 0));
 				body->fineY = body->y * kFraction;
 			}
 
@@ -513,7 +514,14 @@ bool LaterSimulation::hitGear(Body *other) {
 }
 
 void LaterSimulation::workBumper(Body *body) {
-	if (body->run) {
+	if (body->run && _rules >= kRulesNewest) {
+		// It takes its time to go back.
+		body->picture = MIN(body->picture + 1, 2);
+		body->run = body->run > 2 ? 0 : body->run + 1;
+
+		if (body->picture != 1)
+			return;
+	} else if (body->run) {
 		body->picture = 1;
 		body->run = 0;
 	} else if (body->picture) {
@@ -636,6 +644,9 @@ void LaterSimulation::blowBigRocket(Body *body) {
 		explosionAt(body->x + kX[i][way], body->y + kY[i][way]);
 
 	body->picture = startOf(body, kBigRocketBlown[way]);
+
+	if (_rules >= kRulesNewest)
+		remove(body);
 }
 
 bool LaterSimulation::hitBigRocket(Body *other) {
@@ -2130,7 +2141,7 @@ void LaterSimulation::workCue(Body *body) {
 			int middleY = other->y + (other->height >> 1);
 
 			// It would not go straight otherwise.
-			if (other->type == kPartEightBall && _renderer->isDrawnAnew()) {
+			if (other->type == kPartEightBall && _rules >= kRulesNewest) {
 				middleX++;
 				middleY--;
 			}

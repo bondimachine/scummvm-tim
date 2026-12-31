@@ -107,13 +107,25 @@ enum Preference {
 	kPrefersNoInfo = 0x10     ///< there is no magnifying glass next to the parts
 };
 
+/** How loud the professor is, which Even More Contraptions asks about. */
+enum VoiceLoudness {
+	kVoiceOn,
+	kVoiceMuffled,
+	kVoiceOff
+};
+
 /** Somebody who has signed in. */
 struct Player {
 	Common::String name;
 	uint16 preferences;
 	bool music;
 	bool effects;
+	VoiceLoudness voice = kVoiceOn;
 	uint16 puzzle; ///< the last one that was played
+
+	/** What the diploma says, once there is one. */
+	Common::String diplomaName;
+	Common::String diplomaDate;
 	Common::Array<byte> puzzles;
 
 	explicit Player(uint puzzleCount = 0);
@@ -131,6 +143,16 @@ enum LaterSound {
 	kSoundWon = 0xe21,
 	kSoundWrong = 0xe24
 };
+
+/** What somebody says something about the first time. */
+enum LaterFirst {
+	kFirstHints,
+	kFirstNormal,
+	kFirstAdvanced
+};
+
+/** And how long after that shows. */
+static const uint kFirstWait = 1000;
 
 /** What the game shows the pointer as. */
 enum LaterPointer {
@@ -218,8 +240,19 @@ public:
 
 	void playSound(uint id);
 
-	/** Have somebody say something, which there is a file for in Contraptions. */
-	void playVoice(const Common::String &file);
+	/**
+	 * Have the professor say something, which there is a file for in
+	 * Contraptions, after what is being said and then some milliseconds more.
+	 */
+	void say(const Common::String &file, uint wait = 0);
+	void hush();
+	bool isSpeaking() const;
+
+	/** What the professor greets with has two parts, and is told whole only at first. */
+	uint nextGreeting() { return _greeting++; }
+
+	/** Whether something is said for the first time since this was started. */
+	bool isFirst(uint what);
 	void playMusic(uint id, bool again = false);
 	uint music() const { return _music; }
 
@@ -227,6 +260,7 @@ public:
 	Common::Array<Player> &players() { return _players; }
 	uint playerIndex() const { return _player; }
 	void signIn(const Common::String &name);
+	void removePlayer(uint player);
 	void savePlayers();
 	bool prefers(Preference what) { return (player().preferences & what) != 0; }
 
@@ -235,6 +269,9 @@ public:
 	uint puzzleCount() const { return firstPuzzle(kPuzzleCategories); }
 	uint categoryOf(uint puzzle) const;
 	Common::String puzzleFile(uint puzzle) const;
+
+	/** Whether the release has a diploma for who solves them all. */
+	bool hasDiploma() const;
 	bool loadPuzzle(uint puzzle, Level &level);
 
 	/** The next one to play after one that is solved or skipped, in some category or in any. */
@@ -253,10 +290,16 @@ public:
 	/** Show one of the tours, for which somebody once played as it was taken down. */
 	void playTour(uint tour);
 
-	/** Whether everything that is up has to come to an end. */
 	/** Whether there is a guided tour to go on. */
 	bool hasTours() const;
+
+	/** The demo has a few puzzles, and only some of what is in the menu. */
+	bool isDemo() const;
+	void showDemoPictures(const char *const *names, uint count);
+	void showOrderPictures();
+
 	bool isTouring() const { return _tour != nullptr; }
+	/** Whether everything that is up has to come to an end. */
 	bool isOver() const { return shouldQuit() || _hasLoaded || _tourOver; }
 
 private:
@@ -264,6 +307,8 @@ private:
 	void runMenu(bool signIn = true);
 	bool open();
 	bool openArchive();
+	void countPuzzles();
+	Common::String puzzleFile(uint category, uint number) const;
 
 	/** Whether it is one of those for Windows, which have a file for each noise and all the colours. */
 	bool isForWindows() const;
@@ -271,6 +316,7 @@ private:
 	void loadPlayers();
 	void drawTip();
 	void drawLatestTip();
+	void keepTalking();
 	uint tuneFor(uint id);
 	bool readMachine(Common::SeekableReadStream &stream, Level &level);
 
@@ -291,6 +337,16 @@ private:
 	SoundPlayer _sound;
 	Audio::SoundHandle _noise;
 	Audio::SoundHandle _voice;
+
+	struct Speech {
+		Common::String file;
+		uint wait;
+	};
+
+	Common::Array<Speech> _speeches; ///< those still to come
+	uint32 _quietSince = 0;
+	uint _greeting = 0;
+	uint _said = 0;
 	Audio::SoundHandle _tune; ///< where the music is a recording
 	uint _noiseRank; ///< how much the last one matters
 	Common::RandomSource _random;
@@ -303,12 +359,16 @@ private:
 	uint32 _tipSince;
 	uint _music;
 
+	/** The first puzzle of each category, and how many there are. */
+	uint _firstPuzzles[kPuzzleCategories + 1] = {};
+
 	Common::Array<Player> _players;
 	uint _player;
 
 	Common::MemoryWriteStreamDynamic *_machine;
 	Level _loaded;
 	bool _hasLoaded;
+	bool _signedIn = false;
 
 	/** What the player does in a tour, while there is one. */
 	Common::SeekableReadStream *_tour;
@@ -328,6 +388,9 @@ public:
 	virtual ~LaterDialog() {}
 
 	/** Have it up until something puts an end to it, and get what did, or 0. */
+	/** Say something out loud, from the start and whenever it is asked for again. */
+	void speak(const Common::String &file, uint wait = 0);
+
 	uint16 run();
 
 protected:
@@ -356,6 +419,10 @@ protected:
 	void drawList(Graphics::Surface &dest, uint16 id, const Common::StringArray &lines, uint first, int chosen,
 				  int indent = 14);
 	uint linesIn(uint16 id) const;
+	int lineHeight(const InterfaceItem &item) const;
+
+	/** Those of Contraptions, going up where it is said. Whether there are any left. */
+	bool drawCredits(Graphics::Surface &dest, const char *where, uint32 since);
 	int lineAt(uint16 id, int x, int y, uint first) const;
 
 	/** Play one of the sequences of an animation in the box of an item. */
@@ -375,12 +442,17 @@ protected:
 	 */
 	void showTall(const Common::Rect &middle, const uint16 *buttons, uint count, int above = 0, const uint16 *others = nullptr, uint otherCount = 0);
 
+	bool _staysUp; ///< behind what comes after it
+
 	/** What the keys for yes and no stand for. */
 	uint16 _yes;
 	uint16 _no;
 	uint16 _field;
 	uint _most;
 	uint _ticks;
+
+	virtual void sayAgain();
+
 	bool _overGoal; ///< what the puzzle is about is dimmed too
 
 private:
@@ -389,6 +461,11 @@ private:
 	/** Where all of it is, for when there is no room for the whole screen. */
 	Common::Rect shownArea() const;
 
+	/** Have what moves by itself go on. */
+	void animate();
+
+	Common::StringArray _voices;
+	uint _voiceWait = 0;
 	Graphics::Surface _behind;
 	bool _wholeScreen;
 	bool _finished;
@@ -397,6 +474,32 @@ private:
 	bool _held;
 	Repeater _repeater;
 	bool _asking; ///< whatever is pressed is explained
+};
+
+/** One in which the professor of Contraptions says something, which there may not be room for at once. */
+class SpokenDialog : public LaterDialog {
+public:
+	SpokenDialog(LaterEngine &engine, const char *name, const Common::String &text = "") : LaterDialog(engine, name) { setText(text); }
+
+protected:
+	void setText(const Common::String &text);
+	void press(uint16 id) override;
+	void tick() override;
+
+private:
+	enum {
+		kDown = 0x55fc,
+		kUp,
+		kKnob = 0x5601,
+		kTrack
+	};
+
+	void turnTo(int line);
+	int most() const { return (int)_lines.size() - (int)_shown; }
+
+	Common::StringArray _lines;
+	uint _first = 0;
+	uint _shown = 1;
 };
 
 /** Say or ask something. The texts are numbers of messages. */
@@ -414,7 +517,14 @@ public:
 	};
 };
 
+/** What Even More Contraptions had on the web cannot be done any more. */
+void tellWebIsGone(LaterEngine &engine);
+
+/** The demo has a message of its own for some of what it leaves out. */
+void tellNotInDemo(LaterEngine &engine, uint text = 0);
+
 enum {
+	kMessageOk = 107,
 	kMessageYes = 114,    ///< for ask()
 	kMessageNo = 115
 };
@@ -429,19 +539,32 @@ uint helpAt(LaterEngine &engine, const Interface &ui, int x, int y);
 void showInfo(LaterEngine &engine, uint16 type);
 void showMusic(LaterEngine &engine, Level *level, bool &changed);
 void showGravity(LaterEngine &engine, Level &level, bool &changed);
-void showSignIn(LaterEngine &engine);
+
+/** Whether anybody did. */
+bool showSignIn(LaterEngine &engine);
+
+/** What the professor of Contraptions tells before the first puzzle of a kind. */
+void showIntroduction(LaterEngine &engine, uint category);
+
+/** What there is to say about something on the board of Contraptions, and whether the player wants to know more. */
+bool showButtonHelp(LaterEngine &engine, uint topic);
+uint buttonHelpAt(LaterEngine &engine, const Interface &ui, uint mode, int x, int y);
 void showPreferences(LaterEngine &engine);
 void showCategorySolved(LaterEngine &engine, uint category);
+
+/** What there is for who solved them all in Even More Contraptions, from the start or only the diploma. */
+void showDiploma(LaterEngine &engine, bool fromStart);
 
 /** The next, the same again, or nothing: what to do after a puzzle. */
 enum SolvedChoice {
 	kPlaySame = 0x426a,
 	kPlayNext = 0x426b,
-	kRunAgain = 0x426c
+	kRunAgain = 0x426c,
+	kSeeSolution = 0x426d
 };
 
 SolvedChoice showSolved(LaterEngine &engine);
-void showPuzzleCard(LaterEngine &engine, uint category, uint number, const Common::String &title);
+void showPuzzleCard(LaterEngine &engine, uint category, uint number, const Common::String &title, const Common::String &goal, const Common::String &voice = "");
 
 /** Which puzzle to play, if any. */
 struct PuzzleChoice {

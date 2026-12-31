@@ -33,6 +33,23 @@ namespace Tim {
  * All the parts of a puzzle are kept together, with those that are in the
  * bin marked so, for whatever goes by their numbers to hold all along.
  */
+/** What the bin of Contraptions can be asked to show, in the order of its buttons. */
+enum BinSort {
+	kSortAll,
+	kSortScenery,
+	kSortGear,
+	kSortRope,
+	kSortBalls,
+	kSortWalls,
+	kSortElectric,
+	kSortFire,
+	kSortLaser,
+	kSortCritter,
+	kSortProgram,
+	kSortOther,
+	kSortCount
+};
+
 class LaterWorkbench : public Workbench {
 public:
 	LaterWorkbench(Renderer &renderer, Kinds &kinds);
@@ -56,6 +73,12 @@ public:
 
 	/** What there is in the bin, of the parts that do something or of the scenery. */
 	void listBin(bool scenery, Common::Array<BinEntry> &bin) const;
+
+	/** The same in Contraptions, where there are more sorts of them than those two. */
+	void listSorted(BinSort sort, Common::Array<BinEntry> &bin) const;
+
+	/** The few that the demo of TIM 3 has to build with. */
+	void listDemo(Common::Array<BinEntry> &bin) const;
 
 	int take(uint16 type, int like = -1) override;
 	void putBack(uint part) override;

@@ -124,7 +124,24 @@ void Panels::window(int x1, int y1, int x2, int y2, bool shadow) {
 		border(39, x2 - 32, y2 - 9);
 	}
 
-	tile(_border, 42, x1, y1, x2 - x1, y2 - y1);
+	static const uint kWood = 42;
+	static const uint kPlanks = 32;
+	static const int kPlankWidth = 32;
+	static const int kPlankHeight = 8;
+
+	if (_border.frame(kWood)) {
+		tile(_border, kWood, x1, y1, x2 - x1, y2 - y1);
+	} else {
+		// The demo has only the four planks that it is made of.
+		for (int down = 0; y1 + down * kPlankHeight < y2; down++) {
+			for (int across = 0; x1 + across * kPlankWidth < x2; across++) {
+				const int x = x1 + across * kPlankWidth;
+				const int y = y1 + down * kPlankHeight;
+
+				tile(_border, kPlanks + (across + down) % 4, x, y, MIN(kPlankWidth, x2 - x), MIN(kPlankHeight, y2 - y));
+			}
+		}
+	}
 
 	for (int x = x1; x < x2; x += kEdgeStep) {
 		border(18, x, y1 - 4);
@@ -179,7 +196,17 @@ void Panels::button(const Common::String &caption, int x, int y, bool pressed) {
 }
 
 void Panels::paper(int x, int y, int width, int height) {
-	tile(_controls, 58, x, y, width, height);
+	static const uint kPaper = 58;
+
+	if (_controls.frame(kPaper)) {
+		tile(_controls, kPaper, x, y, width, height);
+	} else {
+		// The demo does without a picture of it.
+		for (int down = 0; down < height; down++) {
+			for (int across = 0; across < width; across++)
+				_screen.setPixel(x + across, y + down, (across + down) % 2 ? kColorYellow : kColorWhite);
+		}
+	}
 
 	_screen.hLine(x, y + 1, x + width - 1, kColorWhite);
 	_screen.vLine(x + width - 1, y, y + height - 1, kColorWhite);

@@ -61,9 +61,14 @@ private:
 	void showCard();
 	void changed();
 	Common::String goalText() const;
+	Common::String titleText() const;
+
+	/** The files where the professor of Contraptions reads things out, if there are any. */
+	Common::String goalVoice() const;
+	Common::String hintVoice(uint hint) const;
 
 	// Drawing it.
-	void draw();
+	void draw(bool withParts = true);
 	void drawBoard(const Common::Array<Part> &parts, const Common::Array<LightRun> *lights);
 	Graphics::Surface boardOnScreen();
 
@@ -88,9 +93,12 @@ private:
 	const Graphics::Surface *icon(uint16 type) const;
 	void layOutBin();
 	void layOutRows();
+	void layOutTallRows(const Common::Rect &list);
 	void layOutLatestTall(bool running);
 	int binEntryAt(int x, int y) const;
 	void turnPage(int by);
+	void drawRows();
+	uint32 backColor(const Graphics::Surface &board) const;
 
 	// What the player does.
 	void update();
@@ -129,6 +137,7 @@ private:
 	void load();
 	void lockOrHint();
 	void showSolution();
+	void placeSolution();
 	void showHintsNow(bool shown);
 
 	// Two players.
@@ -194,6 +203,9 @@ private:
 	Common::Array<uint> _pages; ///< which entry each of those there are starts with
 	uint _page;
 	bool _sceneryPage;
+	BinSort _sort; ///< in Contraptions, where _page is how far down it is
+	int _binMost;
+	int _goalRight; ///< as far as what the goal is may go there
 
 	// What is being done.
 	Common::Point _grab;
@@ -255,7 +267,7 @@ enum DiskChoice {
 
 uint showDisk(LaterEngine &engine);
 
-void showHint(LaterEngine &engine, const Common::String &text);
+void showHint(LaterEngine &engine, const Common::String &text, const Common::String &voice = "");
 
 /** What to do about the hints there are. */
 enum HintChoice {

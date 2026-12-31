@@ -67,7 +67,7 @@ static const int kPlugReach = 8;
 static const uint kPartSize = 48;
 static const uint kPartSizeDemo = 42;
 
-/** Extra bytes stored after the common fields, by part type. */
+/** Extra bytes stored after the common fields and what it is plugged into, by part type. */
 static uint partExtraSize(uint16 type, bool demo) {
 	if (demo) {
 		switch (type) {
@@ -76,7 +76,7 @@ static uint partExtraSize(uint16 type, bool demo) {
 		case kPartRope:
 			return 48 - kPartSizeDemo;
 		case kPartPulley:
-			return 50 - kPartSizeDemo;
+			return 46 - kPartSizeDemo;
 		default:
 			return 0;
 		}
@@ -407,7 +407,7 @@ bool Level::readPart(Common::SeekableReadStream &stream, PartPlacement placement
 	part.type = stream.readUint16LE();
 	part.flags1 = stream.readUint16LE();
 	part.flags2 = stream.readUint16LE();
-	part.flags3 = stream.readUint16LE();
+	part.flags3 = demo ? usualFlags3(part.type) : stream.readUint16LE();
 	part.appearance = stream.readUint16LE();
 	part.unknownA = stream.readUint16LE();
 	part.width1 = stream.readSint16LE();
@@ -455,8 +455,12 @@ bool Level::readPart(Common::SeekableReadStream &stream, PartPlacement placement
 
 	// The last two fields of the record name what the part is plugged into,
 	// except on a pulley, where the second is the rope's next stop instead.
-	part.plugA = stream.readSint16LE();
-	part.plugB = stream.readSint16LE();
+	// There was nothing to plug in yet when the demo was made.
+	if (!demo || part.isPulley()) {
+		part.plugA = stream.readSint16LE();
+		part.plugB = stream.readSint16LE();
+	}
+
 	part.ropeNeighbourA = part.plugB;
 
 	const uint extra = partExtraSize(part.type, demo);
@@ -492,6 +496,14 @@ bool Level::readPart(Common::SeekableReadStream &stream, PartPlacement placement
 		showPlug(part, 0, part.plugA >= 0);
 		showPlug(part, 1, part.plugB >= 0);
 	}
+
+	// The demo writes down the outline of each part too, always that of its kind.
+	if (demo)
+		stream.skip(stream.readUint16LE() * 2);
+
+	// In it a birdcage stays put but for the rope that pulls it up.
+	if (demo && part.type == kPartBirdcage && placement == kPlacementFixed)
+		part.placement = kPlacementMoving;
 
 	if (stream.eos()) {
 		warning("Level::readPart: file ended inside a part record");
@@ -585,6 +597,9 @@ bool Level::loadTim2(Common::SeekableReadStream &stream, uint16 magic2) {
 	if (magic2 == 0x0113 || magic2 == 0x0114) {
 		stream.readByte(); // unknown
 		_backgroundColor = stream.readByte();
+	} else if (magic2 == 0x0115) {
+		stream.readByte(); // unknown
+		_backgroundColor = stream.readUint32LE();
 	}
 
 	_title = stream.readString();

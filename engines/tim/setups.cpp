@@ -124,11 +124,41 @@ public:
 			_ui.show(kView, writing || !shown);
 			_ui.setText(kText, text);
 
-			if (InterfaceItem *const item = _ui.item(kText))
-				item->box.right = MIN<int>(item->box.right, _ui.named("SCROLLBAR") ? _ui.named("SCROLLBAR")->box.left - 4 : item->box.right);
+			if (writing) {
+				static const uint kMakeTitle = 17, kChangeTitle = 18, kEnterIt = 19;
+
+				if (InterfaceItem *const title = _ui.named("TITLE"))
+					title->setText(_toolkit.message(kSection, text.empty() ? kMakeTitle : kChangeTitle));
+
+				_ui.showNamed("DELETE", !text.empty());
+
+				// It says what goes there until there is something.
+				_isEmpty = text.empty();
+
+				if (_isEmpty)
+					_ui.setText(kText, _toolkit.message(kSection, kEnterIt));
+			}
+
+			InterfaceItem *const item = _ui.item(kText);
+			const InterfaceItem *const bar = _ui.named("SCROLLBAR");
+
+			// All of the box is for the text if it fits.
+			if (item && bar && !writing) {
+				Common::StringArray lines;
+
+				_toolkit.breakText(text, item->box.width(), item->font, lines);
+
+				if ((int)lines.size() * _toolkit.font(item->font).getFontHeight() > item->box.height())
+					item->box.right = MIN<int>(item->box.right, bar->box.left - 4);
+				else
+					_ui.showNamed("SCROLLBAR", false);
+			}
 
 			if (InterfaceItem *const choice = _ui.named("CHOICE"))
 				choice->setText(_toolkit.message(kSection, shown ? kHideThem : kShowThem));
+
+			if (building && !writing && engine.isFirst(kFirstHints))
+				speak("HELP4001.WAV", kFirstWait);
 
 			_yes = !building ? kDone : writing ? kView : kNew;
 			_no = writing ? kUndo : kDone;
@@ -152,7 +182,13 @@ public:
 			edit(kText, kLongest);
 	}
 
-	Common::String text() { return _ui.item(kText) ? _ui.item(kText)->text : ""; }
+	Common::String text() { return _ui.item(kText) && !_isEmpty ? _ui.item(kText)->text : ""; }
+
+	void read(const Common::String &voice) {
+		// Nobody has said those that players make.
+		if (_toolkit.isLatest())
+			speak(voice.empty() ? "HELP4004.WAV" : voice);
+	}
 
 protected:
 	void press(uint16 id) override {
@@ -170,6 +206,15 @@ protected:
 		finish(id);
 	}
 
+	bool key(const Common::KeyState &key) override {
+		if (_isEmpty && key.ascii)
+			_ui.setText(kText, "");
+
+		_isEmpty = _isEmpty && !key.ascii;
+
+		return false;
+	}
+
 	void tick() override {
 		static const uint kLength = 40;
 
@@ -179,10 +224,14 @@ protected:
 
 private:
 	const Common::String _before;
+	bool _isEmpty = false;
 };
 
-void showHint(LaterEngine &engine, const Common::String &text) {
-	HintDialog(engine, text, false, false, false).run();
+void showHint(LaterEngine &engine, const Common::String &text, const Common::String &voice) {
+	HintDialog dialog(engine, text, false, false, false);
+
+	dialog.read(voice);
+	dialog.run();
 }
 
 HintChoice writeHint(LaterEngine &engine, Common::String *text, bool any, bool visible) {
@@ -411,7 +460,7 @@ private:
 bool chooseMatch(LaterEngine &engine, MatchRules &rules) {
 	if (engine.toolkit().isLatest()) {
 		for (int step = 0; step < 3;) {
-			step += LatestMatchDialog(engine, rules, step).take() ? 1 : -1;
+			step += LatestMatchDialog(engine, rules, (step + 2) % 3).take() ? 1 : -1;
 
 			if (step < 0 || engine.isOver())
 				return false;
@@ -475,6 +524,7 @@ public:
 		const Part &one = bench.parts()[part];
 		const Animation *const art = _toolkit.renderer().animationForPart(one.type);
 
+		_ui.showNamed("OTHERS_TEXT", false);
 		_yes = _no = kDone;
 		_preview = _toolkit.isLatest() ? art : _toolkit.animation("PROGPART.ANM");
 
@@ -729,6 +779,15 @@ protected:
 		TextStyle style;
 
 		style.font = 1;
+
+		// It is on something black there.
+		if (const InterfaceItem *const text = _ui.named("OTHERS_TEXT")) {
+			style.font = text->font;
+			style.ink = 0xffffff;
+
+			if (part.type != kPartColorBlock)
+				dest.fillRect(box->box, dest.format.RGBToColor(0, 0, 0));
+		}
 
 		if (part.type == kPartPhazer)
 			_toolkit.drawText(dest, Common::String::format("%u", part.behavior), box->box, style);
@@ -1144,10 +1203,6 @@ private:
 		for (uint i = 0; stays && i < ARRAYSIZE(kPlaceItems); i++)
 			_ui.show(kPlaceItems[i], false);
 
-		if (_toolkit.isLatest()) {
-			_ui.showNamed("DELAY_ENTRY", _bench.level().goalHold() != 0 || _field == kDelay);
-			_ui.showNamed("PART_COUNT_ENTRY", (one && one->count) || _field == kCount);
-		}
 
 		_ui.show(kStateText, hasStates());
 		_ui.show(kStateUp, _states.size() > 1);
@@ -1166,8 +1221,10 @@ private:
 		on(kUsesCount, one && one->count);
 		on(kUsesDelay, _bench.level().goalHold() != 0);
 
-		_ui.setText(kCount, one && one->count ? Common::String::format("%d", one->count) : "");
-		_ui.setText(kDelay, _bench.level().goalHold() ? Common::String::format("%u", _bench.level().goalHold()) : "");
+		const Common::String none = _toolkit.isLatest() ? "0" : "";
+
+		_ui.setText(kCount, one && one->count ? Common::String::format("%d", one->count) : none);
+		_ui.setText(kDelay, _bench.level().goalHold() ? Common::String::format("%u", _bench.level().goalHold()) : none);
 	}
 
 	LaterWorkbench &_bench;
@@ -1186,6 +1243,9 @@ GoalsChoice showGoals(LaterEngine &engine, LaterWorkbench &bench, uint part, boo
 	do {
 		GoalsDialog dialog(engine, bench, part, advanced);
 
+		if (engine.isLatest() && engine.isFirst(advanced ? kFirstAdvanced : kFirstNormal))
+			dialog.speak(advanced ? "HELP4002.WAV" : "HELP4003.WAV", kFirstWait);
+
 		id = dialog.run();
 		advanced = dialog.isAdvanced();
 		changed = changed || dialog.changedAny();
@@ -1200,7 +1260,7 @@ bool placeGoal(LaterWorkbench &bench, uint part, const Common::Rect &box) {
 
 // Somebody to say how to go about it
 
-class GuideDialog : public LaterDialog {
+class GuideDialog : public SpokenDialog {
 public:
 	enum {
 		kProfessor = 0x5a42,
@@ -1216,10 +1276,13 @@ public:
 		kButtonHelp
 	};
 
-	GuideDialog(LaterEngine &engine, const Common::String &text, bool mayGoBack, bool last) : LaterDialog(engine, "HELP") {
+	GuideDialog(LaterEngine &engine, uint line, bool mayGoBack, bool last) : SpokenDialog(engine, "HELP") {
+		const Common::String text = _toolkit.text("PROFESOR.RES", line);
+
 		if (_toolkit.isLatest()) {
 			_ui.showGroup("PH_GREY_BACK", !mayGoBack);
-			_ui.setText(kText, text);
+			setText(text);
+			speak(Common::String::format("HELP1%03u.WAV", line), 500);
 			_yes = kGoOn;
 			_no = kBye;
 
@@ -1244,7 +1307,7 @@ public:
 	}
 
 	/** The same, but to write a name. */
-	GuideDialog(LaterEngine &engine, const Common::String &text, const Common::String &name) : LaterDialog(engine, "HELP") {
+	GuideDialog(LaterEngine &engine, const Common::String &text, const Common::String &name) : SpokenDialog(engine, "HELP") {
 		static const uint16 kUnused[] = {kGoOn, kBye, kGoBack, kDone, kUp, kDown, kButtonHelp};
 		static const uint kLongest = 30;
 
@@ -1260,16 +1323,25 @@ public:
 	Common::String name() { return _ui.item(kField) ? _ui.item(kField)->text : ""; }
 
 protected:
+	void press(uint16 id) override {
+		if (_toolkit.isLatest())
+			SpokenDialog::press(id);
+		else
+			finish(id);
+	}
+
 	void tick() override {
 		static const uint kLength = 40;
 
-		if (InterfaceItem *const item = _ui.item(kProfessor))
+		if (_toolkit.isLatest())
+			SpokenDialog::tick();
+		else if (InterfaceItem *const item = _ui.item(kProfessor))
 			item->picture = _ticks % kLength;
 	}
 };
 
 GuideChoice showGuide(LaterEngine &engine, uint line, bool mayGoBack, bool last) {
-	switch (GuideDialog(engine, engine.toolkit().text("PROFESOR.RES", line), mayGoBack, last).run()) {
+	switch (GuideDialog(engine, line, mayGoBack, last).run()) {
 	case GuideDialog::kGoOn:
 	case GuideDialog::kDone:
 		return kGuideGoOn;

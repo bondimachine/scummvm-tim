@@ -187,7 +187,7 @@ static const struct {
 void LaterSimulation::setUp(Body *body) {
 	(this->*routinesOf(body->type).setUp)(body);
 
-	for (uint i = 0; _renderer->isDrawnAnew() && i < ARRAYSIZE(kNewWheels); i++) {
+	for (uint i = 0; _rules >= kRulesNewest && i < ARRAYSIZE(kNewWheels); i++) {
 		if (kNewWheels[i].type == body->type) {
 			body->beltX = body->is(kBodyTurned) ? kNewWheels[i].turnedX : kNewWheels[i].x;
 			body->beltY = kNewWheels[i].y;
@@ -275,6 +275,10 @@ bool LaterSimulation::isWhereItShows(const Body *body) const {
 
 	case kTypeCat: {
 		const bool turned = body->picture >= startOf(body, 9);
+
+		if (_rules >= kRulesNewest && body->picture == startOf(body, turned ? 9 : 1))
+			return true;
+
 		return body->picture >= startOf(body, turned ? 0xb : 8) && body->picture < startOf(body, turned ? 0xa : 5);
 	}
 
@@ -1538,6 +1542,8 @@ void LaterSimulation::workGenerator(Body *body) {
 		}
 
 		place(body);
+	} else if (_rules >= kRulesNewest && body->picture > 2) {
+		body->picture = plugsIn(body);
 	}
 
 	passPower(body);

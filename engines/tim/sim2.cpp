@@ -94,18 +94,21 @@ void LaterSimulation::add(Body *body, bool loose) {
 	const int mass = (*_kinds)[body->type].mass;
 
 	// The lightest go first, and among those as heavy the lowest and the
-	// furthest right. Only cages go from the top down.
+	// furthest right. Only cages go from the top down, and ropes used to go
+	// before all of them.
 	for (; *at; at = &(*at)->next) {
 		const Body *const other = *at;
 		const int otherMass = (*_kinds)[other->type].mass;
 
 		if (body->more & kBodyScenery) {
 			// It goes behind all that is not.
+		} else if (_rules >= kRulesNewest && (other->more & kBodyScenery)) {
+			break;
 		} else if (mass != otherMass) {
 			if (mass < otherMass)
 				break;
 		} else {
-			if (isRope(body))
+			if (isRope(body) && _rules < kRulesNewest)
 				break;
 
 			const bool cages = body->type == kCage && other->type == kCage;
@@ -201,7 +204,7 @@ void LaterSimulation::place(Body *body) const {
 			body->height = frame ? frame->height : 0;
 		}
 
-		if (body->type == kPartMel && _renderer->isDrawnAnew()) {
+		if (body->type == kPartMel && _rules >= kRulesNewest) {
 			int picture = body->picture;
 
 			for (uint i = 0; i < ARRAYSIZE(kMelSizes); i++) {
@@ -278,6 +281,7 @@ void LaterSimulation::build(Renderer &renderer, Kinds &kinds, const Level &level
 
 	clear();
 	_renderer = &renderer;
+	_rules = renderer.isDrawnAnew() ? kRulesNewest : kRulesLater;
 	_kinds = &kinds;
 	_parts = parts;
 	_gravity = level.gravity();
@@ -290,7 +294,7 @@ void LaterSimulation::build(Renderer &renderer, Kinds &kinds, const Level &level
 
 		bodies[i] = nullptr;
 
-		if (part.placement == kPlacementBin || part.type >= kKindCount)
+		if (part.placement == kPlacementBin || part.type >= kinds.count())
 			continue;
 
 		Body *const body = newBody(part.type);
@@ -913,14 +917,16 @@ bool LaterSimulation::turnGear(Body *gear, Body *other, bool meshed, bool stuck)
 }
 
 void LaterSimulation::showGear(Body *gear, bool stuck) {
+	const int last = _rules >= kRulesNewest ? 3 : 4;
+
 	if (gear->run > 0) {
 		gear->picture = gear->picture ? gear->picture + 1 : 2;
 
-		if (gear->picture == 5)
+		if (gear->picture > last)
 			gear->picture = 1;
 	} else if (gear->run < 0) {
 		if (--gear->picture <= 0)
-			gear->picture = 4;
+			gear->picture = last;
 	}
 
 	gear->extra = gear->run;

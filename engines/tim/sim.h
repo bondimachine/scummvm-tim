@@ -47,6 +47,9 @@ struct Beam {
 			x(a), y(b), glassX(c), glassTop(d), glassBottom(e) {}
 };
 
+/** Puzzle 78 as it is in the demo, where nothing lures the cat away. */
+static const uint kMiceOfDemo = 178;
+
 /**
  * A running machine of The Incredible Machine, or of The Even More Incredible
  * Machine, which goes thirty or so steps a second.

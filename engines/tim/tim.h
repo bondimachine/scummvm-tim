@@ -251,6 +251,7 @@ private:
 
 	// Points and passwords
 	uint puzzle() const;
+	uint goalPuzzle() const; ///< the one whose rules it goes by
 	void unlock(uint puzzle);
 	void tryPassword();
 
@@ -270,11 +271,13 @@ private:
 
 	// The title and the credits
 	void startIntro();
+	bool showTitlePicture();
 	void endIntro();
 	void nextIntro();
 	bool loadScene(const char *name);
 	void stepIntro();
 	void drawIntro();
+	bool isPictureScene() const { return _scene == kSceneMaker || _scene == kScenePicture; }
 	void setBrightness(uint brightness);
 
 	// Building
@@ -341,6 +344,7 @@ private:
 
 	TimArchive *_archive;
 	bool _evenMore;                 ///< whether it is The Even More Incredible Machine
+	bool _demo;                     ///< or the demo of the first one
 	Renderer *_renderer;
 	Level *_level;
 	Simulation _simulation;
@@ -400,7 +404,7 @@ private:
 	Common::StringArray _machines;
 
 	// The title and the credits
-	enum Scene { kSceneMaker = 0, kSceneTitle, kSceneCredits };
+	enum Scene { kSceneMaker = 0, kScenePicture, kSceneTitle, kSceneCredits };
 
 	Scene _scene;
 	uint _sceneStep;

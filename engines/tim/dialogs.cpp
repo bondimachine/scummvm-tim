@@ -22,6 +22,8 @@
 #include "audio/mixer.h"
 
 #include "common/config-manager.h"
+#include "common/algorithm.h"
+#include "common/tokenizer.h"
 #include "common/system.h"
 
 #include "engines/metaengine.h"
@@ -50,7 +52,7 @@ static const int kDarkBox = 1;
 static const int kListEdge = 6;
 
 LaterDialog::LaterDialog(LaterEngine &engine, const char *name, bool wholeScreen) : _engine(engine), _toolkit(engine.toolkit()),
-	_ui(engine.toolkit(), name), _yes(0), _no(0), _field(0), _most(0), _ticks(0), _overGoal(true), _wholeScreen(wholeScreen),
+	_ui(engine.toolkit(), name), _staysUp(false), _yes(0), _no(0), _field(0), _most(0), _ticks(0), _overGoal(true), _wholeScreen(wholeScreen),
 	_finished(false), _result(0), _pressed(0), _held(false), _asking(false) {
 	// The paper goes behind what the puzzle is about as well.
 	for (uint i = 0; i < _ui.items().size(); i++) {
@@ -180,8 +182,12 @@ uint16 LaterDialog::run() {
 	Graphics::Surface before;
 	bool typing = false;
 
-	if (!_ui.loaded())
+	if (!_ui.loaded()) {
+		if (_engine.isDemo())
+			tellNotInDemo(_engine);
+
 		return 0;
+	}
 
 	_finished = false;
 	_result = 0;
@@ -190,7 +196,10 @@ uint16 LaterDialog::run() {
 	before.copyFrom(screen);
 	_behind.copyFrom(screen);
 
-	if (!_wholeScreen) {
+	for (uint i = 0; i < _voices.size(); i++)
+		_engine.say(_voices[i], i ? 0 : _voiceWait);
+
+	if (!_wholeScreen && !_toolkit.isLatest()) {
 		_toolkit.dim(_behind, Common::Rect(0, 0, _engine.screen().w, _engine.goalTop()));
 
 		if (_overGoal)
@@ -205,7 +214,10 @@ uint16 LaterDialog::run() {
 		if (InterfaceItem *const field = _field ? _ui.item(_field) : nullptr)
 			field->writing = (_ticks / 8) % 2;
 
-		_ui.draw(screen, _held ? _pressed : 0);
+		const Common::Point mouse = _engine.input().mouse;
+
+		animate();
+		_ui.draw(screen, _held ? _pressed : 0, _toolkit.isLatest() && !_toolkit.touch() ? _ui.buttonAt(mouse.x, mouse.y) : 0);
 
 		if (InterfaceItem *const field = _field ? _ui.item(_field) : nullptr)
 			field->writing = false;
@@ -244,9 +256,9 @@ uint16 LaterDialog::run() {
 			_held = over != 0;
 			_repeater.start();
 
-			if (over)
-				_engine.playSound(kSoundButton);
-			else
+			if (over && _ui.item(over)->sound >= 0)
+				_engine.playSound(_ui.item(over)->sound ? _ui.item(over)->sound : kSoundButton);
+			else if (!over)
 				click(input.mouse.x, input.mouse.y);
 		} else if (item && item->kind == InterfaceItem::kRepeating) {
 			const uint16 id = _pressed;
@@ -272,7 +284,10 @@ uint16 LaterDialog::run() {
 				if (item->kind == InterfaceItem::kSwitch)
 					item->on = !item->on;
 
-				press(id);
+				if (id == kSayAgain)
+					sayAgain();
+				else
+					press(id);
 			}
 		}
 
@@ -304,13 +319,81 @@ uint16 LaterDialog::run() {
 
 	_toolkit.touch().showKeyboard(false);
 
-	if (!_wholeScreen)
+	if (_toolkit.isLatest() && (!_voices.empty() || _ui.item(kSayAgain)))
+		_engine.hush();
+
+	// The next one there does not have to be of the whole screen.
+	if (!_staysUp && (!_wholeScreen || _toolkit.isLatest()))
 		screen.copyRectToSurface(before, 0, 0, Common::Rect(before.w, before.h));
 
 	before.free();
 	_behind.free();
 
 	return _result;
+}
+
+void LaterDialog::speak(const Common::String &file, uint wait) {
+	if (_voices.empty())
+		_voiceWait = wait;
+
+	_voices.push_back(file);
+}
+
+void LaterDialog::sayAgain() {
+	_engine.hush();
+
+	for (uint i = 0; i < _voices.size(); i++)
+		_engine.say(_voices[i]);
+}
+
+void LaterDialog::animate() {
+	if (!_toolkit.isLatest())
+		return;
+
+	for (uint i = 0; i < _ui.items().size(); i++) {
+		InterfaceItem &item = _ui.items()[i];
+
+		// The horn only shakes while something comes out of it.
+		if (item.name.hasSuffix("_HORN"))
+			item.picture = _engine.isSpeaking() ? _ticks % _ui.pictureCount(item) : 0;
+		else if (item.moves)
+			item.picture = _ticks % _ui.pictureCount(item);
+	}
+}
+
+void SpokenDialog::setText(const Common::String &text) {
+	const InterfaceItem *const words = _ui.item(kSpoken);
+
+	if (!words)
+		return;
+
+	_lines.clear();
+	_toolkit.breakText(text, words->box.width(), words->font, _lines);
+	_shown = MAX(1, words->box.height() / _toolkit.font(words->font).getFontHeight());
+	turnTo(0);
+}
+
+void SpokenDialog::turnTo(int line) {
+	Common::String page;
+
+	_first = CLIP<int>(line, 0, MAX(0, most()));
+
+	for (uint i = _first; i < _lines.size() && i < _first + _shown; i++)
+		page += _lines[i] + "\n";
+
+	_ui.setText(kSpoken, page);
+}
+
+void SpokenDialog::press(uint16 id) {
+	if (id == kUp || id == kDown)
+		turnTo((int)_first + (id == kUp ? -1 : 1));
+	else
+		finish(id);
+}
+
+void SpokenDialog::tick() {
+	_ui.setKnob(kKnob, kTrack, _first, most());
+	_ui.showNamed("GREY_KNOB", most() <= 0);
 }
 
 void LaterDialog::help(uint topic) {
@@ -328,8 +411,19 @@ uint helpAt(LaterEngine &engine, const Interface &ui, int x, int y) {
 	return 0;
 }
 
+/** On a list of Contraptions. */
+int LaterDialog::lineHeight(const InterfaceItem &item) const {
+	static const int kMore = 5;
+
+	// There is something more between those with a picture.
+	return _toolkit.font(item.font).getFontHeight() + (item.columns.empty() ? 0 : kMore);
+}
+
 uint LaterDialog::linesIn(uint16 id) const {
 	const InterfaceItem *const item = _ui.item(id);
+
+	if (item && _toolkit.isLatest())
+		return item->box.height() / lineHeight(*item);
 
 	return item ? (item->box.height() - 2 * kListEdge) / (_toolkit.font(0).getFontHeight() + 2) : 0;
 }
@@ -340,7 +434,8 @@ int LaterDialog::lineAt(uint16 id, int x, int y, uint first) const {
 	if (!item || !item->box.contains(x, y))
 		return -1;
 
-	const int line = (y - item->box.top - kListEdge) / (_toolkit.font(0).getFontHeight() + 2);
+	const int line = _toolkit.isLatest() ? (y - item->box.top) / _toolkit.font(item->font).getFontHeight() :
+		(y - item->box.top - kListEdge) / (_toolkit.font(0).getFontHeight() + 2);
 
 	return line >= 0 && line < (int)linesIn(id) ? first + line : -1;
 }
@@ -351,6 +446,39 @@ void LaterDialog::drawList(Graphics::Surface &dest, uint16 id, const Common::Str
 
 	if (!item)
 		return;
+
+	if (_toolkit.isLatest()) {
+		const int high = lineHeight(*item);
+		const Common::Point at = _engine.input().mouse;
+		const int over = item->overInk < 0 ? -1 : lineAt(id, at.x, at.y, first);
+		TextStyle look;
+
+		look.font = item->font;
+		look.shadow = item->shadow;
+		look.middle = false;
+
+		for (uint i = 0; i < linesIn(id) && first + i < lines.size(); i++) {
+			const int y = item->box.top + i * high;
+			int x = item->box.left;
+			Common::StringTokenizer parts(lines[first + i], "\t");
+
+			look.ink = (int)(first + i) == chosen ? item->chosenInk : (int)(first + i) == over ? item->overInk : item->ink;
+
+			for (uint k = 0; k < MAX<uint>(item->columns.size(), 1); k++) {
+				const int right = item->columns.empty() ? item->box.right : x + item->columns[k].width;
+				Common::String line = item->columns.empty() ? lines[first + i] : parts.nextToken();
+
+				while (!line.empty() && _toolkit.font(item->font).getStringWidth(line) > right - x)
+					line.deleteLastChar();
+
+				look.align = item->columns.empty() ? (TextStyle::Align)item->textFlags : item->columns[k].toRight ? TextStyle::kRight : TextStyle::kLeft;
+				_toolkit.drawText(dest, line, Common::Rect(x, y, right, y + high), look);
+				x = right;
+			}
+		}
+
+		return;
+	}
 
 	const int height = _toolkit.font(0).getFontHeight() + 2;
 	const uint count = linesIn(id);
@@ -512,35 +640,65 @@ public:
 LatestQuestionDialog::LatestQuestionDialog(LaterEngine &engine, const Common::String &text, uint yes, uint no, uint16 field) :
 	LaterDialog(engine, "GENERIC") {
 	static const uint16 kFrame = 1, kText = 2;
-	static const int kWide = 440, kHigh = 270, kEdge = 60, kButtonWidth = 152, kButtonHeight = 45;
+
+	// What there is around the words, and around those of a button.
+	static const int kLeft = 56, kTop = 61, kRight = 54, kBottom = 71;
+	static const int kButtonEdges = 69, kButtonWidth = 129, kButtonHeight = 45;
+	static const int kButtonsHigh = 55, kButtonsLeft = 55, kButtonsRight = 57, kButtonsBelow = 111;
+	static const int kNarrowest = 288, kLowest = 80;
 
 	TextStyle style;
+	const Common::String plain = Toolkit::plainText(text, style);
+	const int line = _toolkit.font(0).getFontHeight();
 	Common::StringArray lines;
+	int wide = 0;
 
-	_toolkit.breakText(Toolkit::plainText(text, style), kWide - 2 * kEdge, style.font, lines);
+	// It is to be some four times as wide as it is high.
+	_toolkit.breakText(plain, 99999, 0, lines);
 
-	const int line = _toolkit.font(style.font).getFontHeight();
-	const int high = MAX(kHigh, (int)lines.size() * line + 2 * kEdge + kButtonHeight + (field ? 2 * line : 0));
-	const int buttons = high - kEdge - kButtonHeight + 8;
-	const int words = buttons - 6 - (field ? 2 * line : 0);
+	for (uint i = 0; i < lines.size(); i++)
+		wide = MAX(wide, _toolkit.font(0).getStringWidth(lines[i]));
 
-	_ui.add(kFrame, InterfaceItem::kPicture, Common::Rect(kWide, high), false, 0, true);
-	_ui.add(kText, InterfaceItem::kPicture, Common::Rect(kEdge, kEdge, kWide - kEdge, words), false, 0, false);
+	const int most = 4 * (int)sqrt(wide * (int)lines.size() * line * 2 / 5.0);
+
+	lines.clear();
+	_toolkit.breakText(plain, most, 0, lines);
+	wide = 0;
+
+	for (uint i = 0; i < lines.size(); i++)
+		wide = MAX(wide, _toolkit.font(0).getStringWidth(lines[i]));
+
+	const Common::String agree = _toolkit.message(yes), refuse = no ? _toolkit.message(no) : "";
+	const int agreeWidth = MAX(_toolkit.font(1).getStringWidth(agree) + kButtonEdges, kButtonWidth);
+	const int refuseWidth = MAX(_toolkit.font(1).getStringWidth(refuse) + kButtonEdges, kButtonWidth);
+
+	wide = MAX(MAX(wide + 2, kNarrowest), agreeWidth - 10 + (no ? refuseWidth : 0));
+
+	const int words = MAX<int>(lines.size() * line, kLowest);
+	const int fieldHeight = field ? 2 * line : 0;
+	const int all = kLeft + wide + kRight;
+	const int high = kTop + words + fieldHeight + kBottom + kButtonsHigh;
+	const int buttons = high - kButtonsBelow;
+
+	_ui.add(kFrame, InterfaceItem::kPicture, Common::Rect(all, high), false, 0, true);
+	_ui.add(kText, InterfaceItem::kPicture, Common::Rect(kLeft, kTop, kLeft + wide, kTop + words), false, 0, false);
 	_ui.setText(kText, text);
 
 	if (field) {
-		_ui.add(field, InterfaceItem::kLabel, Common::Rect(kEdge, words, kWide - kEdge, words + line + 4), false, 0, false);
+		_ui.add(field, InterfaceItem::kLabel, Common::Rect(kLeft, kTop + words, kLeft + wide, kTop + words + line + 4), false, 0, false);
 		_ui.setText(field, "");
 	}
 
-	const int left = no ? kEdge : (kWide - kButtonWidth) / 2;
+	const int left = no ? MAX((all / 2 - agreeWidth) / 2, kButtonsLeft) : (all - agreeWidth) / 2;
 
-	_ui.add(kAgree, InterfaceItem::kButton, Common::Rect(left, buttons, left + kButtonWidth, buttons + kButtonHeight), false, 0, false);
-	_ui.setText(kAgree, _toolkit.message(yes));
+	_ui.add(kAgree, InterfaceItem::kButton, Common::Rect(left, buttons, left + agreeWidth, buttons + kButtonHeight), false, 0, false);
+	_ui.setText(kAgree, agree);
 
 	if (no) {
-		_ui.add(kRefuse, InterfaceItem::kButton, Common::Rect(kWide - kEdge - kButtonWidth, buttons, kWide - kEdge, buttons + kButtonHeight), false, 0, false);
-		_ui.setText(kRefuse, _toolkit.message(no));
+		const int right = MIN(all / 2 + (all / 2 - refuseWidth) / 2, all - refuseWidth - kButtonsRight);
+
+		_ui.add(kRefuse, InterfaceItem::kButton, Common::Rect(right, buttons, right + refuseWidth, buttons + kButtonHeight), false, 1, false);
+		_ui.setText(kRefuse, refuse);
 	}
 
 	_yes = kAgree;
@@ -559,6 +717,17 @@ bool ask(LaterEngine &engine, uint text, uint yes, uint no, uint title) {
 	return ask(engine, engine.toolkit().message(text), yes, no, title);
 }
 
+void tellWebIsGone(LaterEngine &engine) {
+	ask(engine, "This was on the web site of the game, which is no longer there.", kMessageOk);
+}
+
+void tellNotInDemo(LaterEngine &engine, uint text) {
+	if (engine.toolkit().isLatest())
+		ask(engine, "This item is not available in the demo.", kMessageOk);
+	else if (text)
+		ask(engine, text, kMessageOk);
+}
+
 // The main menu
 
 class MenuDialog : public LaterDialog {
@@ -573,22 +742,55 @@ public:
 		kBuilder,
 		kQuit,
 		kText,
-		kPreferences
+		kPreferences,
+		kDiploma,
+		kSwap
 	};
 
 	/** With nothing done for this long, it goes and shows something. */
 	static const uint kPatience = 0xe10 / 3;
+	static const uint kSureToQuit = 113;
 
 	MenuDialog(LaterEngine &engine) : LaterDialog(engine, "MAINMENU", true), _idle(0) {
+		_staysUp = true;
 		_ui.setPaper(Paper("MAINBUTN.BMP", 4), 3);
 		_no = kQuit;
+
+		_ui.show(kDiploma, !engine.player().diplomaName.empty());
+
+		if (_toolkit.isLatest())
+			greet(engine.nextGreeting(), 1000);
 	}
 
 protected:
+	/** All of it the first time, some the second, and no more then. */
+	void greet(uint time, uint wait) {
+		static const char *const kGreetings[] = {"HELP2901.WAV", "HELP2902.WAV", "HELP2903.WAV"};
+
+		if (time == 0) {
+			speak(kGreetings[0], wait);
+			speak(kGreetings[1]);
+		} else if (time == 1) {
+			speak(kGreetings[2], wait);
+		}
+	}
+
+	void sayAgain() override {
+		static const char *const kAgain[][2] = {{"HELP2901.WAV", "HELP2902.WAV"}, {"HELP2903.WAV", nullptr}};
+		const char *const *const again = kAgain[_asked++ % 2];
+
+		_engine.hush();
+
+		for (uint i = 0; i < 2 && again[i]; i++)
+			_engine.say(again[i], i * 200);
+	}
+
 	void press(uint16 id) override {
 		if (id == kHelp)
 			help(16001);
-		else
+		else if (id == kSwap)
+			tellWebIsGone(_engine);
+		else if (id != kQuit || !_toolkit.isLatest() || ask(_engine, kSureToQuit, kMessageYes, kMessageNo))
 			finish(id);
 	}
 
@@ -616,19 +818,21 @@ protected:
 		_idle = input.mouse != _was || input.down ? 0 : _idle + 1;
 		_was = input.mouse;
 
-		if (_idle >= kPatience)
+		if (_idle >= kPatience && _engine.hasTours())
 			finish(0);
 	}
 
 private:
 	uint _idle;
+	uint _asked = 0;
 	Common::Point _was;
 };
 
 void LaterEngine::runMenu(bool signIn) {
-	static const uint kSureToQuit = 113;
 	static const uint kTours = 6;
 	static const uint kAboutMenu = 16001;
+	static const uint kNoSignIn = 407;
+	static const uint kNoBuilder = 408;
 
 	if (signIn && !_hasLoaded)
 		showSignIn(*this);
@@ -642,7 +846,14 @@ void LaterEngine::runMenu(bool signIn) {
 
 		playMusic(1000);
 
-		switch (MenuDialog(*this).run()) {
+		const uint16 choice = MenuDialog(*this).run();
+
+		// In the last one it is asked for only when it matters.
+		if (isLatest() && !_signedIn && !isDemo() && (choice == MenuDialog::kPlay || choice == MenuDialog::kWorkshop || choice == MenuDialog::kTwoPlayers ||
+										 choice == MenuDialog::kBuilder || choice == MenuDialog::kPreferences) && !showSignIn(*this))
+			continue;
+
+		switch (choice) {
 		case MenuDialog::kPlay:
 			showBoard(*this, kModePlay);
 			break;
@@ -653,6 +864,11 @@ void LaterEngine::runMenu(bool signIn) {
 			showBoard(*this, kModeTwoPlayers);
 			break;
 		case MenuDialog::kTour:
+			if (isDemo() && !isLatest()) {
+				showOrderPictures();
+				break;
+			}
+
 			// The last of them had Windows show a manual there, which is not
 			// for reading here.
 			if (!hasTours()) {
@@ -664,16 +880,32 @@ void LaterEngine::runMenu(bool signIn) {
 				showBoard(*this, kModeTour, tour);
 			break;
 		case MenuDialog::kSignIn:
-			showSignIn(*this);
+			if (isDemo()) {
+				tellNotInDemo(*this, kNoSignIn);
+				break;
+			}
+
+			_signedIn = showSignIn(*this) || _signedIn;
 			break;
 		case MenuDialog::kBuilder:
+			if (isDemo()) {
+				tellNotInDemo(*this, kNoBuilder);
+				break;
+			}
+
 			showBoard(*this, kModeBuilder);
 			break;
 		case MenuDialog::kPreferences:
 			showPreferences(*this);
 			break;
+		case MenuDialog::kDiploma:
+			showDiploma(*this, false);
+			break;
 		case MenuDialog::kQuit:
-			if (ask(*this, kSureToQuit, kMessageYes, kMessageNo))
+			if (isDemo() && isLatest())
+				showOrderPictures();
+
+			if (_toolkit->isLatest() || ask(*this, MenuDialog::kSureToQuit, kMessageYes, kMessageNo))
 				return;
 			break;
 		default:
@@ -682,6 +914,96 @@ void LaterEngine::runMenu(bool signIn) {
 			break;
 		}
 	}
+}
+
+// What is on the screens that look like one
+
+bool LaterDialog::drawCredits(Graphics::Surface &dest, const char *where, uint32 since) {
+	static const int kFromTop = 20, kFromBottom = 44;
+	static const uint kSpeed = 28;
+	static const char *const kVersion = "Final version 1.0.0.0";
+
+	const InterfaceItem *const box = _ui.named(where);
+	const Common::StringArray &lines = _toolkit.lines("CREDITS.TBT");
+
+	if (!box || lines.empty())
+		return false;
+
+	const uint plain = _toolkit.fontNamed("CreditsText.tbf"), picked = _toolkit.fontNamed("CreditsHiLight.tbf");
+	const int high = _toolkit.font(plain).getFontHeight() + 4;
+	const int gone = (g_system->getMillis() - since) * kSpeed / 1000;
+	Graphics::Surface window = dest.getSubArea(box->box);
+	Graphics::Surface behind;
+
+	behind.create(window.w, high, window.format);
+
+	int y = window.h / 2 - gone;
+
+	for (uint i = 0; i < lines.size() && y < window.h; i++, y += high) {
+		Common::String line = lines[i];
+
+		if (y + high <= 0)
+			continue;
+
+		// What comes after a bar is for those who know where to look.
+		if (line.contains('|'))
+			line = line.substr(0, line.findFirstOf('|'));
+
+		if (line.contains('%'))
+			line = kVersion;
+
+		const char kind = line.empty() ? 0 : line[0];
+		const bool special = kind == '_' || kind == ':' || kind == '>';
+
+		if (special)
+			line.deleteChar(0);
+
+		TextStyle style;
+		const Common::Rect area(0, y, window.w, y + high);
+		const Common::Rect shown = area.findIntersectingRect(Common::Rect(window.w, window.h));
+		const int ink = kind == ':' ? 0x6a006a : kind == '_' ? 0xbd0f32 : 0x1a0065;
+		const int wide = _toolkit.font(special ? picked : plain).getStringWidth(line);
+
+		behind.copyRectToSurface(window, 0, 0, shown);
+		style.font = special ? picked : plain;
+		style.middle = false;
+
+		for (uint k = 0; k < 2; k++) {
+			Common::Rect at = area;
+
+			// There is something white behind it.
+			if (!k)
+				at.translate(-1, 1);
+
+			style.ink = k ? ink : 0xffffff;
+			_toolkit.drawText(window, line, at, style);
+
+			if (kind == ':')
+				window.fillRect(Common::Rect((window.w - wide) / 2 - 2, at.bottom - 4, (window.w + wide) / 2 + 2, at.bottom - 3).findIntersectingRect(Common::Rect(window.w, window.h)),
+								window.format.RGBToColor(style.ink >> 16, style.ink >> 8, style.ink));
+		}
+
+		// It fades away on both ends.
+		const int part = y < kFromTop ? MAX(y, 0) * 256 / kFromTop : y > window.h - kFromBottom ? (window.h - y) * 256 / kFromBottom : 256;
+
+		for (int row = 0; part < 256 && row < shown.height(); row++) {
+			for (int x = 0; x < window.w; x++) {
+				byte r, g, b, r2, g2, b2;
+				const uint32 now = window.getPixel(x, shown.top + row), before = behind.getPixel(x, row);
+
+				if (now == before)
+					continue;
+
+				window.format.colorToRGB(now, r, g, b);
+				window.format.colorToRGB(before, r2, g2, b2);
+				window.setPixel(x, shown.top + row, window.format.RGBToColor(r2 + (r - r2) * part / 256, g2 + (g - g2) * part / 256, b2 + (b - b2) * part / 256));
+			}
+		}
+	}
+
+	behind.free();
+
+	return gone <= (int)lines.size() * high;
 }
 
 // Who is playing
@@ -701,11 +1023,8 @@ public:
 		_yes = _no = kDone;
 
 		if (_toolkit.isLatest()) {
-			static const char *const kUnused[] = {"SI_CREDITS", "SI_LIST_UNDERSCORE", "SI_LIGHT_ON"};
-
-			for (uint i = 0; i < ARRAYSIZE(kUnused); i++)
-				_ui.showGroup(kUnused[i], false);
-
+			_ui.showNamed("LIGHT_ON", false);
+			showCredits(false);
 			_no = kBack;
 			_first = MAX(0, _chosen - (int)linesIn(kList) + 1);
 			return;
@@ -724,6 +1043,13 @@ public:
 		}
 	}
 
+	/** Whether anybody signed in. */
+	bool take() {
+		const uint16 id = run();
+
+		return id && id != kBack;
+	}
+
 protected:
 	enum {
 		kPlatform = 0x61a9,
@@ -734,6 +1060,8 @@ protected:
 		kDone,
 		kBack,
 		kHelp = 0x61b2,
+		kCredits,
+		kRemove,
 		kKnob = 0x61c0,
 		kTrack
 	};
@@ -751,7 +1079,20 @@ protected:
 		static const uint kNewPlayer = 174;
 		static const uint kNameNeeded = 175;
 
+		if (_crediting) {
+			showCredits(false);
+			return;
+		}
+
 		switch (id) {
+		case kCredits:
+			showCredits(true);
+			break;
+
+		case kRemove:
+			remove();
+			break;
+
 		case kUp:
 			if (_first)
 				_first--;
@@ -798,28 +1139,74 @@ protected:
 	void click(int x, int y) override {
 		const int line = lineAt(kList, x, y, _first);
 
-		if (line >= 0 && line < (int)_names.size()) {
+		if (_crediting) {
+			showCredits(false);
+		} else if (line >= 0 && line < (int)_names.size()) {
 			_chosen = line;
 			_ui.setText(kName, _names[line]);
 		}
 	}
 
 	void draw(Graphics::Surface &dest) override {
-		drawList(dest, kList, _names, _first, _chosen, 30);
+		if (_crediting && !drawCredits(dest, "CREDITS", _creditsSince))
+			showCredits(false);
+
+		if (!_crediting)
+			drawList(dest, kList, _names, _first, _chosen, 30);
 	}
 
 	void tick() override {
-		_ui.setKnob(kKnob, kTrack, _first, (int)_names.size() - (int)linesIn(kList));
+		const int most = (int)_names.size() - (int)linesIn(kList);
+
+		_ui.setKnob(kKnob, kTrack, _first, most);
+		_ui.showNamed("GREYED_KNOB", most <= 0);
 	}
 
 private:
+	/** Contraptions has them where the names are. */
+	void showCredits(bool shown) {
+		static const char *const kOthers[] = {"LIST_TITLE", "LIST_UNDERSCORE", "ENTRY", "ENTRY_LABEL"};
+		static const uint kSection = 1, kSignInTitle = 4;
+
+		for (uint i = 0; i < ARRAYSIZE(kOthers); i++)
+			_ui.showNamed(kOthers[i], !shown);
+
+		_ui.showNamed("CREDITS_CLICK_OUT", shown);
+
+		if (InterfaceItem *const title = _ui.named("TITLE"))
+			title->setText(_toolkit.message(kSection, kSignInTitle + shown));
+
+		_crediting = shown;
+		_creditsSince = g_system->getMillis();
+	}
+
+	void remove() {
+		static const uint kSection = 1, kSure = 2, kNotThatOne = 3;
+
+		if (_names[_chosen].equalsIgnoreCase(_toolkit.message(6, 0))) {
+			ask(_engine, _toolkit.message(kSection, kNotThatOne), 107);
+			return;
+		}
+
+		if (!ask(_engine, Common::String::format(_toolkit.message(kSection, kSure).c_str(), _names[_chosen].c_str()), kMessageYes, kMessageNo))
+			return;
+
+		_engine.removePlayer(_chosen);
+		_names.remove_at(_chosen);
+		_chosen = MIN<int>(_chosen, _names.size() - 1);
+		_first = MIN<uint>(_first, MAX<int>(0, (int)_names.size() - (int)linesIn(kList)));
+		_ui.setText(kName, _names[_chosen]);
+	}
+
+	bool _crediting = false;
+	uint32 _creditsSince = 0;
 	Common::StringArray _names;
 	uint _first;
 	int _chosen;
 };
 
-void showSignIn(LaterEngine &engine) {
-	SignInDialog(engine).run();
+bool showSignIn(LaterEngine &engine) {
+	return SignInDialog(engine).take();
 }
 
 class PreferencesDialog : public LaterDialog {
@@ -914,7 +1301,15 @@ public:
 		read("SOUND.RES", _tunes[1]);
 		_yes = kApply;
 		_no = kBack;
-		turnTo(kGraphics);
+
+		// It starts at what is heard.
+		for (uint i = 0; i < _tunes[0].size(); i++) {
+			if (_tunes[0][i].id == _engine.music())
+				_chosen[0] = i;
+		}
+
+		scroll(0, _chosen[0] - (int)linesIn(kMusicList) + 2);
+		turnTo(kMusic);
 	}
 
 protected:
@@ -954,7 +1349,8 @@ protected:
 		kMusicVolumeKnob,
 		kMusicVolumeTrack,
 		kFullscreenOn,
-		kFullscreenOff
+		kFullscreenOff,
+		kVoiceButtons ///< one for each of how loud it can be
 	};
 
 	struct Tune {
@@ -993,6 +1389,10 @@ protected:
 			tune.name = _engine.description(file, tune.id);
 			tunes.push_back(tune);
 		}
+
+		Common::sort(tunes.begin(), tunes.end(), [](const Tune &one, const Tune &other) {
+			return one.name.compareToIgnoreCase(other.name) < 0;
+		});
 	}
 
 	void turnTo(uint16 page) {
@@ -1028,6 +1428,10 @@ protected:
 		pair(kGraphics, kInfoOn, !(player.preferences & kPrefersNoInfo));
 		pair(kGraphics, kFullscreenOn, g_system->getFeatureState(OSystem::kFeatureFullscreenMode));
 		pair(kSound, kSoundOn, player.effects);
+
+		for (uint i = 0; i <= kVoiceOff; i++)
+			_ui.show(kVoiceButtons + i, _page == kSound && player.voice == i);
+
 		pair(kMusic, kMusicOn, player.music);
 		_ui.item(_page)->on = true;
 
@@ -1095,6 +1499,12 @@ protected:
 		case kSoundOff:
 			player.effects = !player.effects;
 			break;
+		case kVoiceButtons + kVoiceOn:
+		case kVoiceButtons + kVoiceMuffled:
+		case kVoiceButtons + kVoiceOff:
+			player.voice = (VoiceLoudness)((id - kVoiceButtons + 1) % (kVoiceOff + 1));
+			_engine.hush();
+			break;
 		case kMusicOn:
 		case kMusicOff:
 			player.music = !player.music;
@@ -1130,6 +1540,7 @@ protected:
 
 			player.preferences = _was.preferences;
 			player.effects = _was.effects;
+			player.voice = _was.voice;
 			player.music = _was.music;
 			ConfMan.setInt("music_volume", _wasMusic);
 			ConfMan.setInt("sfx_volume", _wasSound);
@@ -1179,7 +1590,7 @@ private:
 	const Player _was;
 	const int _wasMusic;
 	const int _wasSound;
-	uint16 _page = kGraphics;
+	uint16 _page = kMusic;
 
 	/** The music, and then the other sounds. */
 	Common::Array<Tune> _tunes[2];
@@ -1189,6 +1600,11 @@ private:
 
 void showPreferences(LaterEngine &engine) {
 	if (engine.toolkit().isLatest()) {
+		if (engine.isDemo()) {
+			tellNotInDemo(engine);
+			return;
+		}
+
 		LatestPreferencesDialog(engine).run();
 		return;
 	}
@@ -1264,6 +1680,160 @@ bool showHelp(LaterEngine &engine, uint topic) {
 	const Common::String text = engine.description("HELP.RES", topic);
 
 	return !text.empty() && HelpDialog(engine, text).run() == HelpDialog::kAsk;
+}
+
+bool showButtonHelp(LaterEngine &engine, uint topic) {
+	enum {
+		kMore = 0x5703
+	};
+
+	static const uint kNumberLength = 5;
+	static const uint kNothing = 25000;
+
+	Common::String text = engine.description("PROFDIALOG.TBT", topic);
+
+	if (text.empty())
+		text = engine.description("PROFDIALOG.TBT", kNothing);
+
+	// Which of the voices says it comes first.
+	class ButtonHelpDialog : public SpokenDialog {
+	public:
+		ButtonHelpDialog(LaterEngine &e, const Common::String &t) : SpokenDialog(e, "BUTTONHELP", t.size() > kNumberLength ? t.substr(kNumberLength) : t) {
+			speak(Common::String::format("HELP%04d.WAV", atoi(t.c_str())), 1000);
+			_yes = kMore;
+			_no = kMore + 1;
+		}
+	};
+
+	return ButtonHelpDialog(engine, text).run() == kMore;
+}
+
+uint buttonHelpAt(LaterEngine &engine, const Interface &ui, uint mode, int x, int y) {
+	static const uint kModes = 100000;
+
+	for (uint i = 0; i < ui.items().size(); i++) {
+		const InterfaceItem &item = ui.items()[i];
+
+		if (item.hidden || item.tip <= 0 || !item.box.contains(x, y))
+			continue;
+
+		if (!engine.description("PROFDIALOG.TBT", mode * kModes + item.tip).empty())
+			return mode * kModes + item.tip;
+
+		if (!engine.description("PROFDIALOG.TBT", item.tip).empty())
+			return item.tip;
+	}
+
+	return 0;
+}
+
+/** It goes on from one page to the next, some of which show what they are about. */
+class IntroductionDialog : public SpokenDialog {
+public:
+	IntroductionDialog(LaterEngine &engine, uint category) : SpokenDialog(engine, "INTRO") {
+		const Common::StringArray &lines = _toolkit.lines("PROFINTRO.TBT");
+
+		for (uint i = 0, sections = 0; i < lines.size(); i++) {
+			if (lines[i].hasPrefix("#"))
+				sections++;
+			else if (sections == category + 1 && !lines[i].empty() && Common::isDigit(lines[i][0]))
+				_pages.push_back(lines[i]);
+		}
+
+		_yes = kNext;
+		_no = kDone;
+		turn(0);
+	}
+
+	bool hasPages() const { return !_pages.empty(); }
+
+protected:
+	enum {
+		kNext = 0x5703,
+		kBack,
+		kDone,
+		kIcon
+	};
+
+	void press(uint16 id) override {
+		if (id == kNext && _page + 1 < _pages.size())
+			turn(_page + 1);
+		else if (id == kBack && _page)
+			turn(_page - 1);
+		else if (id == kNext || id == kDone)
+			finish(id);
+		else if (id != kBack)
+			SpokenDialog::press(id);
+	}
+
+	void sayAgain() override {
+		_engine.hush();
+
+		for (uint i = 0; i < _said.size(); i++)
+			_engine.say(_said[i]);
+	}
+
+	void draw(Graphics::Surface &dest) override {
+		static const uint kSide = 36, kEach = 100;
+
+		const InterfaceItem *const box = _ui.item(kIcon);
+		const Animation *const art = _toolkit.animation("HANDLES.ANM");
+
+		if (!box || !art)
+			return;
+
+		int x = box->box.left + (box->box.width() - (int)(_icons.size() * kSide)) / 2;
+
+		// They go through what they do on the board when they are pointed at.
+		for (uint i = 0; i < _icons.size(); i++, x += kSide) {
+			const int start = art->startOf(_icons[i]);
+			uint length = 1;
+
+			while (start + length < art->length() && !art->sequenceAt(start + length))
+				length++;
+
+			_toolkit.renderer().drawAnimation(dest, *art, art->frameFor(start + g_system->getMillis() / kEach % length), x, box->box.top + (box->box.height() - (int)kSide) / 2);
+		}
+	}
+
+private:
+	/** Each page has the voices that say it, and then the pictures it shows. */
+	void turn(uint page) {
+		if (page >= _pages.size())
+			return;
+
+		const char *text = _pages[page].c_str();
+
+		_page = page;
+		_said.clear();
+		_icons.clear();
+
+		for (; Common::isDigit(text[0]) && Common::isDigit(text[1]) && Common::isDigit(text[2]) && text[3] == ' '; text += 4)
+			_said.push_back(Common::String::format("HELP2%03d.WAV", atoi(text)));
+
+		for (; text[0] == '!' && Common::isDigit(text[1]) && Common::isDigit(text[2]) && text[3] == ' '; text += 4)
+			_icons.push_back(atoi(text + 1));
+
+		setText(text);
+		_ui.showNamed("BACK_GRAY", !page);
+		_ui.showNamed("BACK", page != 0);
+		_ui.showNamed("NEXT_GRAY", false);
+		sayAgain();
+	}
+
+	Common::StringArray _pages;
+	Common::StringArray _said;
+	Common::Array<uint> _icons;
+	uint _page = 0;
+};
+
+void showIntroduction(LaterEngine &engine, uint category) {
+	IntroductionDialog dialog(engine, category);
+
+	if (dialog.hasPages())
+		dialog.run();
+
+	engine.hush();
 }
 
 class InfoDialog : public LaterDialog {
@@ -1542,7 +2112,7 @@ public:
 	}
 
 	int value(uint which) const { return _values[which]; }
-	byte color() const { return _color; }
+	uint32 color() const { return _color; }
 
 protected:
 	enum {
@@ -1596,8 +2166,36 @@ protected:
 				_values[which] = CLIP(_values[which] + ((id - kMoreGravity) % 2 ? -by : by), 0, kMost[which]);
 				place(which);
 			}
-		} else if (!refuse())
-			_color = (_color + (id == kNextColor ? 1 : kColors - 1)) % kColors;
+		} else if (!refuse()) {
+			if (_engine.isLatest())
+				_color = otherColor(id == kNextColor);
+			else
+				_color = (_color + (id == kNextColor ? 1 : kColors - 1)) % kColors;
+		}
+	}
+
+	/** Contraptions has more of them, which are not in its palette. */
+	uint32 otherColor(bool next) const {
+		static const uint32 kMixed[] = {
+			0xb700b7, 0x870087, 0x9f00ff, 0x9b00e7, 0x8300cf, 0x0000ef, 0x4343ff, 0x836bb7, 0x70e7ff, 0x9fb3eb,
+			0x9bdbff, 0xbfe3ff, 0x63ab63, 0x6bd38b, 0x00a300, 0x00d700, 0x00ff00, 0x83ff7f, 0x5b6f4f, 0x5bbb00,
+			0x6bdb00, 0x7bf300, 0xcfff93, 0xffff7f, 0xf3f300, 0xf3d700, 0xd7a37b, 0xf3b300, 0xffb311, 0xcb0000,
+			0xa30000, 0x935f3f, 0x9f009f, 0x000000, 0x737373, 0xbf9787, 0xc3c3c3, 0xdfdfe1, 0xffffff
+		};
+		static const uint kUsualOne = 8;
+
+		uint at = kUsualOne;
+
+		for (uint i = 0; i < ARRAYSIZE(kMixed); i++) {
+			if (mixed(kMixed[i]) == _color)
+				at = i;
+		}
+
+		return mixed(kMixed[(at + (next ? 1 : ARRAYSIZE(kMixed) - 1)) % ARRAYSIZE(kMixed)]);
+	}
+
+	static uint32 mixed(uint32 color) {
+		return Level::kMixedColor | (color >> 9 & 0x7c00) | (color >> 6 & 0x3e0) | (color >> 3 & 31);
 	}
 
 	void click(int x, int y) override {
@@ -1635,14 +2233,16 @@ protected:
 	void draw(Graphics::Surface &dest) override {
 		Common::Rect window = _ui.item(kWindow)->box;
 
-		window.grow(-5);
-		dest.fillRect(window, _toolkit.renderer().color(dest, _color));
+		if (!_engine.isLatest())
+			window.grow(-5);
+
+		dest.fillRect(window, _toolkit.boardColor(dest, _color));
 	}
 
 private:
 	bool _mayChange;
 	int _values[2];
-	byte _color;
+	uint32 _color;
 	int _dragged;
 	int _grabbed;
 };
@@ -1667,10 +2267,22 @@ void showGravity(LaterEngine &engine, Level &level, bool &changed) {
 
 // Before and after a puzzle
 
-class CardDialog : public LaterDialog {
+class CardDialog : public SpokenDialog {
 public:
-	CardDialog(LaterEngine &engine, uint category, uint number, const Common::String &title) : LaterDialog(engine, "PUZZDISP") {
+	CardDialog(LaterEngine &engine, uint category, uint number, const Common::String &title, const Common::String &goal, const Common::String &voice) : SpokenDialog(engine, "PUZZDISP") {
 		static const uint16 kName = 0x84d1, kNumber = 0x84d2, kTitle = 0x84d3, kDone = 0x84d4, kFirst = 0x84d5;
+
+		if (!voice.empty())
+			speak(voice, 1000);
+
+		_yes = _no = kDone;
+
+		// Even More Contraptions has only the goal.
+		if (_toolkit.isLatest() && !_ui.named("TYPE")) {
+			_ui.item(kTitle)->id = kSpoken;
+			setText(goal);
+			return;
+		}
 
 		for (uint i = 0; i <= kHomeMadePuzzles; i++)
 			_ui.show(kFirst + i, i == category);
@@ -1684,7 +2296,6 @@ public:
 			_ui.setText(kNumber, _toolkit.message(64) + Common::String::format(" %u", number));
 		_ui.show(kNumber, category != kHomeMadePuzzles);
 		_ui.setText(kTitle, title);
-		_yes = _no = kDone;
 
 		if (InterfaceItem *const item = _ui.item(kNumber)) {
 			item->textX = -1;
@@ -1696,8 +2307,8 @@ public:
 	}
 };
 
-void showPuzzleCard(LaterEngine &engine, uint category, uint number, const Common::String &title) {
-	CardDialog(engine, category, number, title).run();
+void showPuzzleCard(LaterEngine &engine, uint category, uint number, const Common::String &title, const Common::String &goal, const Common::String &voice) {
+	CardDialog(engine, category, number, title, goal, voice).run();
 }
 
 class SolvedDialog : public LaterDialog {
@@ -1714,9 +2325,9 @@ SolvedChoice showSolved(LaterEngine &engine) {
 	return choice ? (SolvedChoice)choice : kPlaySame;
 }
 
-class CategoryDialog : public LaterDialog {
+class CategoryDialog : public SpokenDialog {
 public:
-	CategoryDialog(LaterEngine &engine, uint category) : LaterDialog(engine, "BINSOLVE") {
+	CategoryDialog(LaterEngine &engine, uint category) : SpokenDialog(engine, "BINSOLVE") {
 		static const uint16 kGoldCup = 0x7d12, kSilverCup = 0x7d13, kFirst = 0x7d14, kAll = 5;
 
 		for (uint i = 0; i <= kAll; i++)
@@ -1725,6 +2336,12 @@ public:
 		_ui.show(kGoldCup, category == kAll);
 		_ui.show(kSilverCup, category != kAll);
 		_ui.setText(kText, _toolkit.text("BINSOLVE.RES", category + 1));
+
+		if (_toolkit.isLatest()) {
+			setText(_toolkit.text("BINSOLVE.RES", category + 1));
+			speak(Common::String::format("HELP3%03u.WAV", category + 1), 1000);
+		}
+
 		_animation = _toolkit.isLatest() ? nullptr : _toolkit.animation("PROFESR2.ANM");
 		_yes = _no = 0x7d08;
 	}
@@ -1744,6 +2361,10 @@ private:
 };
 
 void showCategorySolved(LaterEngine &engine, uint category) {
+	// The last demo goes on without a word.
+	if (engine.isDemo() && engine.toolkit().isLatest())
+		return;
+
 	CategoryDialog(engine, category).run();
 }
 
@@ -1801,28 +2422,22 @@ public:
 	};
 
 	static const uint16 kLoad = 0x32df;
+	static const uint16 kRedButton = 0x32e6, kTypesList = 0x32e7;
 
 	PuzzlesDialog(LaterEngine &engine, uint category) : LaterDialog(engine, "DOSBOX", engine.toolkit().isLatest()), _first(0), _chosen(-1) {
 		if (_toolkit.isLatest()) {
-			static const char *const kUnusedParts[] = {
-				"CREDIT_LABEL", "CREDITS_WINDOW", "ADVANCED", "DUAL_TYPE", "TRAP_DUAL_CONTRACT",
-				"TRAP_CONTRACT", "GEARS_RETRACT", "LOAD_RETRACT", "TYPE_LIST", "TYPE_LABEL"
-			};
-
-			for (uint i = 0; i < ARRAYSIZE(kUnusedParts); i++)
-				_ui.showNamed(kUnusedParts[i], false);
-
 			_yes = kLoad;
 			_no = kCancel;
 
-			if (!_ui.item(kList))
-				return;
+			for (uint i = 0; i < kTypes; i++)
+				_types.push_back(_toolkit.message(kNamesSection, kFirstType + i));
+
+			if (InterfaceItem *const types = _ui.item(kTypesList))
+				types->textFlags = TextStyle::kCentered;
 
 			setCategory(category);
 
-			if (InterfaceItem *const title = _ui.named("TITLE"))
-				title->setText(_toolkit.message(6, 3 + category));
-
+			turnTo(kPuzzles);
 			return;
 		}
 
@@ -1887,6 +2502,9 @@ protected:
 		_states.clear();
 		_first = 0;
 
+		if (InterfaceItem *const title = _toolkit.isLatest() ? _ui.named("TITLE") : nullptr)
+			title->setText(Common::String::format("%s Contraptions", _types[category].c_str()));
+
 		if (category == kHomeMadePuzzles) {
 			const SaveStateList saves = _engine.getMetaEngine()->listSaves(ConfMan.getActiveDomainName().c_str());
 
@@ -1894,7 +2512,9 @@ protected:
 				if (saves[i].getSaveSlot() == _engine.getAutosaveSlot())
 					continue;
 
-				_titles.push_back(Common::convertFromU32String(saves[i].getDescription(), Common::kISO8859_1));
+				Common::String name = Common::convertFromU32String(saves[i].getDescription(), Common::kISO8859_1);
+
+				_titles.push_back(_toolkit.isLatest() ? " \t \t" + name : name);
 				_slots.push_back(saves[i].getSaveSlot());
 				_states.push_back(kPuzzleNew);
 			}
@@ -1909,7 +2529,7 @@ protected:
 			Level level;
 
 			_engine.loadPuzzle(i, level);
-			_titles.push_back(Common::String::format("%u. %s", i - first + 1, level.title().c_str()));
+			_titles.push_back(Common::String::format(_toolkit.isLatest() ? " \t%u. \t%s" : "%u. %s", i - first + 1, level.title().c_str()));
 			_slots.push_back(i);
 			_states.push_back(_engine.player().puzzles[i]);
 		}
@@ -1920,14 +2540,37 @@ protected:
 
 	void press(uint16 id) override {
 		static const uint kNothingChosen = 0;
+		const uint step = _toolkit.isLatest() ? 1 : linesIn(kList);
+
+		// Anything at all takes the credits away.
+		if (_shows == kCredits) {
+			turnTo(kPuzzles);
+			return;
+		}
 
 		switch (id) {
+		case kRedButton:
+			turnTo(kCredits);
+			break;
+		case kBin:
+			if (_toolkit.isLatest())
+				turnTo(kTypeList);
+			else
+				finish(id);
+			break;
+		case kCancel:
+			// From there it is only back to where it was.
+			if (_shows == kTypeList)
+				turnTo(kPuzzles);
+			else
+				finish(id);
+			break;
 		case kUp:
-			_first -= MIN(_first, linesIn(kList));
+			_first -= MIN(_first, step);
 			break;
 		case kDown:
 			if (_titles.size() > linesIn(kList))
-				_first = MIN<uint>(_first + linesIn(kList), _titles.size() - linesIn(kList));
+				_first = MIN<uint>(_first + step, _titles.size() - linesIn(kList));
 
 			break;
 		case kHelp:
@@ -1972,6 +2615,22 @@ protected:
 	}
 
 	void click(int x, int y) override {
+		if (_shows == kCredits) {
+			turnTo(kPuzzles);
+			return;
+		}
+
+		if (_shows == kTypeList) {
+			const int type = lineAt(kTypesList, x, y, 0);
+
+			if (type >= 0 && type < (int)_types.size()) {
+				setCategory(type);
+				turnTo(kPuzzles);
+			}
+
+			return;
+		}
+
 		const int line = lineAt(kList, x, y, _first);
 		const uint32 now = g_system->getMillis();
 
@@ -1989,8 +2648,13 @@ protected:
 		static const uint16 kKnob = 0x32f0, kTrack = 0x32f1;
 		const int most = (int)_titles.size() - (int)linesIn(kList);
 
-		_ui.setKnob(kKnob, kTrack, _first, most);
-		_ui.showNamed("KNOB_MASK", most <= 0);
+		if (_shows != kTypeList)
+			_ui.setKnob(kKnob, kTrack, _first, most);
+
+		_ui.showNamed("KNOB_MASK", most <= 0 && _shows != kTypeList);
+
+		if (_toolkit.isLatest())
+			moveParts();
 	}
 
 	void draw(Graphics::Surface &dest) override {
@@ -1999,7 +2663,7 @@ protected:
 		static const int kIndent = 54;
 
 		if (_toolkit.isLatest()) {
-			drawList(dest, kList, _titles, _first, _chosen);
+			drawLatest(dest);
 			return;
 		}
 
@@ -2020,6 +2684,85 @@ protected:
 	}
 
 private:
+	static const uint kTypes = kHomeMadePuzzles + 1;
+	static const uint kNamesSection = 6, kFirstType = 3;
+
+	/** What there is on the screen of Contraptions. */
+	enum Shows {
+		kPuzzles,
+		kTypeList,
+		kCredits
+	};
+
+	void turnTo(Shows shows) {
+		static const char *const kWithPuzzles[] = {"LOAD", "TYPE", "SCROLLBAR", "GEARS"};
+		static const char *const kUnusedParts[] = {"ADVANCED", "DUAL_TYPE", "TRAP_DUAL_CONTRACT"};
+
+		_shows = shows;
+		_creditsSince = g_system->getMillis();
+
+		for (uint i = 0; i < ARRAYSIZE(kWithPuzzles); i++)
+			_ui.showNamed(kWithPuzzles[i], shows != kTypeList);
+
+		for (uint i = 0; i < ARRAYSIZE(kUnusedParts); i++)
+			_ui.showNamed(kUnusedParts[i], false);
+
+		_ui.showNamed("TITLE", shows != kTypeList);
+		_ui.showNamed("TYPE_LABEL", shows == kTypeList);
+
+		if (shows == kCredits) {
+			_ui.named("TITLE")->setText(_toolkit.message(1, 5));
+		} else if (shows == kPuzzles) {
+			_ui.named("TITLE")->setText(Common::String::format("%s Contraptions", _types[_category].c_str()));
+		}
+	}
+
+	/** Things come out and go in as it goes from one to the other. */
+	void moveParts() {
+		static const char *const kMoving[] = {"GEARS_RETRACT", "LOAD_RETRACT", "TRAP_CONTRACT"};
+		static const uint kLongest = 24;
+
+		if (_shows == kTypeList)
+			_out = MIN(_out + 1, kLongest - 1);
+		else if (_out)
+			_out--;
+
+		for (uint i = 0; i < ARRAYSIZE(kMoving); i++) {
+			if (InterfaceItem *const item = _ui.named(kMoving[i]))
+				item->picture = MIN<uint>(_out, _ui.pictureCount(*item) - 1);
+		}
+
+		// That is where the button comes out.
+		if (InterfaceItem *const item = _ui.named("TRAP_CONTRACT"))
+			item->picture = _ui.pictureCount(*item) - 1 - item->picture;
+	}
+
+	void drawLatest(Graphics::Surface &dest) {
+		if (_shows == kTypeList) {
+			drawList(dest, kTypesList, _types, 0, _category);
+			return;
+		}
+
+		if (_shows == kCredits) {
+			if (!drawCredits(dest, "CREDITS_WINDOW", _creditsSince))
+				turnTo(kPuzzles);
+
+			return;
+		}
+
+		drawList(dest, kList, _titles, _first, _chosen);
+
+		const InterfaceItem &list = *_ui.item(kList);
+		const Animation *const art = _toolkit.animation("CSICONS.TBA");
+
+		for (uint i = 0; art && _category != kHomeMadePuzzles && i < linesIn(kList) && _first + i < _states.size(); i++)
+			_toolkit.renderer().drawAnimation(dest, *art, art->frameFor(_states[_first + i] == kPuzzleSolved), list.box.left, list.box.top + i * lineHeight(list));
+	}
+
+	Shows _shows = kPuzzles;
+	uint _out = 0;
+	uint32 _creditsSince = 0;
+	Common::StringArray _types;
 	uint _category;
 	Common::StringArray _titles;
 	Common::Array<int> _slots;
@@ -2088,6 +2831,11 @@ bool showSave(LaterEngine &engine) {
 bool choosePuzzle(LaterEngine &engine, PuzzleChoice &choice, uint category) {
 	uint last = ~0U;
 
+	if (engine.isDemo() && engine.toolkit().isLatest()) {
+		tellNotInDemo(engine);
+		return false;
+	}
+
 	for (;;) {
 		if (category > kHomeMadePuzzles) {
 			const uint16 id = CategoriesDialog(engine).run();
@@ -2114,12 +2862,6 @@ bool choosePuzzle(LaterEngine &engine, PuzzleChoice &choice, uint category) {
 
 		if (id != PuzzlesDialog::kBin)
 			return false;
-
-		// There is a window to choose from in that one, but this will do.
-		if (engine.toolkit().isLatest()) {
-			category = (category + 1) % (kHomeMadePuzzles + 1);
-			continue;
-		}
 
 		last = category;
 		category = ~0U;

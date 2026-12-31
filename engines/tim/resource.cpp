@@ -21,6 +21,7 @@
 
 #include "common/debug.h"
 #include "common/file.h"
+#include "common/memstream.h"
 #include "common/stream.h"
 #include "common/substream.h"
 
@@ -84,7 +85,7 @@ bool TimArchive::open(const Common::Path &mapName) {
 			return false;
 		}
 
-		_dataFiles.push_back(dataPath);
+		_dataFiles.push_back(DataFile(dataPath));
 
 		for (uint j = 0; j < numEntries; j++) {
 			map.readUint32LE(); // name hash, unused - we index by name
@@ -101,7 +102,7 @@ bool TimArchive::open(const Common::Path &mapName) {
 }
 
 bool TimArchive::addEntry(Common::SeekableReadStream &data, uint32 headerOffset, uint nameSize) {
-	const Common::String fileName = _dataFiles.back().toString();
+	const Common::String fileName = _dataFiles.back().name.toString();
 
 	if (!data.seek(headerOffset)) {
 		warning("TimArchive: bad offset %u in %s", headerOffset, fileName.c_str());
@@ -123,7 +124,7 @@ bool TimArchive::addEntry(Common::SeekableReadStream &data, uint32 headerOffset,
 	return true;
 }
 
-bool TimArchive::addVolume(const Common::Path &volumeName) {
+bool TimArchive::addVolume(const Common::Path &volumeName, bool inMemory) {
 	Common::File data;
 	char magic[sizeof(kVolumeMagic)];
 
@@ -151,7 +152,17 @@ bool TimArchive::addVolume(const Common::Path &volumeName) {
 		return false;
 	}
 
-	_dataFiles.push_back(volumeName);
+	DataFile volume(volumeName);
+
+	if (inMemory) {
+		volume.size = data.size();
+		volume.contents = Common::SharedPtr<byte>(new byte[volume.size], Common::ArrayDeleter<byte>());
+
+		if (!data.seek(0) || data.read(volume.contents.get(), volume.size) != volume.size)
+			return false;
+	}
+
+	_dataFiles.push_back(volume);
 
 	for (uint i = 0; i < numEntries; i++) {
 		if (!addEntry(data, offsets[i], kLongNameFieldSize))
@@ -197,9 +208,16 @@ Common::SeekableReadStream *TimArchive::createReadStreamForMember(const Common::
 	if (!entry)
 		return nullptr;
 
+	const DataFile &file = _dataFiles[entry->dataFile];
+
+	if (file.contents) {
+		return new Common::SeekableSubReadStream(new Common::MemoryReadStream(file.contents, file.size),
+												 entry->offset, entry->offset + entry->size, DisposeAfterUse::YES);
+	}
+
 	Common::File *data = new Common::File();
 
-	if (!data->open(_dataFiles[entry->dataFile])) {
+	if (!data->open(file.name)) {
 		delete data;
 		return nullptr;
 	}

@@ -48,6 +48,9 @@
 namespace Tim {
 
 /** The teal the original game paints its playfield with. */
+/** The demo has this for its freeform mode, which it does not let anyone use. */
+static const char *const kEmptyBoard = "FF.LEV";
+
 static const byte kBackgroundR = 0x00;
 static const byte kBackgroundG = 0xa0;
 static const byte kBackgroundB = 0xa0;
@@ -85,7 +88,7 @@ static const uint kFirstNewFrame = 33;
 static const uint kFrameKnot = 36;
 
 TimEngine::TimEngine(OSystem *syst, const TimGameDescription *gameDesc) :
-		Engine(syst), _gameDescription(gameDesc), _archive(nullptr), _evenMore(false), _renderer(nullptr),
+		Engine(syst), _gameDescription(gameDesc), _archive(nullptr), _evenMore(false), _demo(false), _renderer(nullptr),
 		_level(nullptr), _playingMusic(0), _icons(nullptr), _scorePanels(nullptr), _scoreDigits(nullptr),
 		_controlPanel(nullptr), _pointerArt(nullptr), _boardArt(nullptr), _menuArt(nullptr),
 		_font(nullptr), _panels(nullptr), _transparentColor(0), _backgroundColor(0),
@@ -142,6 +145,9 @@ bool TimEngine::loadArchive() {
 
 	// The Even More Incredible Machine is the one with this many puzzles.
 	_evenMore = _archive->hasFile("L160.LEV");
+
+	// Only the demo of the first one comes with an empty board.
+	_demo = _archive->hasFile(kEmptyBoard);
 
 	return true;
 }
@@ -264,7 +270,7 @@ void TimEngine::findLevels() {
 
 		// Puzzles use .LEV; saved machines use .TIM and, in TIM2, .GKC.
 		// One of them has a second version that no release ever shows.
-		if (name.hasSuffixIgnoreCase(".LEV") && !name.equalsIgnoreCase("NL17.LEV"))
+		if (name.hasSuffixIgnoreCase(".LEV") && !name.equalsIgnoreCase("NL17.LEV") && !name.equalsIgnoreCase(kEmptyBoard))
 			_levelNames.push_back(name);
 	}
 
@@ -826,7 +832,7 @@ void TimEngine::startMachine() {
 			leftOver = true;
 	}
 
-	_simulation.build(*_renderer, *_level, _bench->parts(), puzzle(), leftOver, _evenMore);
+	_simulation.build(*_renderer, *_level, _bench->parts(), goalPuzzle(), leftOver, _evenMore);
 	_mode = kModeRun;
 	_heldButton = kButtonNone;
 }

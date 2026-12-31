@@ -238,6 +238,13 @@ void Physics::findIn(Body *body, int which, int left, int right, int top, int bo
 
 		other->near = body->near;
 		body->near = other;
+
+		// It tells how far away something is only since Contraptions, and then
+		// all that is within reach is as good as touching.
+		if (_rules >= kRulesNewest) {
+			other->nearX = right - other->x <= other->x + roomAcross(other) - left ? -1 : 1;
+			other->nearY = bottom - other->y <= other->y + other->solidHeight - top ? -1 : 1;
+		}
 	}
 }
 
@@ -510,9 +517,9 @@ static bool heightAt(const Line &line, int x, int &y, bool wide) {
 }
 
 uint Physics::sides(const Body *body) const {
-	// A bullet that has hit something has none left, but at first the one it
-	// begins with is felt all the same.
-	return _rules < kRulesLater ? MAX<uint>(body->corners, 1) : body->corners;
+	// A bullet that has hit something has none left, but the one it begins
+	// with is felt all the same, other than in between.
+	return _rules == kRulesLater ? body->corners : MAX<uint>(body->corners, 1);
 }
 
 bool Physics::meetSides(Meeting &meeting) const {

@@ -59,13 +59,15 @@ struct TextStyle {
 	Align align;
 	bool middle; ///< whether it is halfway down the box, and not at the top
 	byte color;
+	int32 ink; ///< red, green and blue, in place of that color, unless it is negative
 
 	/** From 2 up, the letters stand out, with a lighter edge from 3 up. */
 	uint edges;
 	uint font;
 	bool writing; ///< there is a line after the last letter, for more to go there
+	Common::Point shadow; ///< how far away there is the same in white behind it, if at all
 
-	TextStyle() : align(kCentered), middle(true), color(0), edges(1), font(0), writing(false) {}
+	TextStyle() : align(kCentered), middle(true), color(0), ink(-1), edges(1), font(0), writing(false) {}
 };
 
 /** A picture to cover with what there is behind the screens without a board. */
@@ -87,6 +89,9 @@ public:
 
 	/** Whether the screens are those of Contraptions, which are in true colour and have their own files. */
 	bool isLatest() const { return _latest; }
+
+	/** The color of a board, as a level has it. */
+	uint32 boardColor(const Graphics::Surface &dest, uint32 color) const;
 
 	Renderer &renderer() { return _renderer; }
 	Touch &touch() { return _touch; }
@@ -150,7 +155,20 @@ private:
 	Touch _touch;
 };
 
+/** What Contraptions has more than once. */
+enum {
+	kSpoken = 0x5701, ///< what the professor says
+	kSayAgain
+};
+
 /** Something on one of the screens. */
+struct ListColumn {
+	ListColumn(int w, bool r) : width(w), toRight(r) {}
+
+	int width;
+	bool toRight;
+};
+
 struct InterfaceItem {
 	enum Kind {
 		kPicture = 0,
@@ -183,10 +201,27 @@ struct InterfaceItem {
 	Common::Rect textBox;
 	uint16 textFlags;
 
+	bool middle; ///< on a screen of Contraptions, whether that is halfway down
+
 	/** How far from the middle of its box what it says is. */
 	int16 textX;
 	int16 textY;
 	uint font;
+
+	/** On a screen of Contraptions, the colors of what it says, and of what is chosen on a list. */
+	int32 ink;
+	int32 chosenInk;
+	int32 overInk; ///< and of what is pointed at
+	Common::Point shadow; ///< how far from it there is the same in white, if at all
+
+	/** What the lines of a list are made up of, one next to the other. None stands for all of it. */
+	Common::Array<ListColumn> columns;
+
+	/** What is heard when it is pressed: 0 for what is usual, and less for nothing. */
+	int16 sound;
+
+	/** Whether it goes through its pictures by itself. */
+	bool moves;
 
 	/** What it says, if not what the game's files have. */
 	Common::String text;
@@ -196,12 +231,13 @@ struct InterfaceItem {
 	bool hidden;
 	bool disabled;
 	bool on;
+	bool atEnd; ///< there is no more that way
 
 	/** Which of the pictures of its part of the animation it shows. */
 	uint picture;
 
-	InterfaceItem() : kind(kPicture), id(0), tip(-1), animation(nullptr), isArt(false), look(0), artX(0), artY(0), textFlags(0), textX(0), textY(0), font(0),
-		ownText(false), writing(false), hidden(false), disabled(false), on(false), picture(0) {}
+	InterfaceItem() : kind(kPicture), id(0), tip(-1), animation(nullptr), isArt(false), look(0), artX(0), artY(0), textFlags(0), middle(false), textX(0), textY(0), font(0), ink(-1), chosenInk(-1), overInk(-1), sound(0), moves(false),
+		ownText(false), writing(false), hidden(false), disabled(false), on(false), atEnd(false), picture(0) {}
 
 	/** Whether it is something to press. */
 	bool isButton() const { return kind == kButton || kind == kPictureButton || kind == kSwitch || kind == kRepeating; }
@@ -261,8 +297,11 @@ public:
 	const InterfaceItem *tipAt(int x, int y) const;
 
 	/** Everything, with one of the buttons down. */
-	void draw(Graphics::Surface &dest, uint16 pressed = 0) const;
-	void drawItem(Graphics::Surface &dest, const InterfaceItem &item, bool pressed) const;
+	void draw(Graphics::Surface &dest, uint16 pressed = 0, uint16 over = 0) const;
+
+	/** Only what Contraptions calls that, for when something has gone over it. */
+	void drawNamed(Graphics::Surface &dest, const char *name, uint16 pressed = 0, uint16 over = 0) const;
+	void drawItem(Graphics::Surface &dest, const InterfaceItem &item, bool pressed, bool over = false) const;
 
 	/** The paper behind it, for those that have some. */
 	void setPaper(const Paper &paper, byte color) {
@@ -285,7 +324,7 @@ private:
 	/** Read a ".TBI" file, which is what Contraptions has for its screens. */
 	bool loadLatest(Common::SeekableReadStream &stream, const Common::String &file);
 	void loadScroller(const InterfaceItem &whole, const uint32 *looks, Common::Array<InterfaceItem> &items);
-	void drawLatest(Graphics::Surface &dest, const InterfaceItem &item, bool pressed) const;
+	void drawLatest(Graphics::Surface &dest, const InterfaceItem &item, bool pressed, bool over) const;
 
 	Toolkit &_toolkit;
 	const Animation *_animation;

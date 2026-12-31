@@ -45,6 +45,7 @@ static const uint16 kOwnBinVersion = 0x0105;  ///< and from this one on, it may 
 /** And at the head of those of The Incredible Machine 2, which also have these. */
 static const uint16 kLaterFileMagic = 0xacef;
 static const uint16 kLaterFileVersion = 0x0113;
+static const uint16 kMixedFileVersion = 0x0115;  ///< with a color that is not from the palette
 static const uint16 kNewLaterMusic = 1000;
 static const byte kLaterBackground = 3;
 static const uint kMostLaterNotes = 8;       ///< as many hints, and as many goals
@@ -125,6 +126,15 @@ static const FreshPart kFreshParts[] = {
 	{kPartEightBall, 0x0800, 0x0000, 8, 0, 24, 23, 24, 23, 0, 0, 0, 0, 0, 0, 0},
 	{kPartBumper, 0x4800, 0x0000, 8, 0, 40, 39, 40, 40, 0, 0, 0, 0, 0, 0, 0},
 };
+
+uint16 usualFlags3(uint16 type) {
+	for (uint i = 0; i < ARRAYSIZE(kFreshParts); i++) {
+		if (kFreshParts[i].type == type)
+			return kFreshParts[i].flags3;
+	}
+
+	return 0;
+}
 
 void Level::startFreeform(Common::Array<Part> &kinds, bool evenMore) {
 	_format = kFormatTim1;
@@ -381,7 +391,7 @@ void Level::saveLater(Common::WriteStream &stream, const Common::Array<Part> &pa
 		for (uint i = 0; i < parts.size(); i++) {
 			numbers[i] = pass ? numbers[i] : -1;
 
-			if (parts[i].type >= kKindCount || parts[i].placement == kPlacementBin)
+			if (parts[i].type >= kinds.count() || parts[i].placement == kPlacementBin)
 				continue;
 
 			if (((kinds[parts[i].type].flags1 & kStaysPut) != 0) == (pass == 0)) {
@@ -395,9 +405,17 @@ void Level::saveLater(Common::WriteStream &stream, const Common::Array<Part> &pa
 	}
 
 	stream.writeUint16LE(kLaterFileMagic);
-	stream.writeUint16LE(kLaterFileVersion);
+	// Only one from the palette fits where it used to be.
+	const bool mixed = _backgroundColor > 0xff;
+
+	stream.writeUint16LE(mixed ? kMixedFileVersion : kLaterFileVersion);
 	stream.writeByte(0);
-	stream.writeByte(_backgroundColor);
+
+	if (mixed)
+		stream.writeUint32LE(_backgroundColor);
+	else
+		stream.writeByte(_backgroundColor);
+
 	stream.writeString(_title);
 	stream.writeByte(0);
 	stream.writeString(_goal);

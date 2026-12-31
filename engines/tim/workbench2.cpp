@@ -247,7 +247,7 @@ void LaterWorkbench::open(const Level &level, bool workshop) {
 	for (uint i = 0; i < _parts.size(); i++) {
 		Part &part = _parts[i];
 
-		if (part.type >= kKindCount) {
+		if (part.type >= _kinds.count()) {
 			part.placement = kPlacementBin;
 			part.type = kNoType;
 		} else if (workshop) {
@@ -381,6 +381,91 @@ void LaterWorkbench::listBin(bool scenery, Common::Array<BinEntry> &bin) const {
 		if (count)
 			bin.push_back(BinEntry(type, count));
 	}
+}
+
+/** Whether a part is one of those that a button is for. */
+static bool isOfSort(uint16 type, const Kind &kind, BinSort sort) {
+	static const uint16 kGears = 0x0001, kRopes = 0x0004;                                       // of flags2
+	static const uint16 kElectric = 0x0003, kFire = 0x0004, kPrograms = 0x0400, kSeldom = 0x80; // of flags3
+	static const byte kNone = 0xff;
+
+	if (!kind.isThere)
+		return false;
+
+	/** Those that belong there whatever is known about them. */
+	static const byte kThese[kSortCount][28] = {
+		{kNone},
+		{kNone},
+		{0x08, kNone},
+		{0x0a, 0x4c, 0x4d, 0x25, kNone},
+		{0x00, 0x09, 0x44, 0x2b, 0x3b, 0x3f, 0x57, 0x1c, 0x2c, kNone},
+		{0x01, 0x7d, 0x53, 0x54, 0x30, 0x55, 0x38, 0x3c, 0x2e, 0x2f, 0x52, 0x66, 0x7e, 0x65, 0x02, 0x64, 0x63, 0x61, 0x62, 0x39, 0x58, 0x6a, 0x69, 0x68, 0x67, kNone},
+		{kNone},
+		{0x4b, 0x4a, 0x16, 0x4e, 0x1e, 0x1d, 0x19, kNone},
+		{0x94, 0x5b, 0x5c, 0x5d, 0x5e, 0x5f, 0x60, kNone},
+		{0x42, 0x34, 0x2a, 0x0c, 0x0f, 0x3d, 0x36, 0x3a, 0x1f, 0x06, kNone},
+		{kNone},
+		{0x76, 0x77, 0x75, 0x49, 0x3f, 0x35, 0x6d, 0x45, 0x27, 0x40, 0x74, 0x23, 0x47, 0x20, 0x21, 0x22, 0x41, 0x10, 0x3e, kNone}
+	};
+
+	const bool scenery = (kind.flags3 & kPartScenery) != 0;
+
+	for (const byte *one = kThese[sort]; *one != kNone; one++) {
+		if (*one == type)
+			return true;
+	}
+
+	switch (sort) {
+	case kSortAll:
+		return !scenery;
+	case kSortScenery:
+		return scenery && !(kind.flags3 & kSeldom);
+	case kSortGear:
+		return (kind.flags2 & kGears) != 0;
+	case kSortRope:
+		return (kind.flags2 & kRopes) != 0;
+	case kSortElectric:
+		return (kind.flags3 & kElectric) != 0;
+	case kSortFire:
+		return (kind.flags3 & kFire) != 0;
+	case kSortProgram:
+		return (kind.flags3 & kPrograms) != 0 && type != 0x7f;
+	default:
+		return false;
+	}
+}
+
+void LaterWorkbench::listSorted(BinSort sort, Common::Array<BinEntry> &bin) const {
+	// The scenery it adds, from one to another, and which of the rest it goes before.
+	static const uint16 kAdded[][3] = {
+		{0xcb, 0xcb, 0x6e}, {0xcd, 0xcd, 0x6e}, {0x10f, 0x10f, 0x6e}, {0x118, 0x118, 0x6e}, {0x96, 0xa7, 0x85}, {0xcb, 0xcb, 0},
+		{0xa8, 0xca, 0}, {0xcc, 0x10b, 0}, {0x10f, 0x10f, 0}, {0x10c, 0x10e, 0}, {0x110, 0x118, 0}
+	};
+
+	bin.clear();
+
+	for (uint i = 0; i <= ARRAYSIZE(kBinOrder); i++) {
+		const uint16 type = i < ARRAYSIZE(kBinOrder) ? kBinOrder[i] : 0;
+
+		for (uint k = 0; i && k < ARRAYSIZE(kAdded); k++) {
+			for (uint16 added = kAdded[k][0]; kAdded[k][2] == type && added <= kAdded[k][1] && added < _kinds.count(); added++) {
+				if (isOfSort(added, _kinds[added], sort))
+					bin.push_back(BinEntry(added));
+			}
+		}
+
+		if (i < ARRAYSIZE(kBinOrder) && !isSeldomSeen(type) && type != 0x41 && isOfSort(type, _kinds[type], sort))
+			bin.push_back(BinEntry(type));
+	}
+}
+
+void LaterWorkbench::listDemo(Common::Array<BinEntry> &bin) const {
+	static const byte kThese[] = {0x44, 0x01, 0x66, 0x04, 0x0a, 0x07, 0x8b, 0x23, 0x47, 0x27};
+
+	bin.clear();
+
+	for (uint i = 0; i < ARRAYSIZE(kThese); i++)
+		bin.push_back(BinEntry(kThese[i]));
 }
 
 void LaterWorkbench::place(uint part) {

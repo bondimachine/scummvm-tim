@@ -27,6 +27,7 @@
 #include "common/hash-str.h"
 #include "common/hashmap.h"
 #include "common/path.h"
+#include "common/ptr.h"
 #include "common/str.h"
 
 namespace Common {
@@ -75,8 +76,11 @@ public:
 	/** Read RESOURCE.MAP and index the data files it references. */
 	bool open(const Common::Path &mapName);
 
-	/** Add all that is in a volume. What there already is by the same name stays. */
-	bool addVolume(const Common::Path &volumeName);
+	/**
+	 * Add all that is in a volume. What there already is by the same name stays.
+	 * One that is slow to read, such as from an installer, is better kept in memory.
+	 */
+	bool addVolume(const Common::Path &volumeName, bool inMemory = false);
 
 	// Common::Archive
 	bool hasFile(const Common::Path &path) const override;
@@ -87,6 +91,15 @@ public:
 private:
 	/** Index what is at an offset of the data file that was added last. */
 	bool addEntry(Common::SeekableReadStream &data, uint32 headerOffset, uint nameSize);
+
+	struct DataFile {
+		Common::Path name;
+		Common::SharedPtr<byte> contents; ///< only of those that are kept in memory
+		uint32 size;
+
+		DataFile() : size(0) {}
+		explicit DataFile(const Common::Path &path) : name(path), size(0) {}
+	};
 
 	struct Entry {
 		Common::String name;
@@ -103,7 +116,7 @@ private:
 	const Entry *findEntry(const Common::Path &path) const;
 
 	EntryMap _entries;
-	Common::Array<Common::Path> _dataFiles;
+	Common::Array<DataFile> _dataFiles;
 };
 
 } // End of namespace Tim
