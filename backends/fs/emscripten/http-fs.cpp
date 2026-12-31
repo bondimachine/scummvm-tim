@@ -51,7 +51,7 @@ HTTPFilesystemNode::HTTPFilesystemNode(const Common::String &p) : _path(p), _isV
 	if (_path == DATA_PATH) { // need special case for handling the root of the http-filesystem
 		_isDirectory = true;
 		_isValid = true;
-		_url = _path;
+		_url = _path.substr(1); // next to the page, wherever that is hosted
 	} else { // we need to peek in the parent folder to see if the node exists and if it's a directory
 		AbstractFSNode *parent = getParent();
 		AbstractFSList tmp = AbstractFSList();
@@ -120,7 +120,7 @@ EM_ASYNC_JS(bool, _httpFsFetchFile, (const char *url, byte *dataPtr, int dataSiz
 	try {
 		const response = await fetch(url);
 		if (response.ok) {
-			returnBytes = await response.bytes();
+			returnBytes = new Uint8Array(await response.arrayBuffer());
 			if (returnBytes.length == dataSize) {
 				Module.writeArrayToMemory(returnBytes, dataPtr);
 				return true;

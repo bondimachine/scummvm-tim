@@ -34,16 +34,47 @@ public:
 	/**
 	 * Gets and processes SDL events.
 	 */
-	bool pollEvent(Common::Event &event) override {
-	
-		bool ret_value = SdlEventSource::pollEvent(event);
-		if (event.type != Common::EVENT_QUIT && event.type != Common::EVENT_RETURN_TO_LAUNCHER) {	
-			// yield to the browser and process timers  
-			// (after polling the events to ensure synchronous event processing)
-			g_system->delayMillis(0);
-		}
-		return ret_value;
+	bool pollEvent(Common::Event &event) override;
+
+	/** What a game may ask for, see OSystem::kFeatureTouchDrag and kFeaturePinchGesture. */
+	void setTouchDrag(bool enable);
+	bool isTouchDrag() const { return _touchDrag; }
+	void setPinchToGame(bool enable) { _pinchToGame = enable; }
+	bool isPinchToGame() const { return _pinchToGame; }
+
+protected:
+	void preprocessEvents(SDL_Event *event) override;
+
+private:
+	struct Finger {
+		SDL_FingerID id = 0; ///< 0 if it is not down
+		float x = 0;
+		float y = 0;
 	};
+
+	Common::Point toWindow(const Finger &finger);
+	void press(SDL_Event *event, uint8 button, const Common::Point &at);
+	void release(SDL_Event *event, uint8 button, const Common::Point &at);
+	void fingerDown(SDL_Event *event);
+	void fingerMoved(SDL_Event *event);
+	void fingerUp(SDL_Event *event);
+	int spread();
+
+	bool _touchDrag = false;
+	bool _pinchToGame = false;
+
+	Finger _fingers[2];
+	Common::Point _start;     ///< where the first one was put down
+	bool _mayTap = false;     ///< neither has gone anywhere yet
+	bool _dragging = false;   ///< the left button is down
+	bool _two = false;        ///< there have been two since the first was put down
+	int _spread = 0;          ///< how far apart they were at the last pinch
+	int _pinch = 0;           ///< one that is still to be sent, 0 if there is none
+	Common::Point _pinchedAt;
+
+	uint8 _tapped = 0;        ///< the button that a tap still has to let go of
+	Common::Point _tappedAt;
+	uint32 _tapEnds = 0;
 };
 
 #endif /* BACKEND_EVENTS_EMSCRIPTEN_H */

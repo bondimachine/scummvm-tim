@@ -21,6 +21,10 @@
 
 #define FORBIDDEN_SYMBOL_ALLOW_ALL
 
+#ifdef EMSCRIPTEN
+#include <emscripten/html5.h>
+#endif
+
 #include "backends/platform/sdl/sdl-window.h"
 #include "backends/platform/sdl/sdl.h"
 
@@ -496,6 +500,16 @@ bool SdlWindow::createOrUpdateWindow(int width, int height, uint32 flags) {
 	if (height > desktopRes.bottom) {
 		height = desktopRes.bottom;
 	}
+
+#ifdef EMSCRIPTEN
+	// The page decides how large the canvas is shown. With any other size it
+	// would be stretched to that, until the browser window is resized.
+	double pageWidth, pageHeight;
+	if (emscripten_get_element_css_size("#canvas", &pageWidth, &pageHeight) == EMSCRIPTEN_RESULT_SUCCESS && pageWidth > 1 && pageHeight > 1) {
+		width = (int)round(pageWidth);
+		height = (int)round(pageHeight);
+	}
+#endif
 
 	if (!_window || oldNonUpdateableFlags != newNonUpdateableFlags) {
 		destroyWindow();

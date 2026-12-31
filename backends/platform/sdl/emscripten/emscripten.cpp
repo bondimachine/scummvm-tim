@@ -42,6 +42,11 @@ EM_JS(bool, isFullscreen, (), {
 	return !!document.fullscreenElement;
 });
 
+EM_JS(bool, hasTouchscreen, (), {
+	// What has a mouse as well is used with that
+	return navigator.maxTouchPoints > 0 && window.matchMedia("(pointer: coarse)").matches;
+});
+
 EM_JS(void, toggleFullscreen, (bool enable), {
 	let canvas = document.getElementById('canvas');
 	if (enable && !document.fullscreenElement) {
@@ -132,6 +137,12 @@ void OSystem_Emscripten::init() {
 	EmscriptenFilesystemFactory *fsFactory = new EmscriptenFilesystemFactory();
 	_fsFactory = fsFactory;
 
+	// WORKAROUND: SDL listens for keys on the browser window by default, but
+	// does not stop doing so when its own window is closed. As that happens each
+	// time it is set up in another way, a key would count as many times. With an
+	// element of the page it does stop.
+	SDL_SetHint(SDL_HINT_EMSCRIPTEN_KEYBOARD_ELEMENT, "html");
+
 	// Invoke parent implementation of this method
 	OSystem_SDL::init();
 }
@@ -141,12 +152,18 @@ bool OSystem_Emscripten::hasFeature(Feature f) {
 		return true;
 	if (f == kFeatureNoQuit)
 		return true;
+	if (f == kFeatureTouchscreen || f == kFeatureTouchDrag || f == kFeaturePinchGesture)
+		return hasTouchscreen();
 	return OSystem_POSIX::hasFeature(f);
 }
 
 bool OSystem_Emscripten::getFeatureState(Feature f) {
 	if (f == kFeatureFullscreenMode) {
 		return isFullscreen();
+	} else if (f == kFeatureTouchDrag) {
+		return ((EmscriptenSdlEventSource *)_eventSource)->isTouchDrag();
+	} else if (f == kFeaturePinchGesture) {
+		return ((EmscriptenSdlEventSource *)_eventSource)->isPinchToGame();
 	} else {
 		return OSystem_POSIX::getFeatureState(f);
 	}
@@ -155,6 +172,10 @@ bool OSystem_Emscripten::getFeatureState(Feature f) {
 void OSystem_Emscripten::setFeatureState(Feature f, bool enable) {
 	if (f == kFeatureFullscreenMode) {
 		toggleFullscreen(enable);
+	} else if (f == kFeatureTouchDrag) {
+		((EmscriptenSdlEventSource *)_eventSource)->setTouchDrag(enable);
+	} else if (f == kFeaturePinchGesture) {
+		((EmscriptenSdlEventSource *)_eventSource)->setPinchToGame(enable);
 	} else {
 		OSystem_POSIX::setFeatureState(f, enable);
 	}
